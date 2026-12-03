@@ -2,6 +2,39 @@ import XCTest
 
 final class RookUITests: XCTestCase {
     @MainActor
+    func testInterruptedRestoreRequiresRetryOrOpensCommittedStore() throws {
+        for (boundary, committed, transaction) in [
+            ("metadata.afterWrite", false, false),
+            ("metadata.afterSync", false, false),
+            ("restore.afterPrepare", false, false),
+            ("key.afterSave", false, false),
+            ("selector.beforeActivate", false, false),
+            ("selector.afterRename", true, false),
+            ("restore.afterReopen", true, false),
+            ("restore.afterCommit", true, true)
+        ] {
+            let app = XCUIApplication()
+            app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
+            app.launchEnvironment["ROOK_RESTORE_TEST_RUN"] = "true"
+            app.launchEnvironment["ROOK_RESTORE_TEST_BOUNDARY"] = boundary
+            app.launchEnvironment["ROOK_RESTORE_TEST_MODE"] = transaction ? "transaction" : "generation"
+            app.launch()
+            XCTAssertTrue(app.staticTexts["recovery-test-boundary"].waitForExistence(timeout: 20), "Boundary was not reached: \(boundary)")
+            app.terminate()
+            app.launchEnvironment.removeValue(forKey: "ROOK_RESTORE_TEST_RUN")
+            app.launchEnvironment.removeValue(forKey: "ROOK_RESTORE_TEST_BOUNDARY")
+            app.launch()
+            if committed {
+                XCTAssertTrue(app.staticTexts["Synthetic restored"].waitForExistence(timeout: 20), "Committed store did not reopen at \(boundary)")
+            } else {
+                XCTAssertTrue(app.buttons["Restore a backup"].waitForExistence(timeout: 20), "Interrupted recovery did not require retry at \(boundary)")
+                XCTAssertFalse(app.buttons["add-example"].exists, "Recovery silently initialized an empty store")
+            }
+            app.terminate()
+        }
+    }
+
+    @MainActor
     func testExampleWorkoutPersistsAndFinishesIntoHistory() throws {
         let app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString

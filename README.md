@@ -21,8 +21,11 @@ the optional example creates a routine structure, not fabricated history or
 recommended working weights.
 
 Settings provides units, optional local rest notifications, and
-passphrase-encrypted backup and restore. There is no account, server, analytics,
-or network prerequisite.
+passphrase-encrypted backup and restore. Interrupted restore is recognized on
+relaunch: Rook opens the selected usable store or requires deliberate backup
+retry, never an automatic blank-store reset. Closed-store recovery retains the
+original until the replacement reopens; cleanup warnings are separate from
+data success. There is no account, server, analytics, or network prerequisite.
 
 ## Architecture
 
@@ -34,6 +37,7 @@ or network prerequisite.
 | `apple/RookKit` | Generated Swift bindings and transport integration test |
 | `apple/Rook` | SwiftUI, Charts, Keychain, notifications, and presentation state |
 | `apple/RookUITests` | Isolated native workflow and appearance tests |
+| `apple/RookRecoveryTests` | App-hosted generation, Keychain, interruption, epoch, and outcome tests |
 
 A serial Swift actor calls the synchronous Rust engine off the main actor.
 SQLite is the source of truth. Stable IDs preserve exercise series across
@@ -81,6 +85,8 @@ xcodebuild -project apple/Rook.xcodeproj -scheme Rook \
 ```
 
 Running on a real iPhone requires selecting your own signing team in Xcode.
+Follow [docs/device-readiness.md](docs/device-readiness.md) for physical-device
+testing and the path to everyday use.
 `dev.rook.prototype` is a temporary bundle identifier, not an approved
 production identifier. Do not change it casually on a device holding data:
 app-container and Keychain access are tied to the application's identity.

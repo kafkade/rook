@@ -11,6 +11,28 @@ import sys
 CODE_JOBS = ("rust", "msrv", "dependencies", "apple")
 ALWAYS_JOBS = ("classify", "hygiene")
 PR_TITLE = re.compile(r"^(feat|fix|docs|test|refactor|chore)(\([^()\n]+\))?!?: \S[^\n]*$")
+REQUIRED_NATIVE_TESTS = {
+    "RookUITests/testExampleWorkoutPersistsAndFinishesIntoHistory()",
+    "RookUITests/testEmptyFirstRunHasNoFabricatedHistory()",
+    "RookUITests/testInvalidRoutineShowsAnActionableErrorAboveTheEditor()",
+    "RookUITests/testEditedSetValuesAutosaveBeforeCompletion()",
+    "RookUITests/testCaptureRouteMarkersLightDarkAndLargeText()",
+    "RookUITests/testInterruptedRestoreRequiresRetryOrOpensCommittedStore()",
+    "RecoveryTests/testMetadataAtomicReplacementAndSynchronization()",
+    "RecoveryTests/testMetadataRejectsUnknownOversizedAndSymlinkedState()",
+    "RecoveryTests/testMissingAndInvalidKeyRecoveryRetainsOriginalUntilReopen()",
+    "RecoveryTests/testReportedRestoreFailuresRemainRetryable()",
+    "RecoveryTests/testCleanupFailureIsWarningNotFailedRestore()",
+    "RecoveryTests/testClosedReadableOriginalReopensAfterPreparationFailure()",
+    "RecoveryTests/testPendingRestoreCannotMasqueradeAsANewRestore()",
+    "RecoveryTests/testRepeatedRecoveryPreservesOldestOriginalUntilVerification()",
+    "RecoveryTests/testNotificationFailureDoesNotInvalidateRestoreAndExpiredAlertsStayOff()",
+    "RecoveryTests/testRestoreDrainsOldNotificationAddsBeforeWithdrawal()",
+    "RecoveryTests/testRejectedBackupAndCancelledBarrierPreserveOriginal()",
+    "RecoveryTests/testStaleEpochCannotMutateRestoredSameIDSet()",
+    "RecoveryTests/testCorruptMetadataRecoveryPreservesUnknownArtifacts()",
+    "RecoveryTests/testCoveredCompletionClearsEditsButDefersSuccess()",
+}
 
 
 def code_required(paths):
@@ -56,10 +78,26 @@ def check_native_summary(summary):
         or summary["failedTests"] != 0
         or summary["skippedTests"] != 0
         or summary["expectedFailures"] != 0
-        or summary["passedTests"] < 5
+        or summary["passedTests"] < len(REQUIRED_NATIVE_TESTS)
         or summary["totalTestCount"] != summary["passedTests"]
     ):
-        raise ValueError("The complete prototype UI suite did not pass without skips")
+        raise ValueError("The complete native workout/recovery suite did not pass without skips")
+
+
+def check_native_tests(tree):
+    passed = set()
+
+    def visit(node):
+        if node.get("nodeType") == "Test Case" and node.get("result") == "Passed":
+            passed.add(node["nodeIdentifier"])
+        for child in node.get("children", []):
+            visit(child)
+
+    for node in tree["testNodes"]:
+        visit(node)
+    missing = REQUIRED_NATIVE_TESTS - passed
+    if missing:
+        raise ValueError("Required native tests absent or unsuccessful: " + ", ".join(sorted(missing)))
 
 
 def check_host_deployment(headers):
@@ -125,7 +163,7 @@ def check_files():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "command", choices=("classify", "gate", "title", "files", "native-result", "host-deployment")
+        "command", choices=("classify", "gate", "title", "files", "native-result", "native-tests", "host-deployment")
     )
     args = parser.parse_args()
     if args.command == "classify":
@@ -144,6 +182,9 @@ def main():
         summary = json.load(sys.stdin)
         check_native_summary(summary)
         print(f"Native suite passed: {summary['passedTests']} tests without skips")
+    elif args.command == "native-tests":
+        check_native_tests(json.load(sys.stdin))
+        print("All required native workout and recovery test identities passed")
     elif args.command == "host-deployment":
         count = check_host_deployment(sys.stdin.read())
         print(f"Host deployment verified: {count} Mach-O records require macOS 14 or earlier")

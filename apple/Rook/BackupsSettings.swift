@@ -176,10 +176,8 @@ struct RestoreBackupView: View {
         .confirmationDialog("Replace your current data?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Replace and restore", role: .destructive) {
                 Task {
-                    if await model.restore(url: url, passphrase: passphrase) {
+                    if case .restored? = await model.restore(url: url, passphrase: passphrase) {
                         passphrase = ""
-                        dismiss()
-                        model.issue = RookIssue(title: "Backup restored", message: "Routines and workouts are now stored using this device's key.")
                     }
                 }
             }

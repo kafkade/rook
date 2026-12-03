@@ -111,6 +111,42 @@ third-party notices; source compatibility checks do not replace that work.
 
 ## References and continuation
 
+The user accepted the first bounded spec-driven feature contract on 2026-10-11:
+[`Interrupted encrypted restore`](docs/specs/0001-interrupted-encrypted-restore.md).
+Approved contract decisions: deliberate retry rather than automatic replacement
+after interruption, and retention of an encrypted original during closed-engine
+replacement until the recovered store reopens with a readable snapshot.
+This is specification work, not implementation authorization or a new recovery
+guarantee. A technical plan and proposed ADR are the next separate design gate.
+
+The user authorized drafting that design gate on 2026-10-11. The
+[technical plan](docs/specs/0001-interrupted-encrypted-restore-plan.md),
+[ADR 0001](docs/adr/0001-select-encrypted-store-generations.md), and
+[ADR 0002](docs/adr/0002-isolate-restore-lifecycle-and-outcomes.md) were approved
+on 2026-10-11, along with the revised invalid-key verification approach.
+Selector-based store generations, an encrypted schema-2 restore receipt, and
+epoch/typed-outcome coordination are accepted design decisions. The maintainer
+separately authorized the bounded implementation; verification remains required
+before describing the new recovery guarantees as product behavior.
+
+The recovery implementation is now local and uncommitted: schema-2 encrypted
+receipts, protected generation selection, existing-only opening, deliberate
+retry/retention, and epoch/typed-outcome coordination are wired end to end.
+Local Rust, Swift transport, native workout/recovery, unsigned device/Release,
+repository, and dependency checks passed; the complete native run passed
+20 tests without skips. The plan and `docs/ci.md` record exact evidence.
+Physical-device recovery/locking and independent security verification remain
+open; T5's maintainer hardware gate is not closed. No Git write, signing,
+publication, remote apply, or new hosted-CI claim accompanies this work.
+
+On 2026-10-31 the maintainer approved a device-readiness sequence, tracked in
+[`docs/device-readiness.md`](docs/device-readiness.md): synthetic-only T5
+physical verification with a temporary Personal Team, then Kafkade
+organization enrollment, then a permanent bundle-identifier decision, then
+daily use with Kafkade signing and regular encrypted backups. One iPhone is
+available, so second-device restore remains blocked. The permanent identifier
+remains an open decision.
+
 [Toku](https://github.com/kafkade/toku) is architecture/workflow inspiration,
 not a build dependency. Its plaintext local-store policy is not Rook's policy.
 Strong/Hevy are functional references, not sources of assets or code.

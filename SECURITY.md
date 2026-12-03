@@ -10,8 +10,10 @@ protections. This is not an independently audited implementation or a blanket
 `rook-db` uses bundled SQLCipher with vendored OpenSSL, through `rusqlite`.
 Opening requires a 32-byte raw key, verifies SQLCipher is present, and checks
 the existing schema before performing migrations. It never falls back to
-plaintext SQLite. Schema version 1 stores versioned model JSON inside encrypted
-pages; these are not separate plaintext JSON files.
+plaintext SQLite. Schema version 2 stores versioned model JSON and a local
+restore-operation receipt inside encrypted pages; these are not separate
+plaintext workout JSON files. Version 1 migrates transactionally without
+changing workout records. Portable archives remain version 1.
 
 The iOS app generates the key using `SecRandomCopyBytes` and stores it as a
 Keychain generic password with
@@ -27,7 +29,9 @@ Rest deadlines survive suspension; optional generic local notifications do not
 need a background database read.
 
 The app covers the root and private modals when inactive. Database access
-closes in the background after attempting to save pending edits. Invalid
+closes in the background after attempting to save pending edits outside a
+restore. A restore barrier prevents superseded edits from being flushed into
+replacement records. Invalid
 partial input cannot be treated as successfully saved.
 
 ## Portable backup format
@@ -72,12 +76,35 @@ An open engine decrypts and validates the archive before a transactional
 replacement. Wrong passphrases, tampered ciphertext, invalid archives, and
 unconfirmed replacements leave current records intact.
 
-If the database cannot open, recovery builds and validates a fresh encrypted
-temporary database before changing the destination or saving a new key. The
-replacement uses the destination device's Keychain key; it does not require
-the original device key. File/key/reopen errors are surfaced. File replacement
-is atomic, but Keychain and filesystem updates are not a single cross-system
-transaction; retain the portable backup until the recovered journal is open.
+Closed-engine recovery prepares a fresh encrypted database under
+`stores/<UUID>/`, leaving the original database and its sidecars in place.
+An accessible valid-length Keychain key is reused. Missing or invalid keys
+are handled only during confirmed recovery by saving a new key under a
+generation-specific Keychain account, not overwriting the original account.
+Unavailable protected storage is not treated as a missing key.
+
+A protected `active-store.json` selector activates the prepared database/key
+pair. A bounded `restore-operation.json` records intent; the selected
+database's encrypted receipt and readable snapshot establish completion.
+These metadata files contain structural references and random UUIDs, not
+workout records, content hashes, keys, passphrases, or external backup paths.
+They use same-volume atomic rename with explicit file/directory synchronization.
+Keychain and filesystem operations are still not one cross-system transaction.
+
+The original is retained until the selected replacement has reopened and its
+records are readable. Cleanup errors are surfaced separately from data success.
+Corrupt metadata and unknown artifacts are preserved, not interpreted as
+deletion authority. Existing-only opening never initializes a missing or empty
+selected store. Downgrading to a binary unaware of schema 2 and the selector
+is unsupported; keep portable backups.
+
+After interruption, Rook opens only the selected usable store; it does not
+promote an orphan candidate or switch to a retained original automatically.
+If recovery is incomplete, reselect the backup, enter its passphrase, and
+confirm replacement again. Success waits for readable verification and an
+active, uncovered UI. Rest notification errors do not invalidate restored data;
+already delivered notifications and OS delivery races are not transactional.
+Retain the portable backup until the recovered journal is open.
 
 A lost device key cannot be recreated. A lost backup passphrase cannot be
 reset. Without a readable device store or a decryptable portable backup,
@@ -87,7 +114,8 @@ not the recovery path for this prototype.
 ## Boundaries and verification
 
 Encryption protects stored contents, not every possible observation. File
-names, sizes, export location, and notification presence can reveal metadata.
+names, sizes, generation/operation state, export location, and notification
+presence can reveal metadata.
 A compromised or unlocked device, user screenshots, and memory access are
 outside the at-rest guarantee. Rust uses zeroizing buffers where practical;
 guaranteed wiping of Swift strings/Data and all runtime copies is not claimed.
@@ -97,7 +125,14 @@ Rust and Swift transport tests cover encrypted persistence, wrong keys,
 workflow/relaunch, backup restore under a different key, wrong passphrases,
 tampering, malformed archives, and rollback-journal confidentiality. Native
 tests cover the workout loop, valid unfinished edit persistence, empty states,
-and editor errors. Compilation is not physical-device lock or lifecycle
+editor errors, and the recovery protocol. Controlled Rust process termination
+and native app termination exercise commit/preparation/key/selector/reopen
+boundaries. Native repository tests use real simulator Keychain/file APIs and
+synthetic fixtures, with injected errors for unavailable protection, writes,
+reopen, cleanup, and notification behavior.
+
+Simulator file-protection metadata is not hardware file-protection evidence.
+Compilation is not physical-device lock or lifecycle
 verification: those behaviors still need hardware testing, alongside
 Keychain-loss recovery, VoiceOver, interruption/power-loss testing, and an
 independent security assessment.

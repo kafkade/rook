@@ -7,6 +7,12 @@ product context, approved decisions, open questions, and reference projects.
 This file defines how agents should work; the brief records what has been
 decided. Keep both consistent when the user approves a change.
 
+This is the single agent-instruction entry point for all coding agents,
+including GitHub Copilot. Do not add tool-specific copies such as
+`.github/copilot-instructions.md`.
+
+Use the narrowest relevant commands in [docs/ci.md](docs/ci.md).
+
 Do not turn a recommendation into an approved decision. Ask before resolving
 choices that materially affect scope, architecture, security, or recovery.
 

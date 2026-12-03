@@ -29,6 +29,10 @@ pub enum DataError {
     State(String),
     #[error("Backup encryption or decryption failed. Check the passphrase and file integrity.")]
     Crypto,
+    #[error("{0}")]
+    Backup(String),
+    #[error("{0}")]
+    ExistingStore(String),
 }
 
 pub struct Database {
@@ -37,16 +41,23 @@ pub struct Database {
 
 impl Database {
     pub fn open(path: &Path, key: Vec<u8>) -> Result<Self, DataError> {
+        Self::open_with_mode(path, key, true)
+    }
+
+    pub fn open_existing(path: &Path, key: Vec<u8>) -> Result<Self, DataError> {
+        Self::open_with_mode(path, key, false)
+    }
+
+    fn open_with_mode(path: &Path, key: Vec<u8>, create: bool) -> Result<Self, DataError> {
         let key = Zeroizing::new(key);
         if key.len() != 32 {
             return Err(DataError::State("A 32-byte device key is required.".into()));
         }
-        let connection = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE
-                | OpenFlags::SQLITE_OPEN_CREATE
-                | OpenFlags::SQLITE_OPEN_FULL_MUTEX,
-        )?;
+        let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_FULL_MUTEX;
+        if create {
+            flags |= OpenFlags::SQLITE_OPEN_CREATE;
+        }
+        let connection = Connection::open_with_flags(path, flags)?;
         let version: Option<String> = connection
             .query_row("PRAGMA cipher_version", [], |row| row.get(0))
             .optional()?;
@@ -66,6 +77,13 @@ impl Database {
         connection.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
             row.get::<_, i64>(0)
         })?;
+        let schema: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if schema == 0 && !create {
+            return Err(DataError::ExistingStore(
+                "The selected database is empty or unrecognized. Restore an encrypted backup."
+                    .into(),
+            ));
+        }
         connection.busy_timeout(Duration::from_secs(3))?;
         connection.execute_batch(
             "PRAGMA foreign_keys = ON;
@@ -73,7 +91,6 @@ impl Database {
              PRAGMA journal_mode = DELETE;
              PRAGMA synchronous = FULL;",
         )?;
-        let schema: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         match schema {
             0 => connection.execute_batch(
                 "BEGIN IMMEDIATE;
@@ -88,17 +105,44 @@ impl Database {
                     WHERE finished_ms IS NULL;
                  CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id = 1), body TEXT NOT NULL);
                  INSERT INTO settings VALUES (1, '{\"unit\":\"Kg\",\"rest_alerts\":false}');
-                 PRAGMA user_version = 1;
+                 CREATE TABLE restore_metadata (
+                    id INTEGER PRIMARY KEY CHECK(id = 1), operation_id TEXT
+                 );
+                 INSERT INTO restore_metadata VALUES (1, NULL);
+                 PRAGMA user_version = 2;
                  COMMIT;",
             )?,
-            1 => {}
+            1 => connection.execute_batch(
+                "BEGIN IMMEDIATE;
+                 CREATE TABLE restore_metadata (
+                    id INTEGER PRIMARY KEY CHECK(id = 1), operation_id TEXT
+                 );
+                 INSERT INTO restore_metadata VALUES (1, NULL);
+                 PRAGMA user_version = 2;
+                 COMMIT;",
+            )?,
+            2 => {}
             _ => {
-                return Err(DataError::State(
+                return Err(DataError::ExistingStore(
                     "This database was created by a newer Rook version.".into(),
                 ));
             }
         }
-        Ok(Self { connection })
+        let database = Self { connection };
+        database.restore_receipt()?;
+        Ok(database)
+    }
+
+    pub fn restore_receipt(&self) -> Result<Option<String>, DataError> {
+        let receipt: Option<String> = self.connection.query_row(
+            "SELECT operation_id FROM restore_metadata WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        if let Some(id) = &receipt {
+            validate_id(id)?;
+        }
+        Ok(receipt)
     }
 
     pub fn close(self) -> Result<(), (Self, DataError)> {
@@ -413,7 +457,18 @@ impl Database {
             ));
         }
         let archive = decrypt_backup(&ciphertext, passphrase)?;
-        self.replace_archive(&archive)
+        self.replace_archive(&archive, None)
+    }
+
+    pub fn restore_backup_with_id(
+        &mut self,
+        ciphertext: Vec<u8>,
+        passphrase: String,
+        operation_id: String,
+    ) -> Result<(), DataError> {
+        validate_id(&operation_id)?;
+        let archive = decrypt_backup(&ciphertext, passphrase)?;
+        self.replace_archive(&archive, Some(&operation_id))
     }
 
     pub fn create_restored(
@@ -422,15 +477,49 @@ impl Database {
         ciphertext: Vec<u8>,
         passphrase: String,
     ) -> Result<Self, DataError> {
+        Self::create_restored_inner(path, key, ciphertext, passphrase, None)
+    }
+
+    pub fn create_restored_with_id(
+        path: &Path,
+        key: Vec<u8>,
+        ciphertext: Vec<u8>,
+        passphrase: String,
+        operation_id: String,
+    ) -> Result<Self, DataError> {
+        validate_id(&operation_id)?;
+        Self::create_restored_inner(path, key, ciphertext, passphrase, Some(&operation_id))
+    }
+
+    fn create_restored_inner(
+        path: &Path,
+        key: Vec<u8>,
+        ciphertext: Vec<u8>,
+        passphrase: String,
+        receipt: Option<&str>,
+    ) -> Result<Self, DataError> {
         let archive = decrypt_backup(&ciphertext, passphrase)?;
         let file = OpenOptions::new().write(true).create_new(true).open(path)?;
         drop(file);
         let mut database = Self::open(path, key)?;
-        database.replace_archive(&archive)?;
+        database.replace_archive(&archive, receipt)?;
         Ok(database)
     }
 
-    fn replace_archive(&mut self, archive: &Archive) -> Result<(), DataError> {
+    fn replace_archive(
+        &mut self,
+        archive: &Archive,
+        receipt: Option<&str>,
+    ) -> Result<(), DataError> {
+        self.replace_archive_observed(archive, receipt, |_| {})
+    }
+
+    fn replace_archive_observed(
+        &mut self,
+        archive: &Archive,
+        receipt: Option<&str>,
+        mut boundary: impl FnMut(bool),
+    ) -> Result<(), DataError> {
         archive.validate()?;
         let transaction = self.connection.transaction()?;
         transaction.execute("DELETE FROM routines", [])?;
@@ -456,14 +545,20 @@ impl Database {
                 ],
             )?;
         }
+        transaction.execute(
+            "UPDATE restore_metadata SET operation_id = ?1 WHERE id = 1",
+            [receipt],
+        )?;
+        boundary(false);
         transaction.commit()?;
+        boundary(true);
         Ok(())
     }
 }
 
 fn validate_passphrase(passphrase: &str) -> Result<(), DataError> {
     if passphrase.chars().count() < 12 {
-        return Err(DataError::State(
+        return Err(DataError::Backup(
             "Use at least 12 characters for the backup passphrase; several random words are better."
                 .into(),
         ));
@@ -473,13 +568,13 @@ fn validate_passphrase(passphrase: &str) -> Result<(), DataError> {
 
 pub fn decrypt_backup(ciphertext: &[u8], passphrase: String) -> Result<Archive, DataError> {
     if ciphertext.len() > MAX_BACKUP_BYTES + 1024 * 1024 {
-        return Err(DataError::State(
+        return Err(DataError::Backup(
             "The backup exceeds the prototype's size limit.".into(),
         ));
     }
     let decryptor = age::Decryptor::new_buffered(ciphertext).map_err(|_| DataError::Crypto)?;
     if !decryptor.is_scrypt() {
-        return Err(DataError::State(
+        return Err(DataError::Backup(
             "Choose a passphrase-encrypted Rook backup.".into(),
         ));
     }
@@ -494,11 +589,241 @@ pub fn decrypt_backup(ciphertext: &[u8], passphrase: String) -> Result<Archive, 
         .read_to_end(&mut plaintext)
         .map_err(|_| DataError::Crypto)?;
     if plaintext.len() > MAX_BACKUP_BYTES {
-        return Err(DataError::State(
+        return Err(DataError::Backup(
             "The decrypted backup exceeds the prototype's size limit.".into(),
         ));
     }
-    let archive: Archive = serde_json::from_slice(&plaintext)?;
-    archive.validate()?;
+    let archive: Archive = serde_json::from_slice(&plaintext)
+        .map_err(|_| DataError::Backup("The backup record format is invalid.".into()))?;
+    archive
+        .validate()
+        .map_err(|_| DataError::Backup("The backup contains invalid records.".into()))?;
     Ok(archive)
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+    use tempfile::TempDir;
+
+    const KEY: [u8; 32] = [71; 32];
+    const PHRASE: &str = "synthetic recovery fixture passphrase";
+    const RECEIPT: &str = "079eb305-d7d6-4f46-b21d-9b1322b7281c";
+
+    fn fixture(path: &Path, label: &str) -> Database {
+        let mut database = Database::open(path, KEY.to_vec()).expect("synthetic database");
+        database
+            .save_routine(
+                None,
+                label.into(),
+                vec![ExerciseDraft {
+                    id: None,
+                    name: "Synthetic press".into(),
+                    sets: 2,
+                    reps: 8,
+                    weight_kg: 42.5,
+                    rest_seconds: 90,
+                }],
+            )
+            .expect("routine");
+        let id = database.archive().expect("archive").routines[0].id.clone();
+        database.start_workout(&id).expect("workout");
+        database
+    }
+
+    #[test]
+    fn existing_only_open_never_initializes_missing_or_empty_storage() {
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("missing.sqlite");
+        assert!(Database::open_existing(&path, KEY.to_vec()).is_err());
+        assert!(!path.exists());
+        std::fs::write(&path, []).expect("empty fixture");
+        assert!(matches!(
+            Database::open_existing(&path, KEY.to_vec()),
+            Err(DataError::ExistingStore(_))
+        ));
+        assert_eq!(std::fs::metadata(path).expect("metadata").len(), 0);
+    }
+
+    #[test]
+    fn schema_one_migration_preserves_complete_archive() {
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("legacy.sqlite");
+        let database = fixture(&path, "Synthetic original");
+        let expected = database.archive().expect("archive");
+        database
+            .connection
+            .execute_batch("DROP TABLE restore_metadata; PRAGMA user_version = 1;")
+            .expect("schema one fixture");
+        database.close().map_err(|(_, e)| e).expect("close");
+        let migrated = Database::open_existing(&path, KEY.to_vec()).expect("migrate");
+        assert_eq!(migrated.archive().expect("archive"), expected);
+        assert_eq!(migrated.restore_receipt().expect("receipt"), None);
+        assert_eq!(
+            migrated
+                .connection
+                .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
+                .expect("schema"),
+            2
+        );
+    }
+
+    #[test]
+    fn receipt_commits_with_archive_and_is_not_portable() {
+        let directory = TempDir::new().expect("fixture");
+        let source = fixture(&directory.path().join("source.sqlite"), "Synthetic B");
+        let expected = source.archive().expect("archive");
+        let backup = source.export_backup(PHRASE.into()).expect("backup");
+        let mut destination = fixture(&directory.path().join("target.sqlite"), "Synthetic A");
+        let before = destination.archive().expect("archive");
+        assert!(
+            destination
+                .restore_backup_with_id(backup.clone(), "wrong".into(), RECEIPT.into())
+                .is_err()
+        );
+        assert_eq!(destination.archive().expect("archive"), before);
+        assert_eq!(destination.restore_receipt().expect("receipt"), None);
+        destination
+            .restore_backup_with_id(backup.clone(), PHRASE.into(), RECEIPT.into())
+            .expect("restore");
+        assert_eq!(destination.archive().expect("archive"), expected);
+        assert_eq!(
+            destination.restore_receipt().expect("receipt").as_deref(),
+            Some(RECEIPT)
+        );
+        let portable = destination.export_backup(PHRASE.into()).expect("portable");
+        let decrypted = decrypt_backup(&portable, PHRASE.into()).expect("decrypt");
+        assert_eq!(decrypted, expected);
+        assert!(
+            !serde_json::to_string(&decrypted)
+                .expect("json")
+                .contains(RECEIPT)
+        );
+        let recovered = Database::create_restored_with_id(
+            &directory.path().join("candidate.sqlite"),
+            vec![99; 32],
+            backup,
+            PHRASE.into(),
+            RECEIPT.into(),
+        )
+        .expect("candidate");
+        assert_eq!(recovered.archive().expect("archive"), expected);
+        assert_eq!(
+            recovered.restore_receipt().expect("receipt").as_deref(),
+            Some(RECEIPT)
+        );
+    }
+
+    #[test]
+    fn encrypted_and_decrypted_size_limits_are_exact() {
+        let encrypted_limit = MAX_BACKUP_BYTES + 1024 * 1024;
+        assert!(matches!(
+            decrypt_backup(&vec![0; encrypted_limit], PHRASE.into()),
+            Err(DataError::Crypto)
+        ));
+        assert!(matches!(
+            decrypt_backup(&vec![0; encrypted_limit + 1], PHRASE.into()),
+            Err(DataError::Backup(_))
+        ));
+        for extra in [0, 1] {
+            let mut plaintext = vec![b' '; MAX_BACKUP_BYTES + extra];
+            let end = plaintext.len();
+            plaintext[end - 2..].copy_from_slice(b"{}");
+            let encryptor =
+                age::Encryptor::with_user_passphrase(SecretString::from(PHRASE.to_owned()));
+            let mut ciphertext = Vec::new();
+            let mut writer = encryptor.wrap_output(&mut ciphertext).expect("age writer");
+            writer.write_all(&plaintext).expect("synthetic payload");
+            writer.finish().expect("finish");
+            let failure =
+                decrypt_backup(&ciphertext, PHRASE.into()).expect_err("invalid/oversized archive");
+            if extra == 0 {
+                assert!(
+                    matches!(failure, DataError::Backup(message) if message == "The backup record format is invalid.")
+                );
+            } else {
+                assert!(
+                    matches!(failure, DataError::Backup(message) if message == "The decrypted backup exceeds the prototype's size limit.")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn transaction_worker() {
+        let Ok(root) = std::env::var("ROOK_DB_TEST_ROOT") else {
+            return;
+        };
+        let root = Path::new(&root);
+        let committed = std::env::var("ROOK_DB_TEST_COMMITTED").expect("boundary") == "true";
+        let archive = decrypt_backup(
+            &std::fs::read(root.join("backup.age")).expect("backup"),
+            PHRASE.into(),
+        )
+        .expect("archive");
+        let mut database =
+            Database::open_existing(&root.join("target.sqlite"), KEY.to_vec()).expect("open");
+        database
+            .replace_archive_observed(&archive, Some(RECEIPT), |after_commit| {
+                if after_commit == committed {
+                    std::fs::write(root.join("boundary"), b"ready").expect("boundary");
+                    loop {
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                }
+            })
+            .expect("restore");
+    }
+
+    #[test]
+    fn process_termination_preserves_archive_and_receipt_atomicity() {
+        for committed in [false, true] {
+            let directory = TempDir::new().expect("fixture");
+            let source = fixture(&directory.path().join("source.sqlite"), "Synthetic B");
+            let expected = source.archive().expect("archive");
+            std::fs::write(
+                directory.path().join("backup.age"),
+                source.export_backup(PHRASE.into()).expect("backup"),
+            )
+            .expect("file");
+            let destination = fixture(&directory.path().join("target.sqlite"), "Synthetic A");
+            let original = destination.archive().expect("archive");
+            destination.close().map_err(|(_, e)| e).expect("close");
+            let mut child = Command::new(std::env::current_exe().expect("test executable"))
+                .args([
+                    "--exact",
+                    "recovery_tests::transaction_worker",
+                    "--nocapture",
+                ])
+                .env("ROOK_DB_TEST_ROOT", directory.path())
+                .env("ROOK_DB_TEST_COMMITTED", committed.to_string())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("worker");
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !directory.path().join("boundary").exists() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            child.kill().expect("terminate specific worker");
+            child.wait().expect("reap");
+            assert!(
+                directory.path().join("boundary").exists(),
+                "worker did not reach boundary"
+            );
+            let reopened =
+                Database::open_existing(&directory.path().join("target.sqlite"), KEY.to_vec())
+                    .expect("reopen");
+            assert_eq!(
+                reopened.archive().expect("archive"),
+                if committed { expected } else { original }
+            );
+            assert_eq!(
+                reopened.restore_receipt().expect("receipt").as_deref(),
+                if committed { Some(RECEIPT) } else { None }
+            );
+        }
+    }
 }

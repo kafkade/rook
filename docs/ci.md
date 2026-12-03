@@ -53,6 +53,35 @@ which passed and restored `CLEAN` merge readiness. No bypass or failing merge
 was attempted. This documentation records that evidence before the final
 source-PR merge.
 
+## Local interrupted-restore implementation evidence
+
+On 2026-10-11, `bash scripts/check-rust.sh` passed formatting, Clippy, and
+15 Rust tests, including exact backup-size boundaries, schema migration,
+receipts, and controlled transaction-worker termination. Repository checks
+passed 24 policy tests, workflow/shell/Markdown lint, and dependency policy.
+
+`SIMULATOR_UDID=340A249F-1F1D-4E77-AFB9-E49632BDB5F1 bash scripts/check-apple.sh`
+passed on Xcode 27 / iPhone 17 Pro / iOS 26.5. It regenerated bindings/project,
+verified host deployment metadata, passed the Rust-backed Swift transport test,
+compiled the unsigned iPhone target, and passed all 20 native tests without
+skips. The required test-identity check also passed. The local result bundle is
+`target/ci-results/656e76a8-c22d-44de-a853-17b5844ba5f1.xcresult`; it is ignored,
+synthetic-only evidence, not a published hosted run.
+
+An additional unsigned Release compilation passed with:
+
+```sh
+xcodebuild -project apple/Rook.xcodeproj -scheme Rook -configuration Release \
+  -destination 'generic/platform=iOS' -derivedDataPath target/ci-release-device \
+  build CODE_SIGNING_ALLOWED=NO -quiet
+```
+
+The compiled Release binary did not contain `ROOK_RESTORE_TEST` or
+`RookRecoveryTestBoundary` controls. The keyboard-edit invalid-frame runtime
+warning remains. Physical-device locking/file protection, VoiceOver, arbitrary
+power loss, and independent security assessment remain unverified. These
+changes are uncommitted and have not run through hosted Xcode 26.6 CI.
+
 ## Toolchain
 
 | Tool | Source of truth |
@@ -97,11 +126,20 @@ bash scripts/build-apple.sh simulator
 
 `check-apple.sh` regenerates bindings/project/icon, runs the host Swift
 transport test, compiles the unsigned iPhone target, and runs the entire native
-UI suite. It also checks the host archive/dylib deployment metadata against
+UI and app-hosted recovery suite. It checks both a no-skips result summary and
+the exact required workout/recovery test identities, so additional old UI
+tests cannot conceal a missing recovery target. It also checks the host archive/dylib deployment metadata against
 RookKit's macOS 14 floor. It selects exactly one available simulator before doing the work.
 `SIMULATOR_NAME` and `SIMULATOR_RUNTIME` may select an exact local pair, or
 `SIMULATOR_UDID` may select an already available iPhone on another runtime.
 CI still asserts its pinned Xcode version.
+
+The Rook scheme now includes `RookRecoveryTests` as well as `RookUITests`.
+Recovery fixtures and DEBUG-only pause controls require an isolated test UUID;
+production builds do not honor those controls. UI tests terminate/relaunch at
+metadata, candidate, key, selector, reopen, and transactional commit boundaries.
+Injected notification adapters cover ordering/failure without claiming OS
+delivery or hardware-lock proof.
 
 Use `xcrun simctl list devices available` to find local identifiers. Each
 simulator has its own apps/data. Build-only success does not install Rook on
