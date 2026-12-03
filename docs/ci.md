@@ -68,6 +68,13 @@ skips. The required test-identity check also passed. The local result bundle is
 `target/ci-results/656e76a8-c22d-44de-a853-17b5844ba5f1.xcresult`; it is ignored,
 synthetic-only evidence, not a published hosted run.
 
+On 2026-12-03 the first hosted run of that suite (PR #10) exceeded the
+120-second per-test allowance: one UI test looped over all eight interrupted
+restore boundaries, two cold launches each. Every boundary is now a separate
+UI test with its own required identity; the allowance is unchanged. The same
+command passed locally with all 27 native tests and no skips; each boundary
+test took about 10 seconds.
+
 An additional unsigned Release compilation passed with:
 
 ```sh

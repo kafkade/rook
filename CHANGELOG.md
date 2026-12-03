@@ -18,6 +18,8 @@
   successful main and documentation/code PR validation.
 - Verified failed-prerequisite/recovery behavior and merged infrastructure
   definition, with a final scoped plan confirming no resource drift.
+- rook brand identity: the start-repeat mark on blue, with light, dark, and
+  tinted app icons, wordmark, lockups, and a GitHub social preview.
 
 ### Fixed
 
