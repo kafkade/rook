@@ -262,9 +262,9 @@ final class RookModel: ObservableObject {
 
     func addExample() async {
         let exercises = [
-            ExerciseDraft(id: nil, name: "Bench press", sets: 3, reps: 8, weightKg: 0, restSeconds: 90),
-            ExerciseDraft(id: nil, name: "Seated row", sets: 3, reps: 10, weightKg: 0, restSeconds: 90),
-            ExerciseDraft(id: nil, name: "Overhead press", sets: 3, reps: 8, weightKg: 0, restSeconds: 90)
+            ExerciseDraft(id: nil, exerciseId: nil, name: "Bench press", sets: 3, reps: 8, weightKg: 0, restSeconds: 90),
+            ExerciseDraft(id: nil, exerciseId: nil, name: "Seated row", sets: 3, reps: 10, weightKg: 0, restSeconds: 90),
+            ExerciseDraft(id: nil, exerciseId: nil, name: "Overhead press", sets: 3, reps: 8, weightKg: 0, restSeconds: 90)
         ]
         _ = await perform(.saveRoutine(nil, "Upper body", exercises))
     }
@@ -440,7 +440,7 @@ final class RookModel: ObservableObject {
     private func runTestRestore() async throws {
         let (root, account) = try await repository.testLocation()
         _ = try await repository.perform(.saveRoutine(nil, "Synthetic original", [
-            ExerciseDraft(id: nil, name: "Synthetic press", sets: 2, reps: 8, weightKg: 42.5, restSeconds: 90)
+            ExerciseDraft(id: nil, exerciseId: nil, name: "Synthetic press", sets: 2, reps: 8, weightKg: 42.5, restSeconds: 90)
         ]), expectedEpoch: sessionEpoch)
         if ProcessInfo.processInfo.environment["ROOK_RESTORE_TEST_MODE"] != "transaction" {
             try await repository.close(expectedEpoch: sessionEpoch)
@@ -449,7 +449,7 @@ final class RookModel: ObservableObject {
         let sourceURL = root.appendingPathComponent("synthetic-source.sqlite")
         let source = try RookEngine(path: sourceURL.path, key: Data(repeating: 83, count: 32))
         _ = try source.saveRoutine(id: nil, name: "Synthetic restored", exercises: [
-            ExerciseDraft(id: nil, name: "Synthetic row", sets: 2, reps: 10, weightKg: 20, restSeconds: 60)
+            ExerciseDraft(id: nil, exerciseId: nil, name: "Synthetic row", sets: 2, reps: 10, weightKg: 20, restSeconds: 60)
         ])
         let backup = try source.exportBackup(passphrase: "synthetic native recovery passphrase")
         try source.close()

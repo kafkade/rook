@@ -16,11 +16,23 @@ final class EngineTests: XCTestCase {
             key: Data(repeating: 7, count: 32)
         )
         let plan = ExerciseDraft(
-            id: nil, name: "Synthetic press", sets: 3, reps: 8,
+            id: nil, exerciseId: nil, name: "Synthetic press", sets: 3, reps: 8,
             weightKg: 60, restSeconds: 90
         )
         let routine = try XCTUnwrap(engine.saveRoutine(id: nil, name: "Synthetic routine", exercises: [plan]).routines.first)
+        let shared = try engine.saveRoutine(id: nil, name: "Synthetic second", exercises: [
+            ExerciseDraft(id: nil, exerciseId: nil, name: " synthetic PRESS ", sets: 1, reps: 5, weightKg: 20, restSeconds: 0)
+        ])
+        let exercise = try XCTUnwrap(shared.exercises.first)
+        XCTAssertEqual(shared.exercises.count, 1)
+        XCTAssertEqual(exercise.name, "Synthetic press")
+        XCTAssertEqual(exercise.measure, .weightReps)
+        XCTAssertNil(exercise.equipment)
+        XCTAssertTrue(exercise.primaryMuscles.isEmpty)
+        XCTAssertEqual(Set(shared.routines.map { $0.exercises[0].exerciseId }), [exercise.id])
+        XCTAssertEqual(routine.exercises.first?.name, "Synthetic press")
         let active = try XCTUnwrap(engine.startWorkout(routineId: routine.id).active)
+        XCTAssertEqual(active.exercises.first?.exerciseId, exercise.id)
         let set = try XCTUnwrap(active.exercises.first?.sets.first)
         let logged = try engine.updateSet(setId: set.id, weight: 135, unit: .lb, reps: 8, completed: true)
         XCTAssertEqual(logged.active?.completedSets, 1)

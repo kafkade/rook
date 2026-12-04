@@ -23,8 +23,13 @@ is used for generation, not loaded into the app.
 ## Persistence and recovery
 
 The engine allows one active workout. Completed history contains snapshots
-independent of later routine changes. Exercise template IDs maintain progress
-series across renames. Canonical weights are kilograms; display/edit conversion
+independent of later routine changes. Exercises form a catalog with one ID
+per movement (ADR 0004): routine entries reference an exercise ID, and workout
+snapshots keep the exercise ID plus the name as performed. Progress series key
+on exercise ID. Until an exercise picker exists, a typed name links to the
+first active exercise with the same case- and whitespace-insensitive name, or
+creates a user exercise; editing a name relinks the entry and never renames
+the exercise. Canonical weights are kilograms; display/edit conversion
 preserves values rather than resaving rounded display text on completion.
 
 Valid draft inputs debounce-save and explicit actions flush pending edits.
@@ -32,6 +37,12 @@ Incomplete invalid input remains a visible edit, not a fabricated successful
 save. A session epoch rejects stale commands before storage mutation; a monotonic
 sequence orders snapshots within that epoch. Restore quarantines edits until
 replacement or non-replacement is established.
+
+Schema 3 adds the exercise catalog. Its migration runs in one transaction
+through the same pure `migrate_v1` conversion used for version 1 backups: each
+routine entry and historical template becomes a user exercise whose ID is the
+template ID, so repeated conversion of the same data yields identical records.
+Equal names are not merged automatically.
 
 Schema 2 adds an encrypted local restore receipt. Open-store restore commits
 it with the imported archive; closed-store recovery prepares a separate

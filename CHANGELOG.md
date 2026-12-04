@@ -30,6 +30,11 @@
   database key uses a matching Keychain service. Existing prototype installs
   report a missing key after updating and need a restore from an encrypted
   backup or a reinstall.
+- Exercises now have one identity across routines: typing the same exercise
+  name in two routines links both to the same exercise, and Progress charts
+  follow an exercise across routines. Existing routines and history migrate
+  automatically without data loss. Backups are now archive version 2; older
+  backups still restore.
 
 ### Fixed
 
