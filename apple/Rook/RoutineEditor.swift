@@ -4,6 +4,7 @@ import RookKit
 private struct ExerciseForm: Identifiable {
     let id = UUID()
     var storedID: String?
+    var exerciseID: String?
     var name = ""
     var sets = 3
     var reps = "8"
@@ -29,7 +30,7 @@ struct RoutineEditor: View {
         _exercises = State(initialValue: routine?.exercises.map { plan in
             let weight = RookNumber.weight(plan.weightKg, unit: unit)
             return ExerciseForm(
-                storedID: plan.id, name: plan.name, sets: Int(plan.sets),
+                storedID: plan.id, exerciseID: plan.exerciseId, name: plan.name, sets: Int(plan.sets),
                 reps: String(plan.reps), weight: weight, rest: Int(plan.restSeconds),
                 originalWeightKg: plan.weightKg, initialWeight: weight
             )
@@ -109,7 +110,7 @@ struct RoutineEditor: View {
                     weight = try canonicalWeight(weight: RookNumber.parse(exercise.weight), unit: unit)
                 }
                 return ExerciseDraft(
-                    id: exercise.storedID, name: exercise.name,
+                    id: exercise.storedID, exerciseId: exercise.exerciseID, name: exercise.name,
                     sets: UInt32(exercise.sets), reps: try RookNumber.reps(exercise.reps),
                     weightKg: weight, restSeconds: UInt32(exercise.rest)
                 )

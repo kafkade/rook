@@ -55,9 +55,91 @@ impl From<core::WeightUnit> for WeightUnit {
     }
 }
 
+macro_rules! mirror_enum {
+    ($name:ident { $($variant:ident),+ $(,)? }) => {
+        #[derive(Clone, Copy, uniffi::Enum)]
+        pub enum $name {
+            $($variant),+
+        }
+
+        impl From<core::$name> for $name {
+            fn from(value: core::$name) -> Self {
+                match value {
+                    $(core::$name::$variant => Self::$variant),+
+                }
+            }
+        }
+    };
+}
+
+mirror_enum!(MeasureType { WeightReps });
+mirror_enum!(Equipment {
+    Barbell,
+    Dumbbell,
+    Kettlebell,
+    Machine,
+    Cable,
+    SmithMachine,
+    Bodyweight,
+    Band,
+    Other,
+});
+mirror_enum!(Muscle {
+    Chest,
+    UpperBack,
+    Lats,
+    LowerBack,
+    Traps,
+    FrontDelts,
+    SideDelts,
+    RearDelts,
+    Biceps,
+    Triceps,
+    Forearms,
+    Abs,
+    Obliques,
+    Glutes,
+    Quads,
+    Hamstrings,
+    Adductors,
+    Abductors,
+    Calves,
+    Neck,
+});
+
+#[derive(uniffi::Record)]
+pub struct Exercise {
+    pub id: String,
+    pub name: String,
+    pub measure: MeasureType,
+    pub equipment: Option<Equipment>,
+    pub primary_muscles: Vec<Muscle>,
+    pub secondary_muscles: Vec<Muscle>,
+    pub archived: bool,
+}
+
+impl From<core::Exercise> for Exercise {
+    fn from(value: core::Exercise) -> Self {
+        Self {
+            id: value.id,
+            name: value.name,
+            measure: value.measure.into(),
+            equipment: value.equipment.map(Into::into),
+            primary_muscles: value.primary_muscles.into_iter().map(Into::into).collect(),
+            secondary_muscles: value
+                .secondary_muscles
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            archived: value.archived,
+        }
+    }
+}
+
 #[derive(uniffi::Record)]
 pub struct ExerciseDraft {
     pub id: Option<String>,
+    pub exercise_id: Option<String>,
     pub name: String,
     pub sets: u32,
     pub reps: u32,
@@ -65,9 +147,11 @@ pub struct ExerciseDraft {
     pub rest_seconds: u32,
 }
 
+/// A routine entry; `name` is resolved from the exercise catalog.
 #[derive(uniffi::Record)]
 pub struct ExercisePlan {
     pub id: String,
+    pub exercise_id: String,
     pub name: String,
     pub sets: u32,
     pub reps: u32,
@@ -94,6 +178,7 @@ pub struct WorkoutSet {
 pub struct WorkoutExercise {
     pub id: String,
     pub template_id: String,
+    pub exercise_id: String,
     pub name: String,
     pub rest_seconds: u32,
     pub sets: Vec<WorkoutSet>,
@@ -116,26 +201,32 @@ pub struct Workout {
 pub struct Snapshot {
     pub unit: WeightUnit,
     pub rest_alerts: bool,
+    pub exercises: Vec<Exercise>,
     pub routines: Vec<Routine>,
     pub history: Vec<Workout>,
     pub active: Option<Workout>,
 }
 
-impl From<core::Routine> for Routine {
-    fn from(value: core::Routine) -> Self {
+impl Routine {
+    fn resolve(value: core::Routine, catalog: &[core::Exercise]) -> Self {
         Self {
             id: value.id,
             name: value.name,
             exercises: value
                 .exercises
                 .into_iter()
-                .map(|exercise| ExercisePlan {
-                    id: exercise.id,
-                    name: exercise.name,
-                    sets: exercise.sets,
-                    reps: exercise.reps,
-                    weight_kg: exercise.weight_kg,
-                    rest_seconds: exercise.rest_seconds,
+                .map(|plan| ExercisePlan {
+                    name: catalog
+                        .iter()
+                        .find(|exercise| exercise.id == plan.exercise_id)
+                        .map(|exercise| exercise.name.clone())
+                        .unwrap_or_default(),
+                    id: plan.id,
+                    exercise_id: plan.exercise_id,
+                    sets: plan.sets,
+                    reps: plan.reps,
+                    weight_kg: plan.weight_kg,
+                    rest_seconds: plan.rest_seconds,
                 })
                 .collect(),
         }
@@ -161,6 +252,7 @@ impl From<core::Workout> for Workout {
                 .map(|exercise| WorkoutExercise {
                     id: exercise.id,
                     template_id: exercise.template_id,
+                    exercise_id: exercise.exercise_id,
                     name: exercise.name,
                     rest_seconds: exercise.rest_seconds,
                     sets: exercise
@@ -190,11 +282,19 @@ fn snapshot(database: &Database) -> Result<Snapshot, RookError> {
             active = Some(workout.into());
         }
     }
-    let mut routines: Vec<Routine> = archive.routines.into_iter().map(Into::into).collect();
+    // Archive validation guarantees every plan resolves to a catalog exercise.
+    let mut routines: Vec<Routine> = archive
+        .routines
+        .into_iter()
+        .map(|routine| Routine::resolve(routine, &archive.exercises))
+        .collect();
     routines.sort_by_key(|routine| routine.name.to_lowercase());
+    let mut exercises: Vec<Exercise> = archive.exercises.into_iter().map(Into::into).collect();
+    exercises.sort_by_key(|exercise| exercise.name.to_lowercase());
     Ok(Snapshot {
         unit: archive.settings.unit.into(),
         rest_alerts: archive.settings.rest_alerts,
+        exercises,
         routines,
         history,
         active,
@@ -328,6 +428,7 @@ impl RookEngine {
                     .into_iter()
                     .map(|exercise| core::ExerciseDraft {
                         id: exercise.id,
+                        exercise_id: exercise.exercise_id,
                         name: exercise.name,
                         sets: exercise.sets,
                         reps: exercise.reps,

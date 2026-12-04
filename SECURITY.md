@@ -10,10 +10,13 @@ protections. This is not an independently audited implementation or a blanket
 `rook-db` uses bundled SQLCipher with vendored OpenSSL, through `rusqlite`.
 Opening requires a 32-byte raw key, verifies SQLCipher is present, and checks
 the existing schema before performing migrations. It never falls back to
-plaintext SQLite. Schema version 2 stores versioned model JSON and a local
-restore-operation receipt inside encrypted pages; these are not separate
-plaintext workout JSON files. Version 1 migrates transactionally without
-changing workout records. Portable archives remain version 1.
+plaintext SQLite. Schema version 3 stores versioned model JSON, an exercise
+catalog, and a local restore-operation receipt inside encrypted pages; these
+are not separate plaintext workout JSON files. Versions 1 and 2 migrate
+transactionally without changing workout records: an interrupted migration
+leaves the earlier schema intact and retries on the next open. Portable
+archives are version 2; version 1 backups still restore and are converted on
+import.
 
 The iOS app generates the key using `SecRandomCopyBytes` and stores it as a
 Keychain generic password with
@@ -44,16 +47,17 @@ The decrypted UTF-8 JSON document has these top-level fields:
 
 | Field | Contents |
 | --- | --- |
-| `version` | Integer `1` |
+| `version` | Integer `2` (version `1` backups are still accepted) |
 | `settings` | Units and local rest-alert preference |
-| `routines` | Routine and exercise templates with stable UUIDs |
+| `exercises` | User exercises with stable UUIDs, measure type, equipment, and muscle groups |
+| `routines` | Routines whose entries reference exercises by ID |
 | `workouts` | Active and completed workout snapshots, sets, and timestamps |
 
 The complete record schema is defined by the serde models in
 `crates/rook-core/src/lib.rs`. Times are UTC milliseconds and weights are
 canonical kilograms. Unknown fields and unsupported versions are rejected.
 Archives are validated for record IDs, duplicates, counts, finite values,
-timestamps, and at most one active workout. The device database key is never
+timestamps, exercise references, and at most one active workout. The device database key is never
 part of the archive. An age-compatible passphrase decryption tool can recover
 the JSON, but doing so creates plaintext outside rook's protections.
 
@@ -95,8 +99,9 @@ The original is retained until the selected replacement has reopened and its
 records are readable. Cleanup errors are surfaced separately from data success.
 Corrupt metadata and unknown artifacts are preserved, not interpreted as
 deletion authority. Existing-only opening never initializes a missing or empty
-selected store. Downgrading to a binary unaware of schema 2 and the selector
-is unsupported; keep portable backups.
+selected store. Downgrading to a binary unaware of schema 3 and the selector
+is unsupported, and older binaries cannot read version 2 archives; keep
+portable backups.
 
 After interruption, rook opens only the selected usable store; it does not
 promote an orphan candidate or switch to a retained original automatically.

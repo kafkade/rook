@@ -58,7 +58,7 @@ final class RecoveryTests: XCTestCase {
     private func seedOriginal(_ fixture: Fixture) async throws -> StoreUpdate {
         _ = try await fixture.repository.open()
         return try await fixture.repository.perform(.saveRoutine(nil, "Synthetic original", [
-            ExerciseDraft(id: nil, name: "Synthetic press", sets: 2, reps: 8, weightKg: 42.5, restSeconds: 90)
+            ExerciseDraft(id: nil, exerciseId: nil, name: "Synthetic press", sets: 2, reps: 8, weightKg: 42.5, restSeconds: 90)
         ]), expectedEpoch: 0)
     }
 
@@ -66,7 +66,7 @@ final class RecoveryTests: XCTestCase {
         let path = fixture.root.appendingPathComponent("synthetic-source.sqlite")
         let engine = try RookEngine(path: path.path, key: Data(repeating: 83, count: 32))
         let routine = try XCTUnwrap(engine.saveRoutine(id: nil, name: "Synthetic restored", exercises: [
-            ExerciseDraft(id: nil, name: "Synthetic row", sets: 2, reps: 10, weightKg: 20, restSeconds: 60)
+            ExerciseDraft(id: nil, exerciseId: nil, name: "Synthetic row", sets: 2, reps: 10, weightKg: 20, restSeconds: 60)
         ]).routines.first)
         let active = try XCTUnwrap(engine.startWorkout(routineId: routine.id).active)
         let set = try XCTUnwrap(active.exercises.first?.sets.first)

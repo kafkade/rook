@@ -108,9 +108,12 @@ struct ProgressViewPage: View {
     private var series: [ExerciseSeries] {
         var seen = Set<String>()
         var result: [ExerciseSeries] = []
+        let catalog = Dictionary(
+            (model.snapshot?.exercises ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }
+        )
         for workout in model.snapshot?.history ?? [] {
-            for exercise in workout.exercises where seen.insert(exercise.templateId).inserted {
-                result.append(ExerciseSeries(id: exercise.templateId, label: "\(exercise.name) · \(workout.routineName)"))
+            for exercise in workout.exercises where seen.insert(exercise.exerciseId).inserted {
+                result.append(ExerciseSeries(id: exercise.exerciseId, label: catalog[exercise.exerciseId] ?? exercise.name))
             }
         }
         return result.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
@@ -118,7 +121,7 @@ struct ProgressViewPage: View {
 
     private var points: [ProgressPoint] {
         (model.snapshot?.history ?? []).reversed().compactMap { workout in
-            guard let exercise = workout.exercises.first(where: { $0.templateId == selected }) else { return nil }
+            guard let exercise = workout.exercises.first(where: { $0.exerciseId == selected }) else { return nil }
             let sets = exercise.sets.filter(\.completed)
             guard let maximum = sets.map(\.weightKg).max() else { return nil }
             return ProgressPoint(

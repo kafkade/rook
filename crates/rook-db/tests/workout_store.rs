@@ -21,6 +21,7 @@ fn routine(database: &mut Database) -> String {
             MARKER.into(),
             vec![ExerciseDraft {
                 id: None,
+                exercise_id: None,
                 name: "Synthetic press".into(),
                 sets: 2,
                 reps: 8,
@@ -133,6 +134,7 @@ fn full_workout_loop_preserves_drafts_rest_deadlines_and_historical_snapshots() 
             "Renamed routine".into(),
             vec![ExerciseDraft {
                 id: Some(plan.id),
+                exercise_id: None,
                 name: "Renamed exercise".into(),
                 sets: 2,
                 reps: 12,
@@ -226,7 +228,7 @@ fn unsupported_or_invalid_backup_is_rejected_before_replacement_or_file_creation
     store.start_workout(&id).expect("start");
     let before = store.archive().expect("archive");
     let mut invalid = before.clone();
-    invalid.version = 2;
+    invalid.version = 3;
     let ciphertext = encrypted_archive(&invalid);
     assert!(
         store
@@ -236,7 +238,7 @@ fn unsupported_or_invalid_backup_is_rejected_before_replacement_or_file_creation
     let path = directory.path().join("should-not-exist.sqlite");
     assert!(Database::create_restored(&path, vec![1; 32], ciphertext, PASSPHRASE.into()).is_err());
     assert!(!path.exists());
-    invalid.version = 1;
+    invalid.version = 2;
     invalid.workouts.push(invalid.workouts[0].clone());
     assert!(
         store
@@ -266,4 +268,75 @@ fn encrypted_journal_does_not_contain_workout_text() {
             .any(|window| window == MARKER.as_bytes())
     );
     connection.execute_batch("ROLLBACK").expect("rollback");
+}
+
+#[test]
+fn routines_share_exercises_by_name_and_history_keeps_performed_names() {
+    let directory = TempDir::new().expect("temporary fixture directory");
+    let mut store = database(&directory.path().join("rook.sqlite"));
+    let first = routine(&mut store);
+    let draft = |exercise_id: Option<String>, name: &str| ExerciseDraft {
+        id: None,
+        exercise_id,
+        name: name.into(),
+        sets: 1,
+        reps: 5,
+        weight_kg: 20.0,
+        rest_seconds: 0,
+    };
+    store
+        .save_routine(
+            None,
+            "Second".into(),
+            vec![draft(None, " synthetic PRESS ")],
+        )
+        .expect("second routine");
+    let archive = store.archive().expect("archive");
+    assert_eq!(archive.exercises.len(), 1);
+    let press = archive.exercises[0].id.clone();
+    assert!(
+        archive
+            .routines
+            .iter()
+            .all(|r| r.exercises[0].exercise_id == press)
+    );
+
+    store.start_workout(&first).expect("start");
+    let set = store.archive().expect("archive").workouts[0].exercises[0].sets[0]
+        .id
+        .clone();
+    store.update_set(&set, 60.0, 8, Some(true)).expect("set");
+    store.finish_workout().expect("finish");
+    let plan = store
+        .archive()
+        .expect("archive")
+        .routines
+        .iter()
+        .find(|r| r.id == first)
+        .expect("routine")
+        .exercises[0]
+        .clone();
+    store
+        .save_routine(
+            Some(first.clone()),
+            MARKER.into(),
+            vec![ExerciseDraft {
+                id: Some(plan.id),
+                ..draft(Some(press.clone()), "Synthetic incline")
+            }],
+        )
+        .expect("rename row");
+    let archive = store.archive().expect("archive");
+    assert_eq!(archive.exercises.len(), 2);
+    assert!(
+        archive
+            .exercises
+            .iter()
+            .any(|e| e.id == press && e.name == "Synthetic press")
+    );
+    let workout = &archive.workouts[0].exercises[0];
+    assert_eq!(
+        (workout.exercise_id.as_str(), workout.name.as_str()),
+        (press.as_str(), "Synthetic press")
+    );
 }
