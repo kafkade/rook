@@ -51,9 +51,10 @@ describe local encryption as authentication or future encrypted sync.
 
 ## Extensions and decisions
 
-Do not introduce cloud services, telemetry, curated catalogs, Watch targets,
-HealthKit, or browser adapters until requested. A shared Rust domain does not
-make native storage, Keychain, or SwiftUI portable to the web.
+Do not introduce cloud services or telemetry. Add catalogs, Watch targets,
+HealthKit, or browser adapters only through their roadmap issue and the
+governing ADR (0004–0011). A shared Rust domain does not make native storage,
+Keychain, or SwiftUI portable to the web.
 
 Use a short ADR in `docs/adr/` for an approved material change to architecture,
 schema, security, or recovery. Do not turn a proposal into an approved decision

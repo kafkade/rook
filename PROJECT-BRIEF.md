@@ -23,8 +23,14 @@ Route markers is the approved native direction: adaptive navy/slate and amber,
 system SF/Dynamic Type, completion markers, and native controls. Inline workout
 comparison charts are deferred, not the separate basic Progress view.
 
-Curated exercises and Apple Health belong to a following release. Apple Watch,
-runs/races, sync, and web remain future possibilities, not implemented scope.
+On 2026-12-03 the maintainer accepted a staged roadmap
+([ADR 0003](docs/adr/0003-release-stages-and-roadmap.md), `docs/roadmap.md`):
+Alpha (personal daily driver), Beta, 1.0, 2.0 Endurance, and 3.0 Everywhere,
+tracked as GitHub milestones. A bundled starter exercise library moves into
+Alpha, superseding the earlier following-release placement. Apple Health
+follows in Beta. Apple Watch, runs/races, sync, and web are planned in later
+stages, not implemented scope. ADRs 0004–0011 record the accepted model and
+privacy decisions for those stages.
 
 ## Architecture and privacy decisions
 

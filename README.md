@@ -133,9 +133,10 @@ memory. This implementation has not received an independent security audit.
 
 ## Incremental scope
 
-Apple Watch, HealthKit, a curated exercise library, run/race tracking, sync,
-and web are not implemented. Reuse the core when those features are requested;
-do not assume Apple's storage or UI adapters will run in a browser.
+Apple Watch, HealthKit, an exercise library, run/race tracking, sync,
+and web are not implemented yet; [docs/roadmap.md](docs/roadmap.md) orders
+them. Reuse the core for those features; do not assume Apple's storage or UI
+adapters will run in a browser.
 
 [PRODUCT.md](PRODUCT.md) records product truth, [PROJECT-BRIEF.md](PROJECT-BRIEF.md)
 preserves decisions, [DESIGN.md](DESIGN.md) records the built native design system,

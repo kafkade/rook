@@ -48,8 +48,9 @@ choices that materially affect scope, architecture, security, or recovery.
 - First release: iOS, initially for personal use, with possible App Store
   distribution. No account, server, or cloud sync required.
 - Essentials: routines, sets/reps/weight, rest timer, history, progress charts.
-- Curated exercise library and Apple Health belong to the following release.
-  Manual exercise definitions are needed before the curated library exists.
+- A bundled starter exercise library is Alpha scope (ADR 0004); Apple Health
+  follows in Beta. The roadmap and its stages are in `docs/roadmap.md` and
+  ADR 0003; ADRs 0003–0011 were accepted on 2026-12-03.
 - Apple Watch support is planned; a web interface is a later possibility.
 - Keep naming broad enough for strength training, future runs, and possible
   race tracking. Do not add those future activities to the initial release
