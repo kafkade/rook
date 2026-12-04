@@ -150,8 +150,11 @@ On 2026-10-31 the maintainer approved a device-readiness sequence, tracked in
 physical verification with a temporary Personal Team, then Kafkade
 organization enrollment, then a permanent bundle-identifier decision, then
 daily use with Kafkade signing and regular encrypted backups. One iPhone is
-available, so second-device restore remains blocked. The permanent identifier
-remains an open decision.
+available, so second-device restore remains blocked. On 2026-12-04 the
+maintainer chose the permanent bundle identifier `com.kafkade.rook` and the
+Keychain service `com.kafkade.rook.database.v1` (ADR 0012); Personal Team
+builds keep `dev.rook.prototype`. Kafkade's organization enrollment is in
+review.
 
 [Toku](https://github.com/kafkade/toku) is architecture/workflow inspiration,
 not a build dependency. Its plaintext local-store policy is not rook's policy.

@@ -136,6 +136,7 @@ Recovery insights, optional end-to-end encrypted sync, web viewer, and sharing.
 | [0009](adr/0009-on-device-training-rules.md) | On-device, explainable training rules |
 | [0010](adr/0010-activity-model-for-endurance.md) | Activity model for endurance training |
 | [0011](adr/0011-sync-and-multi-platform-principles.md) | Principles for sync and additional platforms |
+| [0012](adr/0012-permanent-bundle-identifier.md) | Permanent bundle identifier |
 
 ## Deliberately excluded
 

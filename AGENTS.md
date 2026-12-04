@@ -63,9 +63,10 @@ choices that materially affect scope, architecture, security, or recovery.
   not a binding extra condition. Biometrics and production distribution remain
   open.
 
-Local prototype implementation is authorized. Do not choose permanent signed
-product identifiers, provision infrastructure, or publish anything as a side
-effect. Resolve material prototype and security choices before implementing
+Local prototype implementation is authorized. The permanent bundle identifier
+is `com.kafkade.rook` (ADR 0012); do not change it, the signing team, or the
+Keychain service without a new ADR and migration plan. Do not provision
+infrastructure or publish anything as a side effect. Resolve material prototype and security choices before implementing
 them.
 
 The staged DevOps plan in `DEVOPS-PLAN.md` was approved on 2026-10-10.

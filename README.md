@@ -88,9 +88,13 @@ xcodebuild -project apple/Rook.xcodeproj -scheme Rook \
 Running on a real iPhone requires selecting your own signing team in Xcode.
 Follow [docs/device-readiness.md](docs/device-readiness.md) for physical-device
 testing and the path to everyday use.
-`dev.rook.prototype` is a temporary bundle identifier, not an approved
-production identifier. Do not change it casually on a device holding data:
-app-container and Keychain access are tied to the application's identity.
+The permanent bundle identifier is `com.kafkade.rook`
+([ADR 0012](docs/adr/0012-permanent-bundle-identifier.md)); only the Kafkade
+team signs it. Personal Team builds generate the project with
+`ROOK_BUNDLE_ID=dev.rook.prototype bash scripts/build-apple.sh device`.
+App-container and Keychain access are tied to the application's identity:
+changing the identifier, signing team, or Keychain service strands local data
+and requires restoring an encrypted backup.
 
 ## Local checks
 
