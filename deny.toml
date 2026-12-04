@@ -4,6 +4,19 @@ all-features = true
 [advisories]
 db-urls = ["https://github.com/RustSec/advisory-db"]
 yanked = "deny"
+# Each ignore is scoped to a dependency with no fixed release reachable from
+# Rook's graph. Remove it when the upstream fix becomes available.
+ignore = [
+    # crypto-bigint 0.5 via age 0.12.1 -> p256. age uses P-256 only for tag and
+    # SSH recipients; Rook encrypts backups with scrypt passphrase recipients.
+    { id = "RUSTSEC-2026-0387", reason = "Unreachable: P-256 recipients unused; awaiting age release on crypto-bigint >= 0.7.6" },
+    # curve25519-dalek 4.1.3 via age -> x25519-dalek. Only the nightly AVX-512
+    # backend on x86_64 is affected, and x25519 x-only multiplication is not.
+    { id = "RUSTSEC-2026-0620", reason = "Not affected: stable toolchain, arm64 iOS target, x25519-only use; awaiting age release" },
+    # basic-toml is reached only through proc-macros and the UniFFI bindgen
+    # CLI; it is not linked into the iOS library.
+    { id = "RUSTSEC-2026-0374", reason = "Build-time only, via askama (uniffi_bindgen) and i18n-embed macros (age)" },
+]
 
 [licenses]
 confidence-threshold = 0.93
@@ -40,6 +53,13 @@ allow = ["MPL-2.0"]
 [[licenses.exceptions]]
 name = "uniffi_udl"
 allow = ["MPL-2.0"]
+
+# The bundled SQLCipher amalgamation declares SQLite's blessing and
+# libtomcrypt's WTFPL terms; previous libsqlite3-sys releases bundled the same
+# SQLite source under the crate's MIT declaration.
+[[licenses.exceptions]]
+name = "sqlcipher-src"
+allow = ["blessing", "WTFPL"]
 
 [bans]
 multiple-versions = "allow"
