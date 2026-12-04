@@ -1,6 +1,70 @@
 import XCTest
 
 final class RookUITests: XCTestCase {
+    // One test per boundary: each scenario needs two cold launches, so a single
+    // loop over every boundary exceeds the per-test execution allowance on CI.
+    @MainActor
+    func testInterruptedRestoreAfterMetadataWriteRequiresRetry() throws {
+        try assertInterruptedRestore(at: "metadata.afterWrite", committed: false)
+    }
+
+    @MainActor
+    func testInterruptedRestoreAfterMetadataSyncRequiresRetry() throws {
+        try assertInterruptedRestore(at: "metadata.afterSync", committed: false)
+    }
+
+    @MainActor
+    func testInterruptedRestoreAfterPrepareRequiresRetry() throws {
+        try assertInterruptedRestore(at: "restore.afterPrepare", committed: false)
+    }
+
+    @MainActor
+    func testInterruptedRestoreAfterKeySaveRequiresRetry() throws {
+        try assertInterruptedRestore(at: "key.afterSave", committed: false)
+    }
+
+    @MainActor
+    func testInterruptedRestoreBeforeSelectorActivationRequiresRetry() throws {
+        try assertInterruptedRestore(at: "selector.beforeActivate", committed: false)
+    }
+
+    @MainActor
+    func testInterruptedRestoreAfterSelectorRenameOpensCommittedStore() throws {
+        try assertInterruptedRestore(at: "selector.afterRename", committed: true)
+    }
+
+    @MainActor
+    func testInterruptedRestoreAfterReopenOpensCommittedStore() throws {
+        try assertInterruptedRestore(at: "restore.afterReopen", committed: true)
+    }
+
+    @MainActor
+    func testInterruptedRestoreAfterTransactionCommitOpensCommittedStore() throws {
+        try assertInterruptedRestore(at: "restore.afterCommit", committed: true, transaction: true)
+    }
+
+    @MainActor
+    private func assertInterruptedRestore(at boundary: String, committed: Bool, transaction: Bool = false) throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
+        app.launchEnvironment["ROOK_RESTORE_TEST_RUN"] = "true"
+        app.launchEnvironment["ROOK_RESTORE_TEST_BOUNDARY"] = boundary
+        app.launchEnvironment["ROOK_RESTORE_TEST_MODE"] = transaction ? "transaction" : "generation"
+        app.launch()
+        XCTAssertTrue(app.staticTexts["recovery-test-boundary"].waitForExistence(timeout: 20), "Boundary was not reached: \(boundary)")
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "ROOK_RESTORE_TEST_RUN")
+        app.launchEnvironment.removeValue(forKey: "ROOK_RESTORE_TEST_BOUNDARY")
+        app.launch()
+        if committed {
+            XCTAssertTrue(app.staticTexts["Synthetic restored"].waitForExistence(timeout: 20), "Committed store did not reopen at \(boundary)")
+        } else {
+            XCTAssertTrue(app.buttons["Restore a backup"].waitForExistence(timeout: 20), "Interrupted recovery did not require retry at \(boundary)")
+            XCTAssertFalse(app.buttons["add-example"].exists, "Recovery silently initialized an empty store")
+        }
+        app.terminate()
+    }
+
     @MainActor
     func testExampleWorkoutPersistsAndFinishesIntoHistory() throws {
         let app = XCUIApplication()

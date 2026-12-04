@@ -77,17 +77,43 @@ final class RookModel: ObservableObject {
     @Published var showsRestore = false
     @Published var hasRoutineEditor = false
     private(set) var edits: [String: SetEdit] = [:]
-    private let repository = RookRepository()
+    private let repository: RookRepository
+    private let notifications: any RestNotifications
+    private var sessionEpoch: UInt64 = 0
+    private var editGeneration: UInt64 = 0
+    private var restoring = false
+    private var recoveryUncertain = false
+    private var pendingCompletion: StoreUpdate?
     private var latestSequence: UInt64 = 0
     private var draftTask: Task<Void, Never>?
     private var scheduledRest: Int64?
     private var scheduledAlerts = false
+    private var restTask: Task<String?, Never>?
+    private var restSuspended = false
+
+    #if DEBUG
+    @Published private(set) var testBoundary: String?
+    private var testSubscription: AnyCancellable?
+    private var ranTestRestore = false
+    #endif
+
+    init(repository: RookRepository = RookRepository(), notifications: any RestNotifications = SystemRestNotifications()) {
+        self.repository = repository
+        self.notifications = notifications
+        #if DEBUG
+        testSubscription = NotificationCenter.default.publisher(for: .init("RookRecoveryTestBoundary"))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] notification in
+                self?.testBoundary = notification.object as? String
+            }
+        #endif
+    }
 
     var unit: WeightUnit { snapshot?.unit ?? .kg }
     var unitLabel: String { unit == .kg ? "kg" : "lb" }
 
     private func apply(_ update: StoreUpdate) {
-        guard update.sequence > latestSequence, !privacyCover else { return }
+        guard update.epoch == sessionEpoch, update.sequence > latestSequence, !privacyCover else { return }
         latestSequence = update.sequence
         snapshot = update.snapshot
         startupError = nil
@@ -95,16 +121,40 @@ final class RookModel: ObservableObject {
     }
 
     func open() async {
-        guard !opening else { return }
+        guard !opening, !restoring else { return }
         opening = true
-        privacyCover = false
+        let expected = sessionEpoch
         do {
-            apply(try await repository.open())
-            await syncRestAlert()
+            let update = try await repository.open(expectedEpoch: expected)
+            guard sessionEpoch == expected, !restoring else { opening = false; return }
+            if update.recovery == .restored || pendingCompletion != nil {
+                edits.removeAll()
+                editGeneration += 1
+                recoveryUncertain = false
+                await completeRestore(update)
+            } else {
+                recoveryUncertain = false
+                apply(update)
+                let warning = await syncRestAlert(force: true)
+                if !privacyCover, !update.warnings.isEmpty || warning != nil {
+                    issue = RookIssue(title: "Recovery needs attention", message: (update.warnings + [warning].compactMap { $0 }).joined(separator: "\n"))
+                } else if !privacyCover, update.recovery == .notApplied {
+                    issue = RookIssue(title: "Restore was interrupted", message: "Your original journal is open. Select the backup and confirm again to retry.")
+                }
+            }
         } catch {
+            snapshot = nil
             startupError = error.localizedDescription
         }
         opening = false
+        #if DEBUG
+        if !ranTestRestore, ProcessInfo.processInfo.environment["ROOK_RESTORE_TEST_RUN"] == "true",
+           let value = ProcessInfo.processInfo.environment["ROOK_TEST_ID"], UUID(uuidString: value) != nil {
+            ranTestRestore = true
+            do { try await runTestRestore() }
+            catch { report(error) }
+        }
+        #endif
     }
 
     func sceneChanged(_ phase: ScenePhase) {
@@ -117,14 +167,22 @@ final class RookModel: ObservableObject {
         case .background:
             privacyCover = true
             draftTask?.cancel()
+            let expected = sessionEpoch
+            let generation = editGeneration
             Task {
-                do { try await flushEdits(); try await repository.close() }
+                do {
+                    if !restoring, !recoveryUncertain, generation == editGeneration {
+                        try await flushEdits(expectedEpoch: expected)
+                    }
+                    try await repository.close(expectedEpoch: expected)
+                }
                 catch {
+                    guard expected == sessionEpoch, !restoring else { return }
                     issue = RookIssue(
                         title: "Changes need attention",
                         message: "Some edits could not be saved before locking. Unlock and retry. \(error.localizedDescription)"
                     )
-                    do { try await repository.close() }
+                    do { try await repository.close(expectedEpoch: expected) }
                     catch { startupError = error.localizedDescription }
                 }
             }
@@ -134,6 +192,10 @@ final class RookModel: ObservableObject {
     }
 
     func queueEdit(_ edit: SetEdit) {
+        guard !restoring, !recoveryUncertain, !privacyCover else {
+            report(StorageFailure.stale)
+            return
+        }
         edits[edit.id] = edit
         draftTask?.cancel()
         draftTask = Task {
@@ -153,12 +215,17 @@ final class RookModel: ObservableObject {
         return (RookNumber.editWeight(set.weightKg, unit: unit), String(set.reps))
     }
 
-    func flushEdits() async throws {
+    func flushEdits(expectedEpoch: UInt64? = nil) async throws {
+        let expected = expectedEpoch ?? sessionEpoch
+        let generation = editGeneration
+        guard !restoring, !recoveryUncertain, expected == sessionEpoch else { throw StorageFailure.stale }
         let pending = Array(edits.values)
         for edit in pending {
+            guard generation == editGeneration, expected == sessionEpoch, !restoring else { throw StorageFailure.stale }
             let weight = try RookNumber.parse(edit.weight)
             let reps = try RookNumber.reps(edit.reps)
-            let update = try await repository.perform(.updateSet(edit.id, weight, edit.unit, reps, nil))
+            let update = try await repository.perform(.updateSet(edit.id, weight, edit.unit, reps, nil), expectedEpoch: expected)
+            guard generation == editGeneration, expected == sessionEpoch, !restoring else { throw StorageFailure.stale }
             if edits[edit.id] == edit { edits.removeValue(forKey: edit.id) }
             apply(update)
         }
@@ -166,13 +233,15 @@ final class RookModel: ObservableObject {
 
     @discardableResult
     func perform(_ command: EngineCommand) async -> Bool {
-        guard !busy, !privacyCover else { return false }
+        guard !busy, !privacyCover, !restoring, !recoveryUncertain else { return false }
         busy = true
         draftTask?.cancel()
+        let expected = sessionEpoch
         do {
-            try await flushEdits()
-            apply(try await repository.perform(command))
-            await syncRestAlert()
+            try await flushEdits(expectedEpoch: expected)
+            guard expected == sessionEpoch, !restoring, !privacyCover else { throw StorageFailure.stale }
+            apply(try await repository.perform(command, expectedEpoch: expected))
+            if let warning = await syncRestAlert() { report(StorageFailure.message(warning)) }
             busy = false
             return true
         } catch {
@@ -201,6 +270,10 @@ final class RookModel: ObservableObject {
     }
 
     func changeAlerts(_ enabled: Bool) async {
+        guard !busy, !restoring, !recoveryUncertain, !privacyCover else { return }
+        busy = true
+        defer { busy = false }
+        let expected = sessionEpoch
         if enabled {
             do {
                 let granted = try await UNUserNotificationCenter.current()
@@ -215,72 +288,176 @@ final class RookModel: ObservableObject {
             } catch { report(error); return }
         }
         do {
-            try await flushEdits()
-            apply(try await repository.perform(.settings(unit, enabled)))
-            await syncRestAlert()
+            try await flushEdits(expectedEpoch: expected)
+            guard !privacyCover, expected == sessionEpoch else { throw StorageFailure.stale }
+            apply(try await repository.perform(.settings(unit, enabled), expectedEpoch: expected))
+            if let warning = await syncRestAlert() { report(StorageFailure.message(warning)) }
         } catch { report(error) }
     }
 
-    private func syncRestAlert() async {
+    private func syncRestAlert(force: Bool = false) async -> String? {
+        let previous = restTask
+        let expected = sessionEpoch
         let end = snapshot?.active?.restEndMs
         let enabled = snapshot?.restAlerts == true
-        guard end != scheduledRest || enabled != scheduledAlerts else { return }
+        let task = Task { @MainActor [weak self] () -> String? in
+            _ = await previous?.value
+            guard let self, expected == self.sessionEpoch, !self.restSuspended, !self.privacyCover else { return nil }
+            return await self.scheduleRest(end: end, enabled: enabled, force: force)
+        }
+        restTask = task
+        return await task.value
+    }
+
+    private func withdrawRest() async {
+        restSuspended = true
+        _ = await restTask?.value
+        await notifications.withdraw()
+        scheduledRest = nil
+        scheduledAlerts = false
+    }
+
+    private func scheduleRest(end: Int64?, enabled: Bool, force: Bool) async -> String? {
+        guard force || end != scheduledRest || enabled != scheduledAlerts else { return nil }
         scheduledRest = end
         scheduledAlerts = enabled
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: ["rook.rest"])
-        guard enabled, let end else { return }
+        await notifications.withdraw()
+        guard enabled, let end else { return nil }
         let interval = RookNumber.date(end).timeIntervalSinceNow
-        guard interval > 0 else { return }
-        let settings = await center.notificationSettings()
-        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
-            issue = RookIssue(
-                title: "Rest alert unavailable",
-                message: "Your workout is saved, but notifications are disabled in iPhone Settings."
-            )
-            return
+        guard interval > 0 else { return nil }
+        guard await notifications.authorized() else {
+            return "Your journal is saved, but rest notifications are disabled in iPhone Settings."
         }
-        let content = UNMutableNotificationContent()
-        content.title = "Rest finished"
-        content.body = "Return when you're ready."
-        content.sound = .default
         do {
-            try await center.add(UNNotificationRequest(
-                identifier: "rook.rest", content: content,
-                trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1, interval), repeats: false)
-            ))
+            try await notifications.schedule(after: interval)
         } catch {
-            issue = RookIssue(
-                title: "Rest alert unavailable",
-                message: "Your workout is saved. \(error.localizedDescription)"
-            )
+            scheduledRest = nil
+            scheduledAlerts = false
+            return "Your journal is saved, but the rest alert could not be scheduled. \(error.localizedDescription)"
         }
+        return nil
     }
 
     func export(passphrase: String) async -> Data? {
-        guard !busy else { return nil }
+        guard !busy, !restoring, !recoveryUncertain, !privacyCover else { return nil }
         busy = true
         defer { busy = false }
         do {
             try await flushEdits()
-            return try await repository.export(passphrase: passphrase)
+            return try await repository.export(passphrase: passphrase, expectedEpoch: sessionEpoch)
         } catch { report(error); return nil }
     }
 
-    func restore(url: URL, passphrase: String) async -> Bool {
-        guard !busy else { return false }
+    func restore(url: URL, passphrase: String) async -> RestoreOutcome? {
+        guard !busy, !restoring, !privacyCover else { return nil }
         busy = true
-        defer { busy = false }
+        restoring = true
+        editGeneration += 1
+        defer { busy = false; restoring = false }
         draftTask?.cancel()
         do {
+            sessionEpoch = try await repository.beginRestore(expectedEpoch: sessionEpoch)
+            await withdrawRest()
+            guard !privacyCover else { throw StorageFailure.unavailable }
             let data = try await repository.readBackup(at: url)
-            let update = try await repository.restore(data: data, passphrase: passphrase, confirmed: true)
-            edits.removeAll()
-            apply(update)
-            await syncRestAlert()
-            return true
-        } catch { report(error); return false }
+            guard !privacyCover else { throw StorageFailure.unavailable }
+            let outcome = try await repository.restore(data: data, passphrase: passphrase, confirmed: true, expectedEpoch: sessionEpoch)
+            restSuspended = false
+            switch outcome {
+            case .restored(let update):
+                edits.removeAll()
+                recoveryUncertain = false
+                await completeRestore(update)
+            case .notApplied(let update, let message):
+                recoveryUncertain = false
+                if let update {
+                    if update.recovery == .restored { edits.removeAll(); editGeneration += 1 }
+                    apply(update)
+                }
+                if let warning = await syncRestAlert(force: true) {
+                    report(StorageFailure.message("\(message)\n\(warning)"))
+                } else { report(StorageFailure.message(message)) }
+            case .needsRecovery(let message):
+                recoveryUncertain = true
+                snapshot = nil
+                startupError = message
+                report(StorageFailure.recovery(message))
+            }
+            return outcome
+        } catch {
+            let failure = error
+            do {
+                let update = try await repository.cancelRestore(expectedEpoch: sessionEpoch)
+                if update.recovery == .restored {
+                    edits.removeAll()
+                    editGeneration += 1
+                }
+                recoveryUncertain = false
+                apply(update)
+                restSuspended = false
+                if let warning = await syncRestAlert(force: true) {
+                    report(StorageFailure.message("\(failure.localizedDescription)\n\(warning)"))
+                } else { report(failure) }
+                return .notApplied(update, failure.localizedDescription)
+            } catch {
+                recoveryUncertain = true
+                snapshot = nil
+                startupError = "Recovery could not be verified. \(error.localizedDescription)"
+            }
+            restSuspended = false
+            report(failure)
+            return .needsRecovery(startupError ?? failure.localizedDescription)
+        }
     }
+
+    private func completeRestore(_ update: StoreUpdate) async {
+        guard !privacyCover else { pendingCompletion = update; return }
+        apply(update)
+        var warnings = update.warnings
+        if let warning = await syncRestAlert(force: true) { warnings.append(warning) }
+        guard !privacyCover else { pendingCompletion = update; return }
+        pendingCompletion = nil
+        showsRestore = false
+        issue = RookIssue(
+            title: "Backup restored",
+            message: (["Your restored journal is open using this device's key."] + warnings).joined(separator: "\n")
+        )
+    }
+
+    #if DEBUG
+    func testCompleteRestore(_ update: StoreUpdate) async {
+        sessionEpoch = update.epoch
+        editGeneration += 1
+        draftTask?.cancel()
+        edits.removeAll()
+        await completeRestore(update)
+    }
+
+    func testRestAlert(end: Int64, enabled: Bool) async -> String? {
+        await scheduleRest(end: end, enabled: enabled, force: true)
+    }
+
+    private func runTestRestore() async throws {
+        let (root, account) = try await repository.testLocation()
+        _ = try await repository.perform(.saveRoutine(nil, "Synthetic original", [
+            ExerciseDraft(id: nil, name: "Synthetic press", sets: 2, reps: 8, weightKg: 42.5, restSeconds: 90)
+        ]), expectedEpoch: sessionEpoch)
+        if ProcessInfo.processInfo.environment["ROOK_RESTORE_TEST_MODE"] != "transaction" {
+            try await repository.close(expectedEpoch: sessionEpoch)
+            try DeviceKey.remove(account: account)
+        }
+        let sourceURL = root.appendingPathComponent("synthetic-source.sqlite")
+        let source = try RookEngine(path: sourceURL.path, key: Data(repeating: 83, count: 32))
+        _ = try source.saveRoutine(id: nil, name: "Synthetic restored", exercises: [
+            ExerciseDraft(id: nil, name: "Synthetic row", sets: 2, reps: 10, weightKg: 20, restSeconds: 60)
+        ])
+        let backup = try source.exportBackup(passphrase: "synthetic native recovery passphrase")
+        try source.close()
+        try FileManager.default.removeItem(at: sourceURL)
+        sessionEpoch = try await repository.beginRestore(expectedEpoch: sessionEpoch)
+        _ = try await repository.restore(data: backup, passphrase: "synthetic native recovery passphrase", confirmed: true, expectedEpoch: sessionEpoch)
+    }
+    #endif
 
     func report(_ error: Error) {
         issue = RookIssue(title: "Rook couldn't complete that", message: error.localizedDescription)

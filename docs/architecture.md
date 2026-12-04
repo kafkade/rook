@@ -11,7 +11,8 @@ UI. Extensions should preserve the offline workout loop and data ownership.
 | `rook-db` | SQLCipher opening, migrations, persistence/transactions, and age archive operations |
 | `rook-ffi` | Narrow typed throwing UniFFI API; mutex-protected engine ownership |
 | `RookKit` | Generated Swift/C transport and a real Rust-backed integration test |
-| `RookRepository` | Serial Swift actor; Keychain, protected file location, bounded backup reads, engine operations |
+| `RookRepository` | Serial Swift actor; Keychain, protected store generations, bounded backup reads, epoch-checked engine operations |
+| `RecoveryFiles` | Bounded metadata, protected paths, atomic selector writes, synchronization, and provenance-checked cleanup |
 | `RookModel` | Main-actor presentation, pending edits, sequencing, lifecycle, error presentation, rest notifications |
 | SwiftUI views | Native presentation, accessible controls, Charts, and explicit user actions |
 
@@ -28,12 +29,21 @@ preserves values rather than resaving rounded display text on completion.
 
 Valid draft inputs debounce-save and explicit actions flush pending edits.
 Incomplete invalid input remains a visible edit, not a fabricated successful
-save. A monotonic sequence prevents stale snapshot delivery from replacing newer
-presentation state.
+save. A session epoch rejects stale commands before storage mutation; a monotonic
+sequence orders snapshots within that epoch. Restore quarantines edits until
+replacement or non-replacement is established.
+
+Schema 2 adds an encrypted local restore receipt. Open-store restore commits
+it with the imported archive; closed-store recovery prepares a separate
+generation and activates a selector referencing its database and Keychain
+account. A write-ahead operation record describes intent, not completion.
+Selected-store receipt/snapshot verification precedes original release.
+Malformed metadata never authorizes deletion or blank-store initialization.
 
 Rest is a persisted UTC deadline. The app does not rely on continuous background
 execution. Optional generic local notifications are separate from database/key
-availability while locked.
+availability while locked. Notification scheduling is ordered and drained
+before restore; its failures are warnings rather than data failures.
 
 See [SECURITY.md](../SECURITY.md) for Keychain accessibility, file protection,
 backup format/limits, replacement semantics, and loss boundaries. Do not
@@ -48,3 +58,14 @@ make native storage, Keychain, or SwiftUI portable to the web.
 Use a short ADR in `docs/adr/` for an approved material change to architecture,
 schema, security, or recovery. Do not turn a proposal into an approved decision
 or retroactively claim a formal ADR was reviewed.
+
+The first accepted feature specification is
+[`Interrupted encrypted restore`](specs/0001-interrupted-encrypted-restore.md).
+It separates the observable recovery contract from implementation decisions
+and records approval gates; it is not a claim of implemented behavior.
+
+Its [technical plan](specs/0001-interrupted-encrypted-restore-plan.md) and
+[store-generation ADR](adr/0001-select-encrypted-store-generations.md) /
+[lifecycle-outcome ADR](adr/0002-isolate-restore-lifecycle-and-outcomes.md)
+were accepted on 2026-10-11 and implemented. The plan records verification
+evidence and the remaining physical-device gate.

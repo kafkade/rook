@@ -1,0 +1,399 @@
+import Foundation
+import RookKit
+import SwiftUI
+import XCTest
+@testable import Rook
+
+private actor TestRestNotifications: RestNotifications {
+    private let fails: Bool
+    private var hold: Bool
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var events: [String] = []
+
+    init(fails: Bool = false, hold: Bool = false) {
+        self.fails = fails
+        self.hold = hold
+    }
+
+    func authorized() async -> Bool { true }
+
+    func schedule(after interval: TimeInterval) async throws {
+        events.append("attempt")
+        if hold {
+            hold = false
+            await withCheckedContinuation { continuation = $0 }
+        }
+        if fails { throw StorageFailure.message("Synthetic notification failure") }
+        events.append("add")
+    }
+
+    func withdraw() async { events.append("withdraw") }
+    func recorded() -> [String] { events }
+    func release() { continuation?.resume(); continuation = nil }
+}
+
+@MainActor
+final class RecoveryTests: XCTestCase {
+    private let phrase = "synthetic native recovery passphrase"
+
+    private struct Fixture {
+        let repository: RookRepository
+        let root: URL
+        let account: String
+    }
+
+    private func fixture(checkpoint: @escaping @Sendable (String) throws -> Void = { _ in }) async throws -> Fixture {
+        let repository = RookRepository(testID: UUID(), checkpoint: checkpoint)
+        let (root, account) = try await repository.testLocation()
+        addTeardownBlock {
+            try await repository.close()
+            try DeviceKey.removeFixtureAccounts(base: account)
+            if FileManager.default.fileExists(atPath: root.path) {
+                try FileManager.default.removeItem(at: root)
+            }
+        }
+        return Fixture(repository: repository, root: root, account: account)
+    }
+
+    private func seedOriginal(_ fixture: Fixture) async throws -> StoreUpdate {
+        _ = try await fixture.repository.open()
+        return try await fixture.repository.perform(.saveRoutine(nil, "Synthetic original", [
+            ExerciseDraft(id: nil, name: "Synthetic press", sets: 2, reps: 8, weightKg: 42.5, restSeconds: 90)
+        ]), expectedEpoch: 0)
+    }
+
+    private func backup(_ fixture: Fixture, alerts: Bool = false) throws -> Data {
+        let path = fixture.root.appendingPathComponent("synthetic-source.sqlite")
+        let engine = try RookEngine(path: path.path, key: Data(repeating: 83, count: 32))
+        let routine = try XCTUnwrap(engine.saveRoutine(id: nil, name: "Synthetic restored", exercises: [
+            ExerciseDraft(id: nil, name: "Synthetic row", sets: 2, reps: 10, weightKg: 20, restSeconds: 60)
+        ]).routines.first)
+        let active = try XCTUnwrap(engine.startWorkout(routineId: routine.id).active)
+        let set = try XCTUnwrap(active.exercises.first?.sets.first)
+        _ = try engine.updateSet(setId: set.id, weight: 25, unit: .kg, reps: 9, completed: true)
+        _ = try engine.finishWorkout()
+        let resumed = try XCTUnwrap(engine.startWorkout(routineId: routine.id).active)
+        let resumedSet = try XCTUnwrap(resumed.exercises.first?.sets.first)
+        _ = try engine.setCompleted(setId: resumedSet.id, completed: true)
+        _ = try engine.updateSettings(unit: .lb, restAlerts: alerts)
+        let data = try engine.exportBackup(passphrase: phrase)
+        try engine.close()
+        try RecoveryFiles(root: fixture.root).remove(path)
+        return data
+    }
+
+    private func assertMatches(_ fixture: Fixture, _ data: Data) throws {
+        let files = RecoveryFiles(root: fixture.root)
+        let reference = try files.readSelector()?.store ?? .legacy
+        let account = reference.keyGeneration.map { "\(fixture.account)-generation-\($0)" } ?? fixture.account
+        let key = try XCTUnwrap(DeviceKey.read(account: account))
+        let engine = try RookEngine.openExisting(path: files.database(reference).path, key: key)
+        XCTAssertTrue(try engine.matchesBackup(ciphertext: data, passphrase: phrase))
+        try engine.close()
+    }
+
+    func testMetadataAtomicReplacementAndSynchronization() async throws {
+        for point in ["metadata.beforeWrite", "metadata.afterWrite", "metadata.afterSync", "selector.afterRename", "metadata.afterDirectorySync"] {
+            let fixture = try await fixture()
+            let files = RecoveryFiles(root: fixture.root)
+            try files.write(StoreSelector(store: .legacy), to: files.selector)
+            let reference = StoreReference(generation: UUID().uuidString.lowercased(), keyGeneration: nil)
+            let failing = RecoveryFiles(root: fixture.root, checkpoint: { name in
+                if name == point { throw StorageFailure.message("Synthetic write failure") }
+            })
+            XCTAssertThrowsError(try failing.write(StoreSelector(store: reference), to: files.selector))
+            let selected = try XCTUnwrap(files.readSelector())
+            XCTAssertEqual(selected.store, point == "selector.afterRename" || point == "metadata.afterDirectorySync" ? reference : .legacy)
+            #if !targetEnvironment(simulator)
+            let protection = try FileManager.default.attributesOfItem(atPath: files.selector.path)[.protectionKey] as? String
+            XCTAssertEqual(protection, FileProtectionType.complete.rawValue)
+            #endif
+            XCTAssertEqual(try files.selector.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        }
+    }
+
+    func testMetadataRejectsUnknownOversizedAndSymlinkedState() async throws {
+        let fixture = try await fixture()
+        let files = RecoveryFiles(root: fixture.root)
+        for text in [
+            "{\"version\":1,\"store\":{},\"extra\":true}",
+            "{\"version\":2,\"store\":{}}",
+            "{\"version\":1,\"store\":{\"generation\":\"../outside\"}}",
+            "{\"version\":1,\"store\":{\"extra\":true}}",
+            "{\"version\":"
+        ] {
+            try Data(text.utf8).write(to: files.selector)
+            XCTAssertThrowsError(try files.readSelector())
+        }
+        try Data(repeating: 32, count: 8193).write(to: files.selector)
+        XCTAssertThrowsError(try files.readSelector())
+        try files.remove(files.selector)
+        try FileManager.default.createSymbolicLink(at: files.selector, withDestinationURL: fixture.root.appendingPathComponent("elsewhere"))
+        XCTAssertThrowsError(try files.readSelector())
+        XCTAssertThrowsError(try files.write(StoreSelector(store: .legacy), to: files.selector))
+    }
+
+    func testMissingAndInvalidKeyRecoveryRetainsOriginalUntilReopen() async throws {
+        for invalid in [false, true] {
+            let fixture = try await fixture(checkpoint: { name in
+                if name == "restore.afterReopen" { throw StorageFailure.unavailable }
+            })
+            _ = try await seedOriginal(fixture)
+            let data = try backup(fixture)
+            try await fixture.repository.close()
+            try DeviceKey.remove(account: fixture.account)
+            if invalid { try DeviceKey.saveInvalidFixture(account: fixture.account) }
+            let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
+            let outcome = try await fixture.repository.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch)
+            guard case .needsRecovery = outcome else { return XCTFail("Reopen failure was reported as success") }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("rook.sqlite").path))
+            if invalid { XCTAssertThrowsError(try DeviceKey.read(account: fixture.account)) }
+            else { XCTAssertNil(try DeviceKey.read(account: fixture.account)) }
+            let fresh = RookRepository(testID: try XCTUnwrap(UUID(uuidString: String(fixture.account.dropFirst(5)))))
+            let reopened = try await fresh.open()
+            XCTAssertEqual(reopened.recovery, .restored)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("rook.sqlite").path))
+            try assertMatches(fixture, data)
+            try await fresh.close()
+        }
+    }
+
+    func testReportedRestoreFailuresRemainRetryable() async throws {
+        for point in [
+            "metadata.beforeWrite", "metadata.afterWrite", "metadata.afterSync",
+            "restore.beforePrepare", "restore.afterPrepare", "key.beforeSave",
+            "key.afterSave", "selector.beforeActivate", "selector.afterRename",
+            "restore.afterActivate"
+        ] {
+            let fixture = try await fixture(checkpoint: { name in
+                if name == point { throw StorageFailure.message("Synthetic restore failure") }
+            })
+            _ = try await seedOriginal(fixture)
+            let data = try backup(fixture)
+            try await fixture.repository.close()
+            try DeviceKey.remove(account: fixture.account)
+            let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
+            _ = try await fixture.repository.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch)
+            let fresh = RookRepository(testID: try XCTUnwrap(UUID(uuidString: String(fixture.account.dropFirst(5)))))
+            do {
+                _ = try await fresh.open()
+                try assertMatches(fixture, data)
+            } catch {
+                XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("rook.sqlite").path))
+                let retryEpoch = try await fresh.beginRestore(expectedEpoch: 0)
+                let retried = try await fresh.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: retryEpoch)
+                guard case .restored = retried else { return XCTFail("Valid backup retry failed at \(point)") }
+                try assertMatches(fixture, data)
+            }
+            try await fresh.close()
+        }
+    }
+
+    func testCleanupFailureIsWarningNotFailedRestore() async throws {
+        let fixture = try await fixture(checkpoint: { name in
+            if name == "cleanup.beforeRemove" { throw StorageFailure.message("Synthetic cleanup failure") }
+        })
+        _ = try await seedOriginal(fixture)
+        let data = try backup(fixture)
+        try await fixture.repository.close()
+        let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
+        let outcome = try await fixture.repository.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch)
+        guard case .restored(let update) = outcome else { return XCTFail("Cleanup masked successful restore") }
+        XCTAssertFalse(update.warnings.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("rook.sqlite").path))
+        try assertMatches(fixture, data)
+    }
+
+    func testClosedReadableOriginalReopensAfterPreparationFailure() async throws {
+        for point in ["metadata.afterWrite", "restore.afterPrepare"] {
+            let fixture = try await fixture(checkpoint: { name in
+                if name == point { throw StorageFailure.message("Synthetic preparation failure") }
+            })
+            _ = try await seedOriginal(fixture)
+            let original = try await fixture.repository.export(passphrase: phrase, expectedEpoch: 0)
+            let data = try backup(fixture)
+            try await fixture.repository.close()
+            let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
+            let outcome = try await fixture.repository.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch)
+            guard case .notApplied = outcome else { return XCTFail("Readable original was not preserved") }
+            let fresh = RookRepository(testID: try XCTUnwrap(UUID(uuidString: String(fixture.account.dropFirst(5)))))
+            _ = try await fresh.open()
+            try assertMatches(fixture, original)
+            try await fresh.close()
+        }
+    }
+
+    func testPendingRestoreCannotMasqueradeAsANewRestore() async throws {
+        let fixture = try await fixture(checkpoint: { name in
+            if name == "cleanup.beforeRemove" { throw StorageFailure.message("Synthetic cleanup failure") }
+        })
+        _ = try await seedOriginal(fixture)
+        let firstBackup = try backup(fixture)
+        try await fixture.repository.close()
+        let firstEpoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
+        let first = try await fixture.repository.restore(data: firstBackup, passphrase: phrase, confirmed: true, expectedEpoch: firstEpoch)
+        guard case .restored = first else { return XCTFail("First restore did not commit") }
+        let selected = try RecoveryFiles(root: fixture.root).readSelector()
+        let newBackup = try backup(fixture)
+        for passphrase in ["wrong synthetic passphrase", phrase] {
+            let nextEpoch = try await fixture.repository.beginRestore(expectedEpoch: passphrase == phrase ? firstEpoch + 1 : firstEpoch)
+            let outcome = try await fixture.repository.restore(data: newBackup, passphrase: passphrase, confirmed: true, expectedEpoch: nextEpoch)
+            guard case .notApplied = outcome else { return XCTFail("An earlier receipt falsely acknowledged a new backup") }
+            XCTAssertEqual(try RecoveryFiles(root: fixture.root).readSelector(), selected)
+            try assertMatches(fixture, firstBackup)
+        }
+    }
+
+    func testRepeatedRecoveryPreservesOldestOriginalUntilVerification() async throws {
+        let fixture = try await fixture(checkpoint: { name in
+            if name == "cleanup.beforeRemove" { throw StorageFailure.message("Synthetic cleanup failure") }
+        })
+        _ = try await seedOriginal(fixture)
+        let firstBackup = try backup(fixture)
+        try await fixture.repository.close()
+        try DeviceKey.remove(account: fixture.account)
+        let firstEpoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
+        let first = try await fixture.repository.restore(data: firstBackup, passphrase: phrase, confirmed: true, expectedEpoch: firstEpoch)
+        guard case .restored = first else { return XCTFail("First restore failed") }
+        let files = RecoveryFiles(root: fixture.root)
+        let firstReference = try XCTUnwrap(files.readSelector()?.store)
+        let keyGeneration = try XCTUnwrap(firstReference.keyGeneration)
+        try await fixture.repository.close()
+        try DeviceKey.remove(account: "\(fixture.account)-generation-\(keyGeneration)")
+        let nextBackup = try backup(fixture)
+        let fresh = RookRepository(testID: try XCTUnwrap(UUID(uuidString: String(fixture.account.dropFirst(5)))))
+        let nextEpoch = try await fresh.beginRestore(expectedEpoch: 0)
+        let next = try await fresh.restore(data: nextBackup, passphrase: phrase, confirmed: true, expectedEpoch: nextEpoch)
+        guard case .restored = next else { return XCTFail("Replacement-device retry failed") }
+        try assertMatches(fixture, nextBackup)
+        XCTAssertFalse(try files.exists(files.database(.legacy)))
+        XCTAssertFalse(try files.exists(files.database(firstReference)))
+        try await fresh.close()
+    }
+
+    func testRejectedBackupAndCancelledBarrierPreserveOriginal() async throws {
+        let fixture = try await fixture()
+        _ = try await seedOriginal(fixture)
+        let before = try await fixture.repository.export(passphrase: phrase, expectedEpoch: 0)
+        let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
+        let outcome = try await fixture.repository.restore(data: before, passphrase: "wrong synthetic passphrase", confirmed: true, expectedEpoch: epoch)
+        guard case .notApplied = outcome else { return XCTFail("Invalid backup outcome is incorrect") }
+        try assertMatches(fixture, before)
+        let next = try await fixture.repository.beginRestore(expectedEpoch: epoch)
+        _ = try await fixture.repository.cancelRestore(expectedEpoch: next)
+        _ = try await fixture.repository.perform(.settings(.lb, false), expectedEpoch: next)
+    }
+
+    func testStaleEpochCannotMutateRestoredSameIDSet() async throws {
+        let fixture = try await fixture()
+        let original = try await seedOriginal(fixture)
+        let routine = try XCTUnwrap(original.snapshot.routines.first)
+        let active = try await fixture.repository.perform(.startWorkout(routine.id), expectedEpoch: 0)
+        let set = try XCTUnwrap(active.snapshot.active?.exercises.first?.sets.first)
+        let data = try await fixture.repository.export(passphrase: phrase, expectedEpoch: 0)
+        let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
+        let outcome = try await fixture.repository.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch)
+        guard case .restored = outcome else { return XCTFail("Restore failed") }
+        do {
+            _ = try await fixture.repository.perform(.updateSet(set.id, 999, .kg, 99, nil), expectedEpoch: 0)
+            XCTFail("Stale command wrote to a restored set")
+        } catch StorageFailure.stale {}
+        try assertMatches(fixture, data)
+    }
+
+    func testCorruptMetadataRecoveryPreservesUnknownArtifacts() async throws {
+        let fixture = try await fixture()
+        _ = try await seedOriginal(fixture)
+        let data = try backup(fixture)
+        try await fixture.repository.close()
+        let files = RecoveryFiles(root: fixture.root)
+        try Data("{\"version\":9}".utf8).write(to: files.selector)
+        try Data("broken".utf8).write(to: files.operation)
+        do { _ = try await fixture.repository.open(); XCTFail("Corrupt selector opened") }
+        catch StorageFailure.recovery {}
+        let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
+        let outcome = try await fixture.repository.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch)
+        guard case .restored(let update) = outcome else { return XCTFail("Valid backup could not recover corrupt metadata") }
+        XCTAssertFalse(update.warnings.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("rook.sqlite").path))
+        try assertMatches(fixture, data)
+    }
+
+    func testCoveredCompletionClearsEditsButDefersSuccess() async throws {
+        let fixture = try await fixture()
+        let model = RookModel(repository: fixture.repository)
+        await model.open()
+        await model.addExample()
+        let routine = try XCTUnwrap(model.snapshot?.routines.first)
+        let started = await model.perform(.startWorkout(routine.id))
+        XCTAssertTrue(started)
+        let set = try XCTUnwrap(model.snapshot?.active?.exercises.first?.sets.first)
+        model.queueEdit(SetEdit(id: set.id, weight: "-", reps: "8", unit: .kg))
+        let data = try backup(fixture)
+        let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
+        let outcome = try await fixture.repository.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch)
+        guard case .restored(let update) = outcome else { return XCTFail("Restore failed") }
+        model.sceneChanged(.inactive)
+        model.showsRestore = true
+        await model.testCompleteRestore(update)
+        XCTAssertTrue(model.edits.isEmpty)
+        XCTAssertTrue(model.showsRestore)
+        XCTAssertNotEqual(model.issue?.title, "Backup restored")
+        model.sceneChanged(.active)
+        for _ in 0..<100 where model.showsRestore {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertFalse(model.showsRestore)
+        XCTAssertEqual(model.issue?.title, "Backup restored")
+        try assertMatches(fixture, data)
+    }
+
+    func testNotificationFailureDoesNotInvalidateRestoreAndExpiredAlertsStayOff() async throws {
+        let fixture = try await fixture()
+        let notifications = TestRestNotifications(fails: true)
+        let model = RookModel(repository: fixture.repository, notifications: notifications)
+        await model.open()
+        let warning = await model.testRestAlert(end: Int64(Date().timeIntervalSince1970 * 1000) - 1000, enabled: true)
+        XCTAssertNil(warning)
+        let initialEvents = await notifications.recorded()
+        XCTAssertFalse(initialEvents.contains("attempt"))
+        let data = try backup(fixture, alerts: true)
+        let file = fixture.root.appendingPathComponent("backup.rook.age")
+        try data.write(to: file)
+        let outcome = await model.restore(url: file, passphrase: phrase)
+        guard case .restored? = outcome else { return XCTFail("Notification failure masked data success") }
+        XCTAssertEqual(model.issue?.title, "Backup restored")
+        XCTAssertTrue(model.issue?.message.contains("rest alert could not be scheduled") == true)
+        XCTAssertEqual(try Data(contentsOf: file), data)
+        try assertMatches(fixture, data)
+    }
+
+    func testRestoreDrainsOldNotificationAddsBeforeWithdrawal() async throws {
+        let fixture = try await fixture()
+        let original = try await seedOriginal(fixture)
+        let routine = try XCTUnwrap(original.snapshot.routines.first)
+        let active = try await fixture.repository.perform(.startWorkout(routine.id), expectedEpoch: 0)
+        let set = try XCTUnwrap(active.snapshot.active?.exercises.first?.sets.first)
+        _ = try await fixture.repository.perform(.setCompleted(set.id, true), expectedEpoch: 0)
+        _ = try await fixture.repository.perform(.settings(.kg, true), expectedEpoch: 0)
+        let data = try backup(fixture, alerts: true)
+        let file = fixture.root.appendingPathComponent("backup.rook.age")
+        try data.write(to: file)
+        let notifications = TestRestNotifications(hold: true)
+        let model = RookModel(repository: fixture.repository, notifications: notifications)
+        let opening = Task { await model.open() }
+        for _ in 0..<100 {
+            if await notifications.recorded().contains("attempt") { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let restoring = Task { await model.restore(url: file, passphrase: phrase) }
+        try await Task.sleep(for: .milliseconds(20))
+        await notifications.release()
+        let outcome = await restoring.value
+        await opening.value
+        guard case .restored? = outcome else { return XCTFail("Notification drain blocked restore") }
+        let events = await notifications.recorded()
+        XCTAssertEqual(events, ["withdraw", "attempt", "add", "withdraw", "withdraw", "attempt", "add"])
+        try assertMatches(fixture, data)
+    }
+}
