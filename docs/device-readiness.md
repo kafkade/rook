@@ -24,9 +24,9 @@ actions: agents provide instructions and check results, but do not perform them.
 | Step | Goal | Status |
 | --- | --- | --- |
 | 1 | Complete T5 physical verification using synthetic data | In progress |
-| 2 | Enroll Kafkade in the Apple Developer Program as an organization | Not started |
-| 3 | Decide rook's permanent bundle identifier and record it in an ADR | Not started; decision required |
-| 4 | Begin daily use with a Kafkade-signed build and regular encrypted backups | Blocked on steps 1-3 |
+| 2 | Enroll Kafkade in the Apple Developer Program as an organization | Application in review |
+| 3 | Decide rook's permanent bundle identifier and record it in an ADR | Done: `com.kafkade.rook` ([ADR 0012](adr/0012-permanent-bundle-identifier.md)) |
+| 4 | Begin daily use with a Kafkade-signed build and regular encrypted backups | Blocked on steps 1-2 |
 
 ## Step 1: T5 physical verification
 
@@ -57,20 +57,25 @@ That limit is acceptable here because every record is disposable.
 
    ```sh
    export PATH="$PWD/target/ci-tools/bin:$PATH"
-   bash scripts/build-apple.sh device
+   ROOK_BUNDLE_ID=dev.rook.prototype bash scripts/build-apple.sh device
    ```
 
-   This builds the iPhone Rust library and regenerates the Xcode project. It
-   does not sign or install anything.
+   This builds the iPhone Rust library and regenerates the Xcode project with
+   the temporary `dev.rook.prototype` identifier. It does not sign or install
+   anything. Always set `ROOK_BUNDLE_ID=dev.rook.prototype` when regenerating
+   for your Personal Team: without it, the project uses the permanent
+   `com.kafkade.rook`, which only the Kafkade team may sign (ADR 0012).
 
 ### 1.2 Select your Personal Team
 
 1. Open the project with `open apple/Rook.xcodeproj`.
-2. Select the toolbar scheme **rook** and your iPhone as the run destination.
+2. Select the toolbar scheme **Rook** and your iPhone as the run destination.
 3. In the left sidebar, select the blue **Rook** project icon. Under
    **TARGETS**, select **Rook**, then open **Signing & Capabilities**.
 4. Keep **Automatically manage signing** checked. Set **Team** to
-   **Your Name (Personal Team)**. Leave the bundle identifier unchanged.
+   **Your Name (Personal Team)**. Confirm that the bundle identifier is
+   `dev.rook.prototype`; if it shows `com.kafkade.rook`, stop and regenerate
+   as in 1.1 before selecting the team.
 5. If Xcode shows **Register Device**, click it. If Xcode reports that the
    bundle identifier is unavailable, stop and report the exact message; do not
    choose a replacement identifier ad hoc.
@@ -82,7 +87,8 @@ That limit is acceptable here because every record is disposable.
    ```
 
    Regenerating the project clears this Xcode selection. The command in 1.3
-   passes the team explicitly so later regeneration does not matter.
+   passes the team and `ROOK_BUNDLE_ID=dev.rook.prototype` explicitly, so later
+   regeneration cannot sign the permanent identifier with your Personal Team.
 
 ### 1.3 Run the automated native suite
 
@@ -98,7 +104,8 @@ mkdir -p target/ci-results
 
 xcodebuild -project apple/Rook.xcodeproj -scheme Rook \
   -destination "platform=iOS,id=$DEVICE_ID" \
-  DEVELOPMENT_TEAM="$TEAM_ID" -allowProvisioningUpdates \
+  DEVELOPMENT_TEAM="$TEAM_ID" ROOK_BUNDLE_ID=dev.rook.prototype \
+  -allowProvisioningUpdates \
   -derivedDataPath target/device-recovery -resultBundlePath "$RESULT" \
   -parallel-testing-enabled NO -collect-test-diagnostics never \
   test -quiet
@@ -168,11 +175,17 @@ Do not buy an individual membership as an intermediate step.
 
 ## Step 3: Decide the permanent bundle identifier
 
-`dev.rook.prototype` is temporary. Choose the permanent identifier before
-recording real workouts, because changing it later affects the app container
-and Keychain access and requires restore from an encrypted backup. Record the
-decision in an ADR and update `apple/project.yml`; do not change it on a device
-holding data you care about.
+Done. The permanent identifier is `com.kafkade.rook`, and the database key
+uses the Keychain service `com.kafkade.rook.database.v1`
+([ADR 0012](adr/0012-permanent-bundle-identifier.md)). Only the Kafkade team
+signs `com.kafkade.rook`; Personal Team builds keep `dev.rook.prototype`.
+
+The Keychain service changed at the same time, so a prototype install from
+before ADR 0012 reports a missing key after updating, even with the
+Personal Team identifier. Its records are synthetic: delete the app, or
+restore an encrypted backup. From now on, changing the identifier, signing
+team, or Keychain service strands local data and needs a new ADR with a
+migration plan.
 
 ## Step 4: Begin daily use
 

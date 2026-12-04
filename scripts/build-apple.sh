@@ -7,6 +7,13 @@ case "$MODE" in
   simulator|device|all) ;;
   *) printf 'Usage: bash scripts/build-apple.sh [simulator|device|all]\n' >&2; exit 2 ;;
 esac
+# Permanent identifier (ADR 0012). Personal Team builds use dev.rook.prototype
+# so the free team never registers the permanent identifier.
+export ROOK_BUNDLE_ID="${ROOK_BUNDLE_ID:-com.kafkade.rook}"
+case "$ROOK_BUNDLE_ID" in
+  com.kafkade.rook|dev.rook.prototype) ;;
+  *) printf "ROOK_BUNDLE_ID must be com.kafkade.rook or dev.rook.prototype (ADR 0012).\n" >&2; exit 2 ;;
+esac
 
 cd "$ROOT"
 # Match RookKit's host-test floor for Rust and bundled SQLCipher/OpenSSL objects.

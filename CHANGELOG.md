@@ -26,6 +26,10 @@
 - The iPhone app uses the rook brand: light, dark, and tinted app icons from
   the brand kit, and the lowercase name `rook` on the Home Screen and in app
   copy. The default backup filename now starts with `rook-`.
+- The app's permanent bundle identifier is `com.kafkade.rook`, and the
+  database key uses a matching Keychain service. Existing prototype installs
+  report a missing key after updating and need a restore from an encrypted
+  backup or a reinstall.
 
 ### Fixed
 

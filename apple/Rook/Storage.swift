@@ -21,7 +21,7 @@ enum StorageFailure: LocalizedError {
 }
 
 enum DeviceKey {
-    private static let service = "dev.rook.prototype.database.v1"
+    private static let service = "com.kafkade.rook.database.v1"
 
     private static func query(_ account: String) -> [String: Any] {
         [
