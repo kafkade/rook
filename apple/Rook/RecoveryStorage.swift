@@ -189,7 +189,7 @@ struct RecoveryFiles: Sendable {
     func readSelector() throws -> StoreSelector? {
         let value = try read(StoreSelector.self, at: selector, allowed: ["version", "store"])
         if let value {
-            guard value.version == 1 else { throw StorageFailure.recovery("This store selector needs a supported Rook version.") }
+            guard value.version == 1 else { throw StorageFailure.recovery("This store selector needs a supported rook version.") }
             try value.store.validate()
         }
         return value

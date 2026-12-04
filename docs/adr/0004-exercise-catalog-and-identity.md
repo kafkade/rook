@@ -18,7 +18,7 @@ Introduce an **exercise catalog** in the Rust core with two sources:
 - **Bundled exercises:** a versioned data file compiled into `rook-core`, with
   stable namespaced IDs (for example `rook:barbell-bench-press`), name,
   equipment, primary/secondary muscle groups, measure type (ADR 0005), and
-  search aliases. Text is written for Rook; no third-party descriptions,
+  search aliases. Text is written for rook; no third-party descriptions,
   images, or videos are copied. Bundled entries are never deleted, only
   marked deprecated with a replacement ID.
 - **User exercises:** UUID IDs stored in the encrypted database, editable and

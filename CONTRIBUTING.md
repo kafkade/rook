@@ -1,4 +1,4 @@
-# Contributing to Rook
+# Contributing to rook
 
 Keep the workout loop offline, native, and recoverable. Discuss changes to
 encryption, recovery, scope, architecture, and production identifiers before
@@ -57,7 +57,7 @@ Feature requests should explain the user's task without turning future Watch,
 HealthKit, runs, or web possibilities into current capabilities.
 
 Do not publish vulnerability details in an issue. Follow
-[SECURITY.md](SECURITY.md). Private GitHub reporting is enabled for Rook;
+[SECURITY.md](SECURITY.md). Private GitHub reporting is enabled for rook;
 use that channel instead of a public vulnerability issue.
 
 ## License and attribution
@@ -65,7 +65,7 @@ use that channel instead of a public vulnerability issue.
 Contributions are licensed under [MIT](LICENSE). Preserve applicable
 third-party license obligations; see [docs/dependencies.md](docs/dependencies.md).
 
-If you fork or build on Rook, a link to the original
+If you fork or build on rook, a link to the original
 [kafkade/rook](https://github.com/kafkade/rook) project is appreciated. This is
 a courtesy request, **not** an additional license condition.
 

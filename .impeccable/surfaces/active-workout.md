@@ -1,4 +1,4 @@
-# Rook active workout
+# rook active workout
 
 Mode: Operate. Platform: native iPhone, SwiftUI.
 User job: record a set between efforts, rest, and resume without losing place.

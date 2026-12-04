@@ -1,4 +1,4 @@
-# Rook repository and PR validation plan
+# rook repository and PR validation plan
 
 Status: public source, initial hosted CI, and scoped infrastructure bootstrap
 verified, along with documentation/code PR validation and required `CI Pass`
@@ -51,7 +51,7 @@ Inspiration:
 - `toku/.github/workflows/validate.yml`: separate Rust, documentation, and
   Apple jobs with an aggregate gate.
 
-Improve the patterns for Rook rather than copying them:
+Improve the patterns for rook rather than copying them:
 
 - The aggregate gate includes change detection itself and explicitly
   validates which jobs must succeed. Unexpected skips are failures.
@@ -120,12 +120,12 @@ the initial commit.
 | 2. Move the working directory | Completed: the maintainer moved `next` to `rook`; project files are present. | Local preparation resumed from the new cwd. |
 | 3. Prepare publication-ready files | Completed: MIT source, contributor/PR/issue docs, changelog, dependency configuration, and public-ready decision context. | The maintainer reviewed the 66-file inventory and chose to keep all current documentation versioned. Private history/data/generated outputs were excluded. |
 | 4. Make local validation reproducible | Completed: approved Rust minimum/pin, checksum-pinned tools, locked Cargo, exact simulator selection, and self-contained icon provenance. | Source-only checks passed locally; initial hosted Xcode 26.6/native validation also passed. |
-| 5. Prepare and locally validate CI and IaC | Completed: fail-closed aggregate workflow, policy tests, scoped Rook root, and provider lockfile validated. | Required contexts were left empty for bootstrap. No shared-module policy change. |
+| 5. Prepare and locally validate CI and IaC | Completed: fail-closed aggregate workflow, policy tests, scoped rook root, and provider lockfile validated. | Required contexts were left empty for bootstrap. No shared-module policy change. |
 | 6. Create and publish the initial repository | Completed by the maintainer: initial commit, empty public repo, manual security settings, and initial push. | Initial `0c6edbe` passed; subsequent PRs merged and local/remote main synchronized. |
 | 7. Import and configure the repository | Completed by the maintainer: scoped imports, reviewed saved plans/applies, and infrastructure PR merge. | Remote settings verified; definition and proof merged at `0279313`. Unrelated working-tree edits preserved. |
 | 8. Prove the PR pipeline | Main, documentation-only PR #1, and full code PR #2 passed. PR #3 proved failed hygiene propagates to the aggregate and recovers after title correction. | Hosted failure/recovery verified on the same commit without bypass. Cancellation/skip cases have unit coverage, not separately staged hosted failures. |
 | 9. Enforce the final merge gate | Completed scoped saved-plan apply: `CI Pass` required with strict up-to-date checks; effective main rules verified. | Failed proof PR was `BLOCKED`, corrected run restored `CLEAN`. Shared module still has no producer-binding input. |
-| 10. Close the bootstrap | Infrastructure merged and final scoped plan verified no drift. Final documentation records the evidence and preserved boundaries. | The maintainer must commit/push this final evidence and merge Rook PR #3 only after its new head passes required CI. |
+| 10. Close the bootstrap | Infrastructure merged and final scoped plan verified no drift. Final documentation records the evidence and preserved boundaries. | The maintainer must commit/push this final evidence and merge rook PR #3 only after its new head passes required CI. |
 
 Step 7 may be performed before the validation PR so PR/branch protections are
 active without an unproven required context. The initial push is a documented
@@ -156,7 +156,7 @@ Use Linux for inexpensive repository and Rust-only checks.
 
 The currently documented `macos-26` ARM image has stable Xcode 26.6 and iOS
 26.5 SDKs; Xcode 27 uses a separate public-preview runner. Prefer stable Xcode
-26.6 if Rook's clean-source build/tests pass there; keep Xcode 27 a separate
+26.6 if rook's clean-source build/tests pass there; keep Xcode 27 a separate
 compatibility check rather than silently making preview software a merge
 prerequisite. The exact Xcode/runtime pair must be rechecked before workflow
 implementation because hosted images change.

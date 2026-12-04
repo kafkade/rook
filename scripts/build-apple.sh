@@ -21,7 +21,7 @@ if [[ "$(xcodegen --version)" != "Version: $XCODEGEN_VERSION" ]]; then
   printf 'XcodeGen %s is required. Run: python3 scripts/install-tools.py xcodegen\n' "$XCODEGEN_VERSION" >&2
   exit 1
 fi
-swift scripts/generate-icon.swift
+bash scripts/app-icon.sh
 cargo build --locked --release -p rook-ffi
 mkdir -p target/apple-ffi/macos
 cp target/release/librook_ffi.a target/apple-ffi/macos/

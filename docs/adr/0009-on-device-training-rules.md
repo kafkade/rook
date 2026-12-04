@@ -6,7 +6,7 @@ Status: Accepted. Date: 2026-12-03.
 
 Leading apps differentiate on programming: progression schemes, percentage
 programs, deload suggestions, and, increasingly, cloud AI coaching. Cloud
-coaching conflicts with Rook's local-first and privacy constraints, and
+coaching conflicts with rook's local-first and privacy constraints, and
 opaque suggestions conflict with honest records.
 
 ## Decision
@@ -20,7 +20,7 @@ opaque suggestions conflict with honest records.
   accepts, edits, or ignores it; suggestions never rewrite history or plans
   silently.
 - Programs are user-authored or built from generic structures (for example a
-  push/pull/legs split). Rook does not reproduce trademarked or copyrighted
+  push/pull/legs split). rook does not reproduce trademarked or copyrighted
   commercial programs.
 - Readiness and recovery features (3.0) follow the same rule: named inputs
   from Health, documented formulas, local computation, and no diagnosis or

@@ -18,7 +18,7 @@ choices that materially affect scope, architecture, security, or recovery.
 
 ## Current Project State
 
-- Working name: **Rook**, approved for now. Its story is that we remain
+- Working name: **rook**, approved for now. Its story is that we remain
   eternal rookies: always learning and improving. Do not reopen naming unless
   requested. App Store reservation and legal clearance remain unverified.
 - The prototype source is public at `kafkade/rook`. The maintainer performed
@@ -32,7 +32,7 @@ choices that materially affect scope, architecture, security, or recovery.
   Read `DESIGN.md` for the built tokens and `.impeccable/surfaces/active-workout.md`
   for the active-workout contract; sidecar previews are illustrative only.
 - Historical name proposals are preserved in ignored local history, not an
-  active task. Rook is the working name.
+  active task. rook is the working name.
 - Ease of typing and finding the app on a phone is a primary naming constraint.
   Abstract meaning must not require cryptic spelling. Favor predictable
   letter-only spelling and memorable pronunciation; evaluate suggested names

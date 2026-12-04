@@ -34,7 +34,7 @@ exports in kilograms and does not import routines.
 
 ## Consequences
 
-- Leaving Rook is as easy as arriving, which keeps the ownership promise.
+- Leaving rook is as easy as arriving, which keeps the ownership promise.
 - Import code treats every file as untrusted input with size limits.
 - Endurance formats (GPX/TCX/FIT) follow the same additive, previewed path
   (ADR 0010).

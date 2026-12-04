@@ -1,4 +1,4 @@
-# Rook: decisions and current state
+# rook: decisions and current state
 
 Updated 2026-10-11. This is the public-ready decision summary, not a security
 audit or a release claim. The full earlier naming/conversation record is
@@ -6,7 +6,7 @@ preserved locally in ignored `PROJECT-HISTORY.local.md`.
 
 ## Product
 
-Rook is the approved working name: we remain eternal rookies, always learning.
+rook is the approved working name: we remain eternal rookies, always learning.
 Do not reopen naming unless requested. App Store reservation and legal
 clearance remain unverified.
 
@@ -154,7 +154,7 @@ available, so second-device restore remains blocked. The permanent identifier
 remains an open decision.
 
 [Toku](https://github.com/kafkade/toku) is architecture/workflow inspiration,
-not a build dependency. Its plaintext local-store policy is not Rook's policy.
+not a build dependency. Its plaintext local-store policy is not rook's policy.
 Strong/Hevy are functional references, not sources of assets or code.
 GitHub settings use the existing `github-infra` per-repo OpenTofu pattern;
 do not make public app builds depend on that private sibling checkout.

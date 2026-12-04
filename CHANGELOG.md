@@ -21,6 +21,12 @@
 - rook brand identity: the start-repeat mark on blue, with light, dark, and
   tinted app icons, wordmark, lockups, and a GitHub social preview.
 
+### Changed
+
+- The iPhone app uses the rook brand: light, dark, and tinted app icons from
+  the brand kit, and the lowercase name `rook` on the Home Screen and in app
+  copy. The default backup filename now starts with `rook-`.
+
 ### Fixed
 
 - Recognize interrupted encrypted restores with transactional receipts,

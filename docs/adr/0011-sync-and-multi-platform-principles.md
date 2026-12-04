@@ -14,7 +14,7 @@ transport security, and end-to-end encryption.
 These principles bind any future design; the mechanism is left to a
 dedicated specification and ADR before implementation:
 
-- Sync is optional. Rook remains fully functional offline without an
+- Sync is optional. rook remains fully functional offline without an
   account.
 - Synced content is end-to-end encrypted with keys held only on the user's
   devices; the storage provider cannot decrypt workout contents. The design

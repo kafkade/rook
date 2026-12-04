@@ -1,6 +1,6 @@
 # Prototype privacy and recovery
 
-Rook currently has no account, server, sync, analytics, or remote recovery
+rook currently has no account, server, sync, analytics, or remote recovery
 service. Local database encryption and portable backup encryption are separate
 protections. This is not an independently audited implementation or a blanket
 "zero knowledge" guarantee.
@@ -55,7 +55,7 @@ canonical kilograms. Unknown fields and unsupported versions are rejected.
 Archives are validated for record IDs, duplicates, counts, finite values,
 timestamps, and at most one active workout. The device database key is never
 part of the archive. An age-compatible passphrase decryption tool can recover
-the JSON, but doing so creates plaintext outside Rook's protections.
+the JSON, but doing so creates plaintext outside rook's protections.
 
 Export requires at least 12 passphrase characters. Prefer multiple randomly
 chosen words, store the passphrase separately from the file, and do not assume
@@ -98,7 +98,7 @@ deletion authority. Existing-only opening never initializes a missing or empty
 selected store. Downgrading to a binary unaware of schema 2 and the selector
 is unsupported; keep portable backups.
 
-After interruption, Rook opens only the selected usable store; it does not
+After interruption, rook opens only the selected usable store; it does not
 promote an orphan candidate or switch to a retained original automatically.
 If recovery is incomplete, reselect the backup, enter its passphrase, and
 confirm replacement again. Success waits for readable verification and an
@@ -138,7 +138,7 @@ Keychain-loss recovery, VoiceOver, interruption/power-loss testing, and an
 independent security assessment.
 
 Private vulnerability reporting is enabled and was verified on 2026-10-10.
-Use [Rook's private reporting form](https://github.com/kafkade/rook/security/advisories/new)
+Use [rook's private reporting form](https://github.com/kafkade/rook/security/advisories/new)
 to report vulnerabilities; do not open a public issue with exploit details.
 Never include personal workout data, keys, or passphrases in a report.
 

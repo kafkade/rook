@@ -131,7 +131,7 @@ export PATH="$PWD/target/ci-tools/bin:$PATH"
 bash scripts/build-apple.sh simulator
 ```
 
-`check-apple.sh` regenerates bindings/project/icon, runs the host Swift
+`check-apple.sh` copies the brand app icons, regenerates bindings/project, runs the host Swift
 transport test, compiles the unsigned iPhone target, and runs the entire native
 UI and app-hosted recovery suite. It checks both a no-skips result summary and
 the exact required workout/recovery test identities, so additional old UI
@@ -149,7 +149,7 @@ Injected notification adapters cover ordering/failure without claiming OS
 delivery or hardware-lock proof.
 
 Use `xcrun simctl list devices available` to find local identifiers. Each
-simulator has its own apps/data. Build-only success does not install Rook on
+simulator has its own apps/data. Build-only success does not install rook on
 every booted simulator; Xcode Run or explicit `simctl install`/`launch` is needed.
 
 Checks use fresh CI-specific build directories after moving the project, not

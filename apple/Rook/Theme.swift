@@ -53,7 +53,7 @@ private struct RookPrivacyCover: ViewModifier {
             content.accessibilityHidden(model.privacyCover)
             if model.privacyCover {
                 RookColor.canvas.ignoresSafeArea()
-                Label("Rook · Your training stays private", systemImage: "lock.fill")
+                Label("rook · Your training stays private", systemImage: "lock.fill")
                     .padding().foregroundStyle(RookColor.secondary)
             }
         }
