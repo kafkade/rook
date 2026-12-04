@@ -1,10 +1,9 @@
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use age::secrecy::SecretString;
-use chrono::Utc;
 use rook_core::{
     Archive, ExerciseDraft, MAX_SETS, Routine, Settings, ValidationError, Workout, WorkoutSet,
     new_id, validate_id, validate_values,
@@ -14,6 +13,14 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 pub const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
+
+/// Wall-clock milliseconds since the Unix epoch, negative for pre-epoch clocks.
+fn now_ms() -> i64 {
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(elapsed) => i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX),
+        Err(error) => i64::try_from(error.duration().as_millis()).map_or(i64::MIN, |ms| -ms),
+    }
+}
 
 #[derive(Debug, Error)]
 pub enum DataError {
@@ -207,7 +214,7 @@ impl Database {
             .workouts
             .iter()
             .find(|workout| workout.routine_id == routine_id);
-        let workout = Workout::from_routine(routine, Utc::now().timestamp_millis(), previous);
+        let workout = Workout::from_routine(routine, now_ms(), previous);
         self.store_workout(&workout)
     }
 
@@ -255,10 +262,7 @@ impl Database {
                         workout.rest_end_ms = if exercise.rest_seconds == 0 {
                             None
                         } else {
-                            Some(
-                                Utc::now().timestamp_millis()
-                                    + i64::from(exercise.rest_seconds) * 1_000,
-                            )
+                            Some(now_ms() + i64::from(exercise.rest_seconds) * 1_000)
                         };
                     }
                 }
@@ -326,7 +330,7 @@ impl Database {
 
     pub fn adjust_rest(&mut self, additional_seconds: u32) -> Result<(), DataError> {
         let mut workout = self.active()?;
-        let now = Utc::now().timestamp_millis();
+        let now = now_ms();
         let end =
             workout.rest_end_ms.unwrap_or(now).max(now) + i64::from(additional_seconds) * 1_000;
         if end - now > 3_600_000 {
@@ -349,7 +353,7 @@ impl Database {
                 "Complete at least one set before saving a workout.".into(),
             ));
         }
-        workout.finished_ms = Some(Utc::now().timestamp_millis());
+        workout.finished_ms = Some(now_ms());
         workout.rest_end_ms = None;
         self.store_workout(&workout)
     }
