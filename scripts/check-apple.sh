@@ -34,3 +34,5 @@ xcodebuild -project apple/Rook.xcodeproj -scheme Rook \
   test -quiet
 xcrun xcresulttool get test-results summary --path "$RESULT" --compact \
   | python3 scripts/ci-policy.py native-result
+xcrun xcresulttool get test-results tests --path "$RESULT" --compact \
+  | python3 scripts/ci-policy.py native-tests

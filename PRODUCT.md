@@ -46,6 +46,11 @@ must remain independent of later routine edits.
 - Require an unlocked device for database key access.
 - Back up without an account using a user-chosen passphrase.
 - Require explicit confirmation before replacing data on restore.
+- Recognize interrupted restores without a blank-store fallback or automatic
+  candidate promotion. Retry deliberately; retain an encrypted original during
+  closed-store recovery until the replacement reopens.
+- Report cleanup/rest-alert warnings separately from verified data restoration;
+  stale edits cannot target replacement records.
 - No silent plaintext or new-key fallback on storage errors.
 - Apple Watch, HealthKit, a curated exercise library, runs, races, and web
   support are future work, not prototype features.

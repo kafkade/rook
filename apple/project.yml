@@ -45,10 +45,23 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.rook.prototype.uitests
         GENERATE_INFOPLIST_FILE: YES
+  RookRecoveryTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [RookRecoveryTests]
+    dependencies:
+      - target: Rook
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.rook.prototype.recoverytests
+        GENERATE_INFOPLIST_FILE: YES
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": "$(PROJECT_DIR)/../target/apple-ffi/ios-device"
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": "$(PROJECT_DIR)/../target/apple-ffi/ios-simulator"
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
 schemes:
   Rook:
     build:
       targets:
         Rook: all
     test:
-      targets: [RookUITests]
+      targets: [RookUITests, RookRecoveryTests]

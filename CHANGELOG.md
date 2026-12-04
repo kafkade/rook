@@ -18,8 +18,15 @@
   successful main and documentation/code PR validation.
 - Verified failed-prerequisite/recovery behavior and merged infrastructure
   definition, with a final scoped plan confirming no resource drift.
+- rook brand identity: the start-repeat mark on blue, with light, dark, and
+  tinted app icons, wordmark, lockups, and a GitHub social preview.
 
 ### Fixed
+
+- Recognize interrupted encrypted restores with transactional receipts,
+  deliberate retry, and retained encrypted originals during closed-store recovery.
+- Prevent superseded edits and delayed rest-alert scheduling from targeting
+  a restored journal; distinguish cleanup/notification warnings from data success.
 
 - Align Rust and bundled native host dependencies with RookKit's macOS 14
   deployment floor, with archive/dylib metadata checks before Swift linking.
