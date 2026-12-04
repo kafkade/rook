@@ -31,6 +31,12 @@
 - Align Rust and bundled native host dependencies with RookKit's macOS 14
   deployment floor, with archive/dylib metadata checks before Swift linking.
 
+### Security
+
+- Update bundled SQLCipher to 4.20.0 (SQLite 3.54.1), fixing a local
+  database/WAL page-cache disclosure (CVE-2026-119375). Existing SQLCipher 4
+  databases remain compatible.
+
 ### Known limitations
 
 - Prototype only; no independently audited security, physical-device or
