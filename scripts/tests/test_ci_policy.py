@@ -174,7 +174,8 @@ class NativeResultTests(unittest.TestCase):
     def summary(self):
         return {
             "result": "Passed", "failedTests": 0, "skippedTests": 0,
-            "expectedFailures": 0, "passedTests": 5, "totalTestCount": 5,
+            "expectedFailures": 0, "passedTests": len(policy.REQUIRED_NATIVE_TESTS),
+            "totalTestCount": len(policy.REQUIRED_NATIVE_TESTS),
         }
 
     def test_complete_suite_passes(self):
@@ -182,7 +183,7 @@ class NativeResultTests(unittest.TestCase):
 
     def test_empty_partial_failed_and_skipped_suites_cannot_pass(self):
         for key, value in (
-            ("passedTests", 0), ("passedTests", 4), ("totalTestCount", 6),
+            ("passedTests", 0), ("passedTests", 5), ("totalTestCount", 6),
             ("failedTests", 1), ("skippedTests", 1), ("expectedFailures", 1),
             ("result", "Failed"),
         ):
@@ -190,6 +191,18 @@ class NativeResultTests(unittest.TestCase):
             summary[key] = value
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 policy.check_native_summary(summary)
+
+    def test_required_recovery_identities_cannot_be_replaced_by_extra_ui_tests(self):
+        nodes = [
+            {"nodeType": "Test Case", "result": "Passed", "nodeIdentifier": name}
+            for name in policy.REQUIRED_NATIVE_TESTS
+        ]
+        policy.check_native_tests({"testNodes": [{"children": nodes}]})
+        for result in ("Failed", "Skipped"):
+            with self.subTest(result=result), self.assertRaises(ValueError):
+                policy.check_native_tests({"testNodes": [dict(node, result=result) for node in nodes]})
+        with self.assertRaises(ValueError):
+            policy.check_native_tests({"testNodes": [node for node in nodes if not node["nodeIdentifier"].startswith("RecoveryTests/")]})
 
 
 class HostDeploymentTests(unittest.TestCase):

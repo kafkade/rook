@@ -70,6 +70,13 @@ struct RookRoot: View {
             }
         }
         .background(RookColor.canvas)
+        #if DEBUG
+        .overlay(alignment: .top) {
+            if let boundary = model.testBoundary {
+                Text(boundary).accessibilityIdentifier("recovery-test-boundary")
+            }
+        }
+        #endif
         .task { await model.open() }
         .fullScreenCover(isPresented: $model.showsWorkout) {
             NavigationStack { ActiveWorkoutView() }.rookPrivacyCover().rookIssueHost()

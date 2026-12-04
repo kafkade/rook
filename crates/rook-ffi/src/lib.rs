@@ -11,12 +11,22 @@ uniffi::setup_scaffolding!();
 pub enum RookError {
     #[error("{message}")]
     Operation { message: String },
+    #[error("{message}")]
+    Backup { message: String },
+    #[error("{message}")]
+    Storage { message: String },
+    #[error("{message}")]
+    ExistingStore { message: String },
 }
 
 impl From<DataError> for RookError {
     fn from(error: DataError) -> Self {
-        Self::Operation {
-            message: error.to_string(),
+        let message = error.to_string();
+        match error {
+            DataError::Crypto | DataError::Backup(_) => Self::Backup { message },
+            DataError::Sql(_) | DataError::Io(_) => Self::Storage { message },
+            DataError::ExistingStore(_) => Self::ExistingStore { message },
+            _ => Self::Operation { message },
         }
     }
 }
@@ -221,6 +231,56 @@ impl RookEngine {
     }
 
     #[uniffi::constructor]
+    pub fn open_existing(path: String, key: Vec<u8>) -> Result<Arc<Self>, RookError> {
+        Ok(Arc::new(Self {
+            database: Mutex::new(Some(Database::open_existing(Path::new(&path), key)?)),
+        }))
+    }
+
+    #[uniffi::constructor]
+    pub fn create_restored_with_id(
+        path: String,
+        key: Vec<u8>,
+        ciphertext: Vec<u8>,
+        passphrase: String,
+        operation_id: String,
+    ) -> Result<Arc<Self>, RookError> {
+        Ok(Arc::new(Self {
+            database: Mutex::new(Some(Database::create_restored_with_id(
+                Path::new(&path),
+                key,
+                ciphertext,
+                passphrase,
+                operation_id,
+            )?)),
+        }))
+    }
+
+    pub fn restore_receipt(&self) -> Result<Option<String>, RookError> {
+        self.with_database(|database| Ok(database.restore_receipt()?))
+    }
+
+    pub fn matches_backup(
+        &self,
+        ciphertext: Vec<u8>,
+        passphrase: String,
+    ) -> Result<bool, RookError> {
+        let archive = rook_db::decrypt_backup(&ciphertext, passphrase)?;
+        self.with_database(|database| Ok(database.archive()? == archive))
+    }
+
+    pub fn restore_backup_with_id(
+        &self,
+        ciphertext: Vec<u8>,
+        passphrase: String,
+        operation_id: String,
+    ) -> Result<(), RookError> {
+        self.with_database(|database| {
+            Ok(database.restore_backup_with_id(ciphertext, passphrase, operation_id)?)
+        })
+    }
+
+    #[uniffi::constructor]
     pub fn create_restored(
         path: String,
         key: Vec<u8>,
@@ -398,6 +458,12 @@ impl RookEngine {
             snapshot(database)
         })
     }
+}
+
+#[uniffi::export]
+pub fn validate_backup(ciphertext: Vec<u8>, passphrase: String) -> Result<(), RookError> {
+    rook_db::decrypt_backup(&ciphertext, passphrase)?;
+    Ok(())
 }
 
 #[uniffi::export]

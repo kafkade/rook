@@ -26,16 +26,29 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(logged.active?.completedSets, 1)
         XCTAssertNotNil(logged.active?.restEndMs)
         let backup = try engine.exportBackup(passphrase: "synthetic binding backup phrase")
-        let recovered = try RookEngine.createRestored(
+        let receipt = UUID().uuidString.lowercased()
+        let recovered = try RookEngine.createRestoredWithId(
             path: directory.appendingPathComponent("recovered.sqlite").path,
             key: Data(repeating: 9, count: 32),
             ciphertext: backup,
-            passphrase: "synthetic binding backup phrase"
+            passphrase: "synthetic binding backup phrase",
+            operationId: receipt
         )
         XCTAssertEqual(try recovered.readSnapshot().active?.id, active.id)
         XCTAssertEqual(try recovered.readSnapshot().active?.completedSets, 1)
+        XCTAssertEqual(try recovered.restoreReceipt(), receipt)
+        XCTAssertTrue(try recovered.matchesBackup(ciphertext: backup, passphrase: "synthetic binding backup phrase"))
         XCTAssertEqual(try displayWeight(weightKg: 61.23496995, unit: .lb), 135, accuracy: 0.000001)
         try recovered.close()
+        let reopened = try RookEngine.openExisting(
+            path: directory.appendingPathComponent("recovered.sqlite").path, key: Data(repeating: 9, count: 32)
+        )
+        XCTAssertEqual(try reopened.restoreReceipt(), receipt)
+        try reopened.close()
+        XCTAssertThrowsError(try RookEngine.openExisting(
+            path: directory.appendingPathComponent("missing.sqlite").path, key: Data(repeating: 9, count: 32)
+        ))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("missing.sqlite").path))
         try engine.close()
         XCTAssertThrowsError(try engine.readSnapshot())
     }
