@@ -16,8 +16,9 @@ actions: agents provide instructions and check results, but do not perform them.
   to open the encrypted database and requires a restore; it does not reset.
   Before any of these changes on a device with data you care about, create an
   encrypted backup and confirm that you have its passphrase.
-- rook is an iPhone app. Do not add macOS, Mac Catalyst, or "Designed for
-  iPhone" support to clear Xcode destination messages.
+- The iPhone app target stays iPhone-only. Do not add Mac Catalyst or
+  "Designed for iPhone" destinations to clear Xcode destination messages; the
+  Mac app is the separate native `RookMac` target (ADR 0013).
 
 ## Sequence
 

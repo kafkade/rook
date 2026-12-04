@@ -65,7 +65,7 @@ Programs, on-device progression rules, body measurements, and iOS integrations.
 
 ## 1.0: Public release
 
-Apple Watch strength logging, accessibility, localization, and App Store readiness.
+Apple Watch strength logging, a native macOS review and planning app, accessibility, localization, and App Store readiness.
 
 [Milestone](https://github.com/kafkade/rook/milestone/3) · tracking issue [#99](https://github.com/kafkade/rook/issues/99)
 
@@ -76,12 +76,15 @@ Apple Watch strength logging, accessibility, localization, and App Store readine
 5. [#62](https://github.com/kafkade/rook/issues/62) Decide and implement biometric app lock
 6. [#63](https://github.com/kafkade/rook/issues/63) Onboarding and first-run experience
 7. [#64](https://github.com/kafkade/rook/issues/64) iPad layout
-8. [#65](https://github.com/kafkade/rook/issues/65) Privacy manifest, App Store privacy label, and third-party notices
-9. [#66](https://github.com/kafkade/rook/issues/66) Independent security review of storage and backup
-10. [#67](https://github.com/kafkade/rook/issues/67) Replacement-device restore verification
-11. [#68](https://github.com/kafkade/rook/issues/68) Large-history performance benchmarks
-12. [#69](https://github.com/kafkade/rook/issues/69) User-initiated diagnostics export without telemetry
-13. [#70](https://github.com/kafkade/rook/issues/70) TestFlight and App Store release pipeline
+8. [#108](https://github.com/kafkade/rook/issues/108) macOS app: open an encrypted backup for review
+9. [#109](https://github.com/kafkade/rook/issues/109) macOS app: history, records, and progress review
+10. [#110](https://github.com/kafkade/rook/issues/110) macOS app: plan routines and send them to iPhone by file
+11. [#65](https://github.com/kafkade/rook/issues/65) Privacy manifest, App Store privacy label, and third-party notices
+12. [#66](https://github.com/kafkade/rook/issues/66) Independent security review of storage and backup
+13. [#67](https://github.com/kafkade/rook/issues/67) Replacement-device restore verification
+14. [#68](https://github.com/kafkade/rook/issues/68) Large-history performance benchmarks
+15. [#69](https://github.com/kafkade/rook/issues/69) User-initiated diagnostics export without telemetry
+16. [#70](https://github.com/kafkade/rook/issues/70) TestFlight and App Store release pipeline
 
 ## 2.0: Endurance
 
@@ -118,10 +121,11 @@ Recovery insights, optional end-to-end encrypted sync, web viewer, and sharing.
 2. [#90](https://github.com/kafkade/rook/issues/90) On-device recovery and readiness insights
 3. [#91](https://github.com/kafkade/rook/issues/91) End-to-end encrypted sync design
 4. [#92](https://github.com/kafkade/rook/issues/92) Implement optional E2E encrypted sync
-5. [#93](https://github.com/kafkade/rook/issues/93) Compile rook-core to WebAssembly
-6. [#94](https://github.com/kafkade/rook/issues/94) Local-only web viewer for encrypted archives
-7. [#95](https://github.com/kafkade/rook/issues/95) Shareable program and routine bundles
-8. [#96](https://github.com/kafkade/rook/issues/96) Coach review exports
+5. [#111](https://github.com/kafkade/rook/issues/111) macOS app: persistent encrypted store with E2E sync
+6. [#93](https://github.com/kafkade/rook/issues/93) Compile rook-core to WebAssembly
+7. [#94](https://github.com/kafkade/rook/issues/94) Local-only web viewer for encrypted archives
+8. [#95](https://github.com/kafkade/rook/issues/95) Shareable program and routine bundles
+9. [#96](https://github.com/kafkade/rook/issues/96) Coach review exports
 
 ## Decisions
 
@@ -137,6 +141,7 @@ Recovery insights, optional end-to-end encrypted sync, web viewer, and sharing.
 | [0010](adr/0010-activity-model-for-endurance.md) | Activity model for endurance training |
 | [0011](adr/0011-sync-and-multi-platform-principles.md) | Principles for sync and additional platforms |
 | [0012](adr/0012-permanent-bundle-identifier.md) | Permanent bundle identifier |
+| [0013](adr/0013-native-macos-app.md) | Native macOS review and planning app |
 
 ## Deliberately excluded
 

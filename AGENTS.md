@@ -52,6 +52,12 @@ choices that materially affect scope, architecture, security, or recovery.
   follows in Beta. The roadmap and its stages are in `docs/roadmap.md` and
   ADR 0003; ADRs 0003–0011 were accepted on 2026-12-03.
 - Apple Watch support is planned; a web interface is a later possibility.
+- A native macOS review and planning app is planned for 1.0 (ADR 0013): it
+  opens encrypted backups in memory only until E2E sync (3.0). The scaffold
+  target `apple/RookMac` exists; never add Mac destinations to the iPhone
+  target.
+- The privacy promise in `PRODUCT.md` is approved product copy. Do not claim
+  end-to-end encryption before sync ships.
 - Keep naming broad enough for strength training, future runs, and possible
   race tracking. Do not add those future activities to the initial release
   scope merely because the brand should accommodate them.

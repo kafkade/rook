@@ -20,6 +20,8 @@
   definition, with a final scoped plan confirming no resource drift.
 - rook brand identity: the start-repeat mark on blue, with light, dark, and
   tinted app icons, wordmark, lockups, and a GitHub social preview.
+- An unsigned native macOS app scaffold, built in CI, for the planned review
+  and planning app.
 
 ### Changed
 
@@ -35,6 +37,9 @@
   follow an exercise across routines. Existing routines and history migrate
   automatically without data loss. Backups are now archive version 2; older
   backups still restore.
+- The app states rook's privacy promise: "Your data is yours." Settings
+  explains that data stays on the device, encrypted with SQLCipher AES-256, with
+  no account, servers, or tracking.
 
 ### Fixed
 

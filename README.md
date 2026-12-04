@@ -7,6 +7,19 @@ This is a native, encrypted **prototype** with public MIT-licensed source at
 security-audited product. rook is the working name; App Store reservation,
 trademark clearance, and production signing remain undecided.
 
+## Your data is yours
+
+Your workouts live only on your device, in a database encrypted with AES-256
+([SQLCipher](https://www.zetetic.net/sqlcipher/)) using a key held in your
+device's Keychain. rook has no account, no servers, and no analytics, so we
+can't see your training and have nothing to sell. Backups are encrypted with a
+passphrase only you know, in the open [age](https://age-encryption.org) format,
+so you can always take your data with you.
+
+Optional end-to-end encrypted sync is planned, not built
+([ADR 0011](docs/adr/0011-sync-and-multi-platform-principles.md)). See
+[SECURITY.md](SECURITY.md) for exact guarantees and limits.
+
 ## What works
 
 Create routines with manually named exercises, record weight and repetitions in
@@ -16,7 +29,7 @@ relaunch. Completed history retains the exercise and routine names recorded at
 the time, independently of later routine edits.
 
 Progress shows top recorded weight and completed repetitions for an exercise
-within a routine. Inline workout charts are deferred. The first run is empty:
+across every routine that uses it. Inline workout charts are deferred. The first run is empty:
 the optional example creates a routine structure, not fabricated history or
 recommended working weights.
 
@@ -36,6 +49,7 @@ data success. There is no account, server, analytics, or network prerequisite.
 | `crates/rook-ffi` | Typed, throwing UniFFI APIs |
 | `apple/RookKit` | Generated Swift bindings and transport integration test |
 | `apple/Rook` | SwiftUI, Charts, Keychain, notifications, and presentation state |
+| `apple/RookMac` | Native macOS review and planning app scaffold (ADR 0013); no storage yet |
 | `apple/RookUITests` | Isolated native workflow and appearance tests |
 | `apple/RookRecoveryTests` | App-hosted generation, Keychain, interruption, epoch, and outcome tests |
 

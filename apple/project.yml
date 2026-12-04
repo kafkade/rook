@@ -2,6 +2,7 @@ name: Rook
 options:
   deploymentTarget:
     iOS: "17.0"
+    macOS: "14.0"
 packages:
   RookKit:
     path: RookKit
@@ -12,6 +13,7 @@ settings:
     ROOK_BUNDLE_ID: ${ROOK_BUNDLE_ID}
     SWIFT_VERSION: "6.0"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
 targets:
   Rook:
     type: application
@@ -37,6 +39,31 @@ targets:
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": "$(PROJECT_DIR)/../target/apple-ffi/ios-device"
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": "$(PROJECT_DIR)/../target/apple-ffi/ios-simulator"
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        OTHER_LDFLAGS: ["-lrook_ffi", "-framework", "Security"]
+  RookMac:
+    # Native macOS review and planning app (ADR 0013). Apple Silicon only.
+    type: application
+    platform: macOS
+    sources: [RookMac]
+    dependencies:
+      - package: RookKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(ROOK_BUNDLE_ID)
+        PRODUCT_NAME: rook
+        PRODUCT_MODULE_NAME: RookMac
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: rook
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.healthcare-fitness
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ENABLE_APP_SANDBOX: YES
+        ENABLE_USER_SELECTED_FILES: readonly
+        ENABLE_HARDENED_RUNTIME: YES
+        DEVELOPMENT_TEAM: ""
+        CODE_SIGN_STYLE: Automatic
+        ARCHS: arm64
+        LIBRARY_SEARCH_PATHS: "$(PROJECT_DIR)/../target/apple-ffi/macos"
         OTHER_LDFLAGS: ["-lrook_ffi", "-framework", "Security"]
   RookUITests:
     type: bundle.ui-testing
@@ -68,3 +95,7 @@ schemes:
         Rook: all
     test:
       targets: [RookUITests, RookRecoveryTests]
+  RookMac:
+    build:
+      targets:
+        RookMac: all

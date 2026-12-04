@@ -1,6 +1,6 @@
 # rook: decisions and current state
 
-Updated 2026-10-11. This is the public-ready decision summary, not a security
+Updated 2026-12-04. This is the public-ready decision summary, not a security
 audit or a release claim. The full earlier naming/conversation record is
 preserved locally in ignored `PROJECT-HISTORY.local.md`.
 
@@ -16,7 +16,9 @@ account, server, telemetry, or sync prerequisite.
 
 Current slice: manually defined routines; kg/lb set/repetition logging; rest
 deadlines; resumable active workouts; immutable historical snapshots; basic
-separate Progress; encrypted backup and confirmed replacement restore.
+separate Progress; encrypted backup and confirmed replacement restore; the
+lowercase rook brand and app icons; and an exercise catalog that gives each
+movement one identity across routines and history.
 The first run is empty, with an optional structure-only example routine.
 
 Route markers is the approved native direction: adaptive navy/slate and amber,
@@ -29,8 +31,28 @@ Alpha (personal daily driver), Beta, 1.0, 2.0 Endurance, and 3.0 Everywhere,
 tracked as GitHub milestones. A bundled starter exercise library moves into
 Alpha, superseding the earlier following-release placement. Apple Health
 follows in Beta. Apple Watch, runs/races, sync, and web are planned in later
-stages, not implemented scope. ADRs 0004–0011 record the accepted model and
+stages, not implemented scope. On 2026-12-04 the maintainer added a native
+macOS review and planning app to 1.0 (ADR 0013). It opens encrypted backups in
+memory only until end-to-end sync, and an unsigned scaffold target builds in
+CI. The same day the maintainer approved the privacy promise in `PRODUCT.md`
+as prominent product copy. ADRs 0004–0011 record the accepted model and
 privacy decisions for those stages.
+
+On 2026-12-04 the maintainer approved these exercise-catalog choices (#16,
+ADR 0004):
+
+- Until an exercise picker exists, a typed name links to the first active
+  exercise with the same case- and whitespace-insensitive name, or creates a
+  user exercise. Editing a routine entry's name relinks it and never renames
+  the exercise.
+- Equipment: barbell, dumbbell, kettlebell, machine, cable, smith machine,
+  bodyweight, band, other. Muscle groups: chest, upper back, lats, lower back,
+  traps, front/side/rear delts, biceps, triceps, forearms, abs, obliques,
+  glutes, quads, hamstrings, adductors, abductors, calves, neck.
+- Measure type is weight × reps only until #20 adds the other ADR 0005 types.
+- Progress series key on exercise ID across routines.
+- Migration never merges equal names automatically; merging is an explicit
+  user action (#18).
 
 ## Architecture and privacy decisions
 
@@ -135,15 +157,12 @@ epoch/typed-outcome coordination are accepted design decisions. The maintainer
 separately authorized the bounded implementation; verification remains required
 before describing the new recovery guarantees as product behavior.
 
-The recovery implementation is now local and uncommitted: schema-2 encrypted
-receipts, protected generation selection, existing-only opening, deliberate
-retry/retention, and epoch/typed-outcome coordination are wired end to end.
-Local Rust, Swift transport, native workout/recovery, unsigned device/Release,
-repository, and dependency checks passed; the complete native run passed
-20 tests without skips. The plan and `docs/ci.md` record exact evidence.
+The recovery implementation is merged: encrypted restore receipts, protected
+generation selection, existing-only opening, deliberate retry/retention, and
+epoch/typed-outcome coordination are wired end to end and run in the required
+native CI suite. The plan and `docs/ci.md` record the original evidence.
 Physical-device recovery/locking and independent security verification remain
-open; T5's maintainer hardware gate is not closed. No Git write, signing,
-publication, remote apply, or new hosted-CI claim accompanies this work.
+open; T5's maintainer hardware gate is not closed.
 
 On 2026-10-31 the maintainer approved a device-readiness sequence, tracked in
 [`docs/device-readiness.md`](docs/device-readiness.md): synthetic-only T5
