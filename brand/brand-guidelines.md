@@ -53,8 +53,8 @@ one, done. Begin again: we remain eternal rookies, always learning.
 Paper on blue is 6.4 : 1. Light blue on night is 8.8 : 1. Blue keeps the dot the one warm
 colour in the mark. rook's blue is Flexoki blue-600, the same hue as ldgr's navy
 (blue-800) but much lighter; its dark glyph is blue-200, lighter than ldgr's blue-300, so
-the two stay apart in dark mode too. Figures come from `tools/contrast.py` and the colour
-studies in [kafkade/brand](https://github.com/kafkade/brand).
+the two stay apart in dark mode too. Figures come from `tools/contrast.py`; every app's
+tile colour and measured contrast are in the [colour registry](https://github.com/kafkade/brand/blob/main/docs/colour-registry.md).
 
 ## Typography
 

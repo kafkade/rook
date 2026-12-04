@@ -1,4 +1,3 @@
-# The shared generator from kafkade/brand, pinned by commit; it brings fontTools (pinned).
-# Before merging: replace "main" with the merge commit of the kafkade/brand PR that adds
-# kafkade_brand.
-kafkade-brand @ git+https://github.com/kafkade/brand@main
+# The shared generator from kafkade/brand, pinned by commit (kafkade/brand#8); it brings
+# fontTools (pinned). Move the pin in its own PR and review the diff of the generated files.
+kafkade-brand @ git+https://github.com/kafkade/brand@bce62ccae38465fa8f8d72a6156ec0da18fabb96

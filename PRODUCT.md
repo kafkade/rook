@@ -52,8 +52,9 @@ must remain independent of later routine edits.
 - Report cleanup/rest-alert warnings separately from verified data restoration;
   stale edits cannot target replacement records.
 - No silent plaintext or new-key fallback on storage errors.
-- Apple Watch, HealthKit, a curated exercise library, runs, races, and web
-  support are future work, not prototype features.
+- A bundled starter exercise library is planned for Alpha. Apple Watch,
+  HealthKit, runs, races, sync, and web support are later roadmap stages
+  (`docs/roadmap.md`), not current features.
 - Keep domain logic separate from platform I/O for future extensions.
 - No telemetry, social feed, or server dependency.
 

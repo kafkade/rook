@@ -1,0 +1,40 @@
+# ADR 0006: Data interchange, export, and import
+
+Status: Accepted. Date: 2026-12-03.
+
+## Context
+
+Data ownership is a product constraint. Switching from another tracker is
+the most common adoption barrier, and the Strong CSV is the de facto
+interchange format (one row per set; columns `Date, Workout Name, Duration,
+Exercise Name, Set Order, Weight, Reps, Distance, Seconds, Notes, Workout
+Notes, RPE`; no unit recorded). Hevy accepts only unedited English Strong
+exports in kilograms and does not import routines.
+
+## Decision
+
+- **Canonical format:** the versioned JSON archive remains the full-fidelity
+  format. Its schema is documented in `docs/` with a version history and is
+  what the age-encrypted backup contains. Every archive version bump ships a
+  migration and round-trip tests.
+- **Plaintext exports:** user-initiated only, with an explicit warning that
+  the file is unencrypted. Offered formats: the documented JSON archive and
+  a Strong-compatible CSV (exact 12 columns, kilograms or the user's chosen
+  unit, stated in the file name and the share sheet).
+- **Import:** Strong CSV first, then Hevy CSV. Imports are additive and never
+  replace existing data. Each import runs a dry-run preview showing workouts,
+  sets, unmatched exercises, and rows that failed validation with line
+  numbers. The user confirms the source unit, since the CSV does not record
+  it, and maps unmatched exercises (ADR 0004). Imported records carry a
+  source tag and an import batch ID so a batch can be listed and removed.
+- **Duplicates:** a fingerprint of start time, exercise, and set order
+  prevents re-importing the same rows.
+- Parsing and validation live in Rust with fuzzing-friendly, bounded inputs;
+  Swift handles file selection and presentation only.
+
+## Consequences
+
+- Leaving Rook is as easy as arriving, which keeps the ownership promise.
+- Import code treats every file as untrusted input with size limits.
+- Endurance formats (GPX/TCX/FIT) follow the same additive, previewed path
+  (ADR 0010).
