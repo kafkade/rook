@@ -54,6 +54,16 @@ allow = ["MPL-2.0"]
 name = "uniffi_udl"
 allow = ["MPL-2.0"]
 
+[[licenses.exceptions]]
+name = "uniffi_parse_rs"
+allow = ["MPL-2.0"]
+
+# UniFFI 0.33's binding-generator target parser; the LLVM exception only adds
+# permissions to Apache-2.0. Build-time only; not linked into the iOS library.
+[[licenses.exceptions]]
+name = "target-lexicon"
+allow = ["Apache-2.0 WITH LLVM-exception"]
+
 # The bundled SQLCipher amalgamation declares SQLite's blessing and
 # libtomcrypt's WTFPL terms; previous libsqlite3-sys releases bundled the same
 # SQLite source under the crate's MIT declaration.
