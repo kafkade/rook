@@ -1,6 +1,6 @@
 # Architecture
 
-Rook is a local-first iPhone application, not a server or shared cross-platform
+rook is a local-first iPhone application, not a server or shared cross-platform
 UI. Extensions should preserve the offline workout loop and data ownership.
 
 ## Boundaries

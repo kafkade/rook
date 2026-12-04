@@ -460,6 +460,6 @@ final class RookModel: ObservableObject {
     #endif
 
     func report(_ error: Error) {
-        issue = RookIssue(title: "Rook couldn't complete that", message: error.localizedDescription)
+        issue = RookIssue(title: "rook couldn't complete that", message: error.localizedDescription)
     }
 }

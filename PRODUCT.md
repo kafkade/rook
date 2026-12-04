@@ -1,4 +1,4 @@
-# Rook
+# rook
 
 <!-- impeccable:product-schema 1 -->
 
@@ -27,7 +27,7 @@ an account and being able to restore an encrypted backup on another device.
 
 ## Positioning
 
-Local-first data ownership and native Apple interaction. Rook is a working
+Local-first data ownership and native Apple interaction. rook is a working
 name, not a cleared trademark or reserved App Store title.
 
 ## Operating Context
@@ -60,9 +60,9 @@ must remain independent of later routine edits.
 
 ## Brand Commitments
 
-Rook: we remain eternal rookies, always learning and improving.
+rook: we remain eternal rookies, always learning and improving.
 The name must work in everyday use without requiring its story to be known.
-No existing visual assets or design system have been supplied.
+The brand kit in `brand/` defines the lowercase name, mark, and app icons.
 The user approved the Route markers direction from the visual mockups:
 adaptive navy/slate and amber, clear completion markers, and native controls.
 

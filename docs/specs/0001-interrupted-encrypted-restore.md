@@ -2,7 +2,7 @@
 
 Status: Accepted. Created and accepted 2026-10-11.
 
-This is the first bounded spec-driven development exercise for Rook. Drafting
+This is the first bounded spec-driven development exercise for rook. Drafting
 and the contract below, including D1 and D2, were explicitly approved by the
 maintainer. Acceptance does not mean the behavior is implemented and does not
 authorize implementation, signing, Git writes, or remote operations.
@@ -13,7 +13,7 @@ A user restoring a portable encrypted backup must be able to understand and
 recover from an interrupted operation without a silent reset, mixed records,
 or a misleading success message.
 
-This supports Rook's daily training experience: workout history is worth
+This supports rook's daily training experience: workout history is worth
 recording only if users can trust its recovery. It does not expand the app into
 sync, accounts, or a backup service.
 
@@ -77,7 +77,7 @@ slice.
 | RST-11 | Errors must distinguish invalid backup, unavailable device protection, incomplete recovery, and cleanup failure where known, with a safe next action. A cleanup or notification failure after a readable restored store must not be misreported as failed data replacement or prompt an unnecessary destructive retry. |
 
 The user must keep the portable backup and its passphrase until the recovered
-store has reopened successfully. Rook cannot recover data without a readable
+store has reopened successfully. rook cannot recover data without a readable
 store or a decryptable backup, and cannot guarantee availability of a file the
 user deletes or a provider withdraws.
 

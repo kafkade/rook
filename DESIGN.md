@@ -1,5 +1,5 @@
 ---
-name: Rook
+name: rook
 description: Route markers for a native iPhone workout record.
 colors:
   accent-light: "rgb(45% 29% 7%)"
@@ -72,13 +72,13 @@ components:
 
 <!-- markdownlint-disable MD025 MD026 MD036 -->
 
-# Design System: Rook
+# Design System: rook
 
 ## Overview
 
 **Creative North Star: "Route markers"**
 
-Rook is a native iPhone Operate interface for recording sets between efforts. Route markers makes completed work and the next editable set easy to find through adaptive navy/slate surfaces, warm amber interaction tint, and clear completion marks.
+rook is a native iPhone Operate interface for recording sets between efforts. Route markers makes completed work and the next editable set easy to find through adaptive navy/slate surfaces, warm amber interaction tint, and clear completion marks.
 
 Native SF typography, Dynamic Type, lists, controls, and navigation carry the interface. Brand expression stays in adaptive roles and meaningful markers; decorative motivation, rings, and dense dashboard chrome do not belong in the active-workout surface.
 

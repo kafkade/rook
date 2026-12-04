@@ -362,4 +362,4 @@ test is not automatically a physical-device or security assurance.
 Reference: SQLite's [atomic commit](https://www.sqlite.org/atomiccommit.html)
 and [rollback-journal locking](https://www.sqlite.org/lockingv3.html) explain
 why a receipt belongs in the replacement transaction and why database
-sidecars must remain paired. These references do not verify Rook's protocol.
+sidecars must remain paired. These references do not verify rook's protocol.

@@ -1,10 +1,10 @@
-# Rook
+# rook
 
 A local-first iPhone training journal. Always learning. Always your record.
 
 This is a native, encrypted **prototype** with public MIT-licensed source at
 [kafkade/rook](https://github.com/kafkade/rook), not a distributed signed app or
-security-audited product. Rook is the working name; App Store reservation,
+security-audited product. rook is the working name; App Store reservation,
 trademark clearance, and production signing remain undecided.
 
 ## What works
@@ -22,7 +22,7 @@ recommended working weights.
 
 Settings provides units, optional local rest notifications, and
 passphrase-encrypted backup and restore. Interrupted restore is recognized on
-relaunch: Rook opens the selected usable store or requires deliberate backup
+relaunch: rook opens the selected usable store or requires deliberate backup
 retry, never an automatic blank-store reset. Closed-store recovery retains the
 original until the replacement reopens; cleanup warnings are separate from
 data success. There is no account, server, analytics, or network prerequisite.
@@ -71,8 +71,9 @@ open apple/Rook.xcodeproj
 ```
 
 Choose the **Rook** scheme and an iPhone simulator, then Run. No signing team
-is required for simulator use. The build script generates the icon, typed
-bindings, static Rust archives, and Xcode project from `apple/project.yml`.
+is required for simulator use. The build script copies the app icons from
+`brand/assets/app-icon` and generates typed bindings, static Rust archives,
+and the Xcode project from `apple/project.yml`.
 Do not edit generated bindings or the generated Xcode project.
 
 For an unsigned device compilation:
@@ -118,11 +119,11 @@ The local database is SQLCipher-encrypted using a random 32-byte device key.
 The key is stored in Keychain with
 `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`. The database directory uses
 complete file protection and is excluded from ordinary iCloud Backup.
-Rook covers private UI when inactive and closes its database in the background.
+rook covers private UI when inactive and closes its database in the background.
 
 **Create an encrypted backup before relying on the app for irreplaceable
 records.** Losing the device key without a portable backup loses access to
-the records. Rook does not silently create a replacement key or erase a
+the records. rook does not silently create a replacement key or erase a
 database that cannot be opened. A backup passphrase is not an account password;
 there is no provider-assisted passphrase reset.
 
@@ -151,10 +152,10 @@ is merged, and a final scoped plan reports no drift. Admin bypass is emergency-o
 ## Contributing and license
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md), [docs/architecture.md](docs/architecture.md),
-and [docs/dependencies.md](docs/dependencies.md). Rook's original source is
+and [docs/dependencies.md](docs/dependencies.md). rook's original source is
 licensed under [MIT](LICENSE); dependencies retain their own obligations.
 
-A link to the original project is appreciated when you build on Rook, but is
+A link to the original project is appreciated when you build on rook, but is
 not an extra license condition. No signed app binary is distributed by this
 repository setup; binary distribution requires complete third-party notices
 and a separate signing/release decision.

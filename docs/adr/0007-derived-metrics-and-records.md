@@ -7,7 +7,7 @@ Status: Accepted. Date: 2026-12-03.
 Records, estimated one-rep max (e1RM), and volume are among the most valued
 features of leading trackers, but they can mislead when formulas are hidden,
 warm-ups are counted, or achievements are invented to drive engagement.
-Rook's principle is honest records without judgment.
+rook's principle is honest records without judgment.
 
 ## Decision
 

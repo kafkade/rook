@@ -212,10 +212,10 @@ impl RookEngine {
         operation: impl FnOnce(&mut Database) -> Result<T, RookError>,
     ) -> Result<T, RookError> {
         let mut guard = self.database.lock().map_err(|_| RookError::Operation {
-            message: "The database worker failed. Close and reopen Rook.".into(),
+            message: "The database worker failed. Close and reopen rook.".into(),
         })?;
         let database = guard.as_mut().ok_or_else(|| RookError::Operation {
-            message: "Rook is locked. Unlock the device and reopen the app.".into(),
+            message: "rook is locked. Unlock the device and reopen the app.".into(),
         })?;
         operation(database)
     }
@@ -303,7 +303,7 @@ impl RookEngine {
 
     pub fn close(&self) -> Result<(), RookError> {
         let mut guard = self.database.lock().map_err(|_| RookError::Operation {
-            message: "The database worker failed. Close and reopen Rook.".into(),
+            message: "The database worker failed. Close and reopen rook.".into(),
         })?;
         if let Some(database) = guard.take()
             && let Err((database, error)) = database.close()

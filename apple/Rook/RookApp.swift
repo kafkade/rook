@@ -47,7 +47,7 @@ struct RookRoot: View {
                     }
                 } else if let error = model.startupError {
                     ContentUnavailableView {
-                        Label("Rook couldn't open", systemImage: "lock.trianglebadge.exclamationmark")
+                        Label("rook couldn't open", systemImage: "lock.trianglebadge.exclamationmark")
                     } description: {
                         Text(error)
                     } actions: {
@@ -64,7 +64,7 @@ struct RookRoot: View {
                 RookColor.canvas.ignoresSafeArea()
                 VStack(spacing: 16) {
                     Image(systemName: "lock.fill").font(.largeTitle)
-                    Text("Rook").font(.title.bold())
+                    Text("rook").font(.title.bold())
                     Text("Your training stays private.").foregroundStyle(RookColor.secondary)
                 }
             }
@@ -187,7 +187,7 @@ struct RoutinesView: View {
                     .font(.footnote).foregroundStyle(RookColor.secondary)
             }.listRowBackground(Color.clear)
         }
-        .rookList().navigationTitle("Rook")
+        .rookList().navigationTitle("rook")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("New routine", systemImage: "plus") { editor = RoutineEditorChoice(routine: nil) }

@@ -40,7 +40,7 @@ struct SettingsView: View {
             } header: {
                 Text("Training")
             } footer: {
-                Text("Rest deadlines are saved. Optional notifications use a generic message when Rook is in the background.")
+                Text("Rest deadlines are saved. Optional notifications use a generic message when rook is in the background.")
             }
             .listRowBackground(RookColor.surface)
             Section {
@@ -60,7 +60,7 @@ struct SettingsView: View {
                     .font(.footnote).foregroundStyle(RookColor.secondary)
             }.listRowBackground(RookColor.surface)
             Section {
-                Text("Rook · Prototype 0.1")
+                Text("rook · Prototype 0.1")
                 Text("Eternal rookies. Always learning.")
                     .foregroundStyle(RookColor.secondary)
                 Text("Not independently security-audited. Back up before updating this prototype.")
@@ -90,7 +90,7 @@ struct ExportBackupView: View {
             } header: {
                 Text("A key you can take with you")
             } footer: {
-                Text("Use at least 12 characters, preferably several random words. This passphrase protects the backup, not your normal app access. Rook cannot reset it.")
+                Text("Use at least 12 characters, preferably several random words. This passphrase protects the backup, not your normal app access. rook cannot reset it.")
             }.listRowBackground(RookColor.surface)
             Section {
                 Button {
@@ -112,7 +112,7 @@ struct ExportBackupView: View {
         .disabled(model.busy)
         .fileExporter(
             isPresented: $exporting, document: document, contentType: .data,
-            defaultFilename: "Rook-\(Date().formatted(.iso8601.year().month().day().dateSeparator(.dash))).rook.age"
+            defaultFilename: "rook-\(Date().formatted(.iso8601.year().month().day().dateSeparator(.dash))).rook.age"
         ) { result in
             switch result {
             case .success:

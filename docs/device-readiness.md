@@ -1,22 +1,22 @@
 # Physical iPhone testing and daily-use readiness
 
-This is the maintainer's working checklist for moving Rook from simulator
+This is the maintainer's working checklist for moving rook from simulator
 testing to everyday use on an iPhone. The maintainer approved this sequence on
 2026-10-31. Signing, program enrollment, and identifier choices are maintainer
 actions: agents provide instructions and check results, but do not perform them.
 
 ## Ground rules
 
-- Until step 4, put only synthetic test records in Rook on a physical iPhone.
+- Until step 4, put only synthetic test records in rook on a physical iPhone.
   Keep your real training log elsewhere.
 - Never commit or publish team IDs, device identifiers, certificates,
   provisioning profiles, passphrases, backups, or app containers.
-- Deleting Rook, changing its signing team, or changing its bundle identifier
-  can make its Keychain-protected database key unavailable. Rook then refuses
+- Deleting rook, changing its signing team, or changing its bundle identifier
+  can make its Keychain-protected database key unavailable. rook then refuses
   to open the encrypted database and requires a restore; it does not reset.
   Before any of these changes on a device with data you care about, create an
   encrypted backup and confirm that you have its passphrase.
-- Rook is an iPhone app. Do not add macOS, Mac Catalyst, or "Designed for
+- rook is an iPhone app. Do not add macOS, Mac Catalyst, or "Designed for
   iPhone" support to clear Xcode destination messages.
 
 ## Sequence
@@ -25,7 +25,7 @@ actions: agents provide instructions and check results, but do not perform them.
 | --- | --- | --- |
 | 1 | Complete T5 physical verification using synthetic data | In progress |
 | 2 | Enroll Kafkade in the Apple Developer Program as an organization | Not started |
-| 3 | Decide Rook's permanent bundle identifier and record it in an ADR | Not started; decision required |
+| 3 | Decide rook's permanent bundle identifier and record it in an ADR | Not started; decision required |
 | 4 | Begin daily use with a Kafkade-signed build and regular encrypted backups | Blocked on steps 1-3 |
 
 ## Step 1: T5 physical verification
@@ -66,7 +66,7 @@ That limit is acceptable here because every record is disposable.
 ### 1.2 Select your Personal Team
 
 1. Open the project with `open apple/Rook.xcodeproj`.
-2. Select the toolbar scheme **Rook** and your iPhone as the run destination.
+2. Select the toolbar scheme **rook** and your iPhone as the run destination.
 3. In the left sidebar, select the blue **Rook** project icon. Under
    **TARGETS**, select **Rook**, then open **Signing & Capabilities**.
 4. Keep **Automatically manage signing** checked. Set **Team** to
@@ -182,4 +182,4 @@ Install a Kafkade-signed build with the permanent identifier. Then:
   and before every app update or identity change.
 - Store the passphrase separately from the backup file.
 - Rehearse one restore using a synthetic backup before you need a real one.
-- Keep your previous training log until a restore from Rook has succeeded.
+- Keep your previous training log until a restore from rook has succeeded.

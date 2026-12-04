@@ -70,7 +70,7 @@ impl Database {
             .optional()?;
         if version.is_none_or(|version| version.is_empty()) {
             return Err(DataError::State(
-                "SQLCipher is unavailable. Rook will not open an unencrypted store.".into(),
+                "SQLCipher is unavailable. rook will not open an unencrypted store.".into(),
             ));
         }
         let encoded = Zeroizing::new(
@@ -131,7 +131,7 @@ impl Database {
             2 => {}
             _ => {
                 return Err(DataError::ExistingStore(
-                    "This database was created by a newer Rook version.".into(),
+                    "This database was created by a newer rook version.".into(),
                 ));
             }
         }
@@ -579,7 +579,7 @@ pub fn decrypt_backup(ciphertext: &[u8], passphrase: String) -> Result<Archive, 
     let decryptor = age::Decryptor::new_buffered(ciphertext).map_err(|_| DataError::Crypto)?;
     if !decryptor.is_scrypt() {
         return Err(DataError::Backup(
-            "Choose a passphrase-encrypted Rook backup.".into(),
+            "Choose a passphrase-encrypted rook backup.".into(),
         ));
     }
     let mut identity = age::scrypt::Identity::new(SecretString::from(passphrase));

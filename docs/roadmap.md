@@ -1,6 +1,6 @@
 # Roadmap
 
-Rook's roadmap is tracked as GitHub milestones. Each milestone has a tracking
+rook's roadmap is tracked as GitHub milestones. Each milestone has a tracking
 issue listing its issues in implementation order; each issue is a single
 PR-sized change. Stages and ordering rules are defined in
 [ADR 0003](adr/0003-release-stages-and-roadmap.md). This file is a summary;

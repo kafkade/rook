@@ -117,8 +117,10 @@ iOS applies the mask:
 
 ## Rollout
 
-Not yet started. Applying the brand needs, in this repository: the app icon and accent
-colour in the app, the display name in lowercase, and the README lockup; and elsewhere:
+In the app: the light, dark, and tinted app icons and the lowercase display name and
+copy are applied; `bash scripts/app-icon.sh` copies the icons into the asset catalog
+and `--check` verifies they match. Still to do in this repository: the accent colour
+(the app keeps the approved Route markers tint for now) and the README lockup; and elsewhere:
 the website in [kafkade/app-sites](https://github.com/kafkade/app-sites) and the
 `app/rook` label in kafkade/github-infra. Rules shared by every kafkade app live in
 [kafkade/brand](https://github.com/kafkade/brand).

@@ -7,7 +7,7 @@ Status: Accepted. Date: 2026-12-03.
 The encrypted prototype completes the core loop: routines, kg/lb logging,
 rest deadlines, resumable workouts, history, basic Progress, and encrypted
 backup/restore. A competitive review of Strong, Hevy, and other leading
-trackers found that the strongest differentiators for Rook are fast logging,
+trackers found that the strongest differentiators for rook are fast logging,
 honest records, and data ownership (no account, encrypted storage, open
 formats, import from other apps), not social or cloud features.
 

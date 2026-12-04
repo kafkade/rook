@@ -1,6 +1,6 @@
 # Dependency licensing
 
-Rook's original source is [MIT](../LICENSE). Dependencies keep their own
+rook's original source is [MIT](../LICENSE). Dependencies keep their own
 licenses; the project's license does not relicense them.
 
 `cargo deny check` evaluates the complete resolved Rust graph, including
@@ -21,7 +21,7 @@ without publishable version constraints because this workspace is unpublished.
 
 The SQLCipher license was checked in the bundled source, rather than inferred
 from the MIT license of its Rust wrapper. The bundled OpenSSL license is
-Apache-2.0. These licenses permit combination with Rook's MIT source, subject
+Apache-2.0. These licenses permit combination with rook's MIT source, subject
 to each dependency's obligations. MPL-2.0 is file-level: do not relabel UniFFI
 source or modifications to MPL-covered files as MIT.
 

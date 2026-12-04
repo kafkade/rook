@@ -15,7 +15,7 @@ enum StorageFailure: LocalizedError {
         case .invalidKey: "The saved device key is invalid. The database has not been changed. Restore a passphrase-encrypted backup."
         case .recovery(let message): message
         case .unavailable: "Protected storage is unavailable. Unlock the device and retry."
-        case .stale: "The journal session changed. Reopen Rook before retrying this action."
+        case .stale: "The journal session changed. Reopen rook before retrying this action."
         }
     }
 }
@@ -379,7 +379,7 @@ actor RookRepository {
         try checkEpoch(expectedEpoch)
         guard !restoring, !mutationBlocked else { throw StorageFailure.stale }
         guard let engine else {
-            throw StorageFailure.message("Rook is locked. Unlock the device and reopen the app.")
+            throw StorageFailure.message("rook is locked. Unlock the device and reopen the app.")
         }
         let snapshot: Snapshot
         switch command {
@@ -405,7 +405,7 @@ actor RookRepository {
     func export(passphrase: String, expectedEpoch: UInt64) throws -> Data {
         try checkEpoch(expectedEpoch)
         guard !restoring, !mutationBlocked else { throw StorageFailure.stale }
-        guard let engine else { throw StorageFailure.message("Unlock Rook before creating a backup.") }
+        guard let engine else { throw StorageFailure.message("Unlock rook before creating a backup.") }
         return try engine.exportBackup(passphrase: passphrase)
     }
 

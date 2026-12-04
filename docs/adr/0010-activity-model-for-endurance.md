@@ -8,7 +8,7 @@ The brand and name were chosen to accommodate runs and races. Endurance
 leaders such as Strava, Garmin Connect, and Runna offer GPS recording, maps,
 splits, heart-rate zones, best efforts, segments, training load
 (fitness/fatigue/form), race planning, and gear tracking. Strava's social
-feed, clubs, and public leaderboards conflict with Rook's principles.
+feed, clubs, and public leaderboards conflict with rook's principles.
 
 ## Decision
 
