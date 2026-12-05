@@ -103,7 +103,8 @@ only its title passed a fresh run on the same commit and restored `CLEAN`;
 no bypass or failing merge was attempted. Admin bypass is emergency-only.
 
 Rust 1.91 minimum / 1.96.0 normal toolchain was explicitly approved after the
-original 1.88 declaration failed against the existing lockfile. CI uses a
+original 1.88 declaration failed against the existing lockfile. The normal pin
+moved to 1.100.1 on 2026-12-05 to fix macOS 27 proc-macro loading (#107). CI uses a
 stable Xcode 26.6 / iOS 26.5 ARM baseline, now verified in the initial hosted
 main run. Private reporting, read-only workflow defaults, all-external fork
 approval, secret scanning, and push protection are verified enabled.

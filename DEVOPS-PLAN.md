@@ -174,7 +174,8 @@ running UI tests.
 - Read-only token by default, `persist-credentials: false`, and per-job
   permissions only when actually needed.
 - Rust minimum 1.91 and normal builds 1.96.0 were explicitly approved and
-  verified locally, without dependency downgrades.
+  verified locally, without dependency downgrades. The normal pin moved to
+  1.100.1 on 2026-12-05 for the macOS 27 proc-macro fix (#107).
 - SHA-pinned actions with readable version comments; pinned dependencies/tools
   and automatic update PRs instead of floating versions.
 - Concurrency cancellation, bounded job/test timeouts, and bounded retention

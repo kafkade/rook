@@ -61,7 +61,7 @@ Rest uses a persisted deadline, not continuous background execution.
 ## Build and run
 
 Requirements: Apple Silicon macOS, full Xcode with command-line tools selected,
-Python 3.12+, the pinned Rust 1.96.0 toolchain (minimum 1.91), and XcodeGen 2.45.4.
+Python 3.12+, the pinned Rust 1.100.1 toolchain (minimum 1.91), and XcodeGen 2.45.4.
 The app targets portrait iPhones on iOS 17 or later. Local builds/tests have
 passed with Xcode 27. The
 [initial hosted CI run](https://github.com/kafkade/rook/actions/runs/38073209917)

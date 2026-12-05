@@ -32,6 +32,19 @@ or invalid metadata, non-macOS platforms, or any minimum above macOS 14 fail the
 check instead of being accepted as a linker warning. This verifies compiled
 deployment metadata, not execution on macOS 14 hardware or the iOS 17 runtime.
 
+On macOS 27 hosts, release proc-macro dylibs built by Rust 1.96.0 with that
+floor failed to load (`mis-aligned LINKEDIT string pool`, then `E0463`). The
+cause is [rust-lang/rust#157750](https://github.com/rust-lang/rust/issues/157750):
+Cargo's default `-C strip=debuginfo` leaves `LC_SYMTAB.stroff` 4-byte aligned
+whenever chained fixups are enabled (macOS 12 or later), and macOS 27's dyld
+rejects it. Unsetting the variable only avoided it by defaulting to macOS 11.
+LLVM fixed the stripper in
+[llvm/llvm-project#203680](https://github.com/llvm/llvm-project/pull/203680),
+shipped in Rust 1.98.0 by
+[rust-lang/rust#158410](https://github.com/rust-lang/rust/pull/158410). The pinned
+toolchain moved to 1.100.1 (approved 2026-12-05) to pick up the fix; the
+deployment floor and its metadata check are unchanged.
+
 [Documentation PR #1](https://github.com/kafkade/rook/pull/1) passed with
 `code=false`, successful hygiene, four intentional code-job skips, and a
 successful aggregate. It was squash-merged as `d7bb1ac`.
@@ -93,7 +106,7 @@ changes are uncommitted and have not run through hosted Xcode 26.6 CI.
 
 | Tool | Source of truth |
 | --- | --- |
-| Rust development/CI | `rust-toolchain.toml`: 1.96.0, minimal profile, formatting/Clippy |
+| Rust development/CI | `rust-toolchain.toml`: 1.100.1, minimal profile, formatting/Clippy |
 | Rust minimum | `Cargo.toml`: 1.91; full workspace/all-target/all-feature check includes bindgen |
 | Xcode CI baseline | `scripts/tool-versions.json`: 26.6, on ARM `macos-26` |
 | Simulator CI baseline | iPhone 17 Pro, iOS 26.5; fail if absent or ambiguous |
