@@ -65,7 +65,7 @@ struct RookRoot: View {
                 VStack(spacing: 16) {
                     Image(systemName: "lock.fill").font(.largeTitle)
                     Text("rook").font(.title.bold())
-                    Text("Your training stays private.").foregroundStyle(RookColor.secondary)
+                    Text("Your data is yours.").foregroundStyle(RookColor.secondary)
                 }
             }
         }

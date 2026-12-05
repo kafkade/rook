@@ -23,6 +23,9 @@ swift test --package-path apple/RookKit \
 xcodebuild -project apple/Rook.xcodeproj -scheme Rook \
   -destination 'generic/platform=iOS' -derivedDataPath target/ci-device \
   build CODE_SIGNING_ALLOWED=NO -quiet
+xcodebuild -project apple/Rook.xcodeproj -scheme RookMac \
+  -destination 'generic/platform=macOS' -derivedDataPath target/ci-mac \
+  build CODE_SIGNING_ALLOWED=NO -quiet
 xcrun simctl bootstatus "$SIMULATOR" -b
 mkdir -p target/ci-results
 RESULT="$ROOT/target/ci-results/$(python3 -c 'import uuid; print(uuid.uuid4())').xcresult"

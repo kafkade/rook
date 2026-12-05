@@ -52,8 +52,9 @@ struct SettingsView: View {
                 Text("The database key stays in this device's Keychain. Keep a portable backup and its passphrase somewhere safe; ordinary device backup is not the recovery method.")
             }
             .listRowBackground(RookColor.surface)
-            Section("Storage") {
-                LabeledContent("Database", value: "SQLCipher")
+            Section("Your data is yours") {
+                Text("It stays on your device, encrypted. No account, no servers, no tracking: there's nothing for us to see, and we'll never sell it.")
+                LabeledContent("Database", value: "SQLCipher · AES-256")
                 LabeledContent("Backup", value: "age · passphrase")
                 LabeledContent("Account", value: "Not required")
                 Text("Your working database is encrypted and excluded from ordinary iCloud Backup. Losing the device and all backups/passphrases means losing the data.")

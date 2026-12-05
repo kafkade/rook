@@ -52,6 +52,7 @@ must remain independent of later routine edits.
 - Report cleanup/rest-alert warnings separately from verified data restoration;
   stale edits cannot target replacement records.
 - No silent plaintext or new-key fallback on storage errors.
+- A native macOS review and planning app is planned for 1.0 (ADR 0013).
 - A bundled starter exercise library is planned for Alpha. Apple Watch,
   HealthKit, runs, races, sync, and web support are later roadmap stages
   (`docs/roadmap.md`), not current features.
@@ -63,6 +64,13 @@ must remain independent of later routine edits.
 rook: we remain eternal rookies, always learning and improving.
 The name must work in everyday use without requiring its story to be known.
 The brand kit in `brand/` defines the lowercase name, mark, and app icons.
+
+Privacy promise, approved 2026-12-04 and shown prominently in the app, README,
+onboarding, and store copy: "Your data is yours. It stays on your device,
+encrypted. No account, no servers, no tracking: there's nothing for us to see,
+and we'll never sell it." Only claim end-to-end encryption once sync ships
+(ADR 0011); name the actual protections (SQLCipher AES-256, device Keychain
+key, age passphrase backups) rather than "industry-standard".
 The user approved the Route markers direction from the visual mockups:
 adaptive navy/slate and amber, clear completion markers, and native controls.
 

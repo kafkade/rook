@@ -26,7 +26,8 @@ Track the roadmap as GitHub milestones, each with an ordered tracking issue:
 2. **Beta: Training depth.** Supersets, programs and on-device progression
    rules, body measurements, Apple Health, Shortcuts, widgets, and calendar.
 3. **1.0: Public release.** Apple Watch strength logging, accessibility and
-   localization, onboarding, iPad, privacy/notice compliance, independent
+   localization, onboarding, iPad, a native macOS review and planning app
+   (added 2026-12-04, ADR 0013), privacy/notice compliance, independent
    security review, and App Store readiness.
 4. **2.0: Endurance.** A generalized activity model, GPS and indoor cardio,
    Strava-style personal analysis (training load, best efforts, segments),

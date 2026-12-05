@@ -132,7 +132,7 @@ bash scripts/build-apple.sh simulator
 ```
 
 `check-apple.sh` copies the brand app icons, regenerates bindings/project, runs the host Swift
-transport test, compiles the unsigned iPhone target, and runs the entire native
+transport test, compiles the unsigned iPhone and macOS (`RookMac`) targets, and runs the entire native
 UI and app-hosted recovery suite. It checks both a no-skips result summary and
 the exact required workout/recovery test identities, so additional old UI
 tests cannot conceal a missing recovery target. It also checks the host archive/dylib deployment metadata against
