@@ -57,19 +57,36 @@ struct WorkoutHistoryDetail: View {
                     LabeledContent("Duration", value: RookNumber.clock(Double(end - workout.startedMs) / 1000))
                 }
                 LabeledContent("Completed sets", value: String(workout.completedSets))
-                LabeledContent("Volume", value: "\(RookNumber.weight(workout.volumeKg, unit: model.unit)) \(model.unitLabel)")
+                LabeledContent("Working volume", value: "\(RookNumber.weight(workout.volumeKg, unit: model.unit)) \(model.unitLabel)")
+                if let note = workout.note {
+                    Label(note, systemImage: "note.text").font(.footnote).foregroundStyle(RookColor.secondary)
+                }
+            } footer: {
+                Text("Working volume leaves out warm-up sets.")
             }.listRowBackground(RookColor.surface)
             ForEach(workout.exercises, id: \.id) { exercise in
                 Section(exercise.name) {
+                    if let note = exercise.note {
+                        Label(note, systemImage: "note.text").font(.footnote).foregroundStyle(RookColor.secondary)
+                    }
                     let completed = exercise.sets.enumerated().filter { $0.element.completed }
                     if completed.isEmpty {
                         Text("No sets completed").foregroundStyle(RookColor.secondary)
                     }
                     ForEach(completed, id: \.element.id) { index, set in
-                        LabeledContent(
-                            "Set \(index + 1)",
-                            value: "\(RookNumber.weight(set.weightKg, unit: model.unit)) \(model.unitLabel) × \(set.reps)"
-                        ).monospacedDigit()
+                        VStack(alignment: .leading, spacing: 2) {
+                            LabeledContent(
+                                "Set \(index + 1)",
+                                value: "\(RookNumber.weight(set.weightKg, unit: model.unit)) \(model.unitLabel) × \(set.reps)"
+                            ).monospacedDigit()
+                            if let details = set.details() {
+                                Text(details).font(.footnote).foregroundStyle(RookColor.secondary)
+                            }
+                            if let note = set.note {
+                                Text(note).font(.footnote).foregroundStyle(RookColor.secondary)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
                     }
                 }.listRowBackground(RookColor.surface)
             }
@@ -122,7 +139,9 @@ struct ProgressViewPage: View {
     private var points: [ProgressPoint] {
         (model.snapshot?.history ?? []).reversed().compactMap { workout in
             // A merge can leave two rows for one exercise in a workout; count both.
-            let sets = workout.exercises.filter { $0.exerciseId == selected }.flatMap(\.sets).filter(\.completed)
+            // Warm-ups never set a record (ADR 0005).
+            let sets = workout.exercises.filter { $0.exerciseId == selected }.flatMap(\.sets)
+                .filter { $0.completed && $0.kind != .warmup }
             guard let maximum = sets.map(\.weightKg).max() else { return nil }
             return ProgressPoint(
                 id: workout.id, date: RookNumber.date(workout.startedMs),
@@ -187,7 +206,7 @@ struct ProgressViewPage: View {
                 } header: {
                     Text("One mark at a time")
                 } footer: {
-                    Text("Series follow an exercise across routines, renames, and merges. Only completed sets count; no added weight is recorded as zero.")
+                    Text("Series follow an exercise across routines, renames, and merges. Only completed sets other than warm-ups count; no added weight is recorded as zero.")
                 }
                 .listRowBackground(RookColor.surface)
             }

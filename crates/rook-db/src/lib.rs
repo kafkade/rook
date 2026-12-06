@@ -5,9 +5,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use age::secrecy::SecretString;
 use rook_core::{
-    ARCHIVE_VERSION, Archive, Exercise, ExerciseDraft, ExerciseInput, MAX_SETS, MergePreview,
-    Routine, Settings, ValidationError, Workout, WorkoutSet, catalog, create_user_exercise,
-    edit_user_exercise, merge_exercises, merge_preview, migrate_v1, new_id,
+    ARCHIVE_VERSION, Archive, Effort, Exercise, ExerciseDraft, ExerciseInput,
+    MAX_EXERCISE_NOTE_CHARS, MAX_SET_NOTE_CHARS, MAX_SETS, MAX_WORKOUT_NOTE_CHARS, MergePreview,
+    Routine, SetKind, Settings, ValidationError, Workout, WorkoutSet, catalog, clean_note,
+    create_user_exercise, edit_user_exercise, merge_exercises, merge_preview, migrate_v1, new_id,
     set_user_exercise_archived, v1, validate_id, validate_values,
 };
 use rusqlite::{
@@ -17,9 +18,10 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 pub const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
-/// Schema 4 adds no tables: routines and workouts may reference bundled
-/// `rook:` exercise IDs, which schema 3 binaries cannot resolve.
-pub const SCHEMA_VERSION: u32 = 4;
+/// Schemas 4 and 5 add no tables. Schema 4 records may reference bundled
+/// `rook:` exercise IDs; schema 5 records may carry set kinds, effort, and
+/// notes. Older binaries refuse them as newer instead of failing validation.
+pub const SCHEMA_VERSION: u32 = 5;
 const EXERCISE_CATALOG_SCHEMA: u32 = 3;
 
 /// Wall-clock milliseconds since the Unix epoch, negative for pre-epoch clocks.
@@ -136,7 +138,7 @@ impl Database {
                     id INTEGER PRIMARY KEY CHECK(id = 1), operation_id TEXT
                  );
                  INSERT INTO restore_metadata VALUES (1, NULL);
-                 PRAGMA user_version = 4;
+                 PRAGMA user_version = 5;
                  COMMIT;",
             )?,
             1 => {
@@ -157,7 +159,9 @@ impl Database {
         let schema: u32 = database
             .connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if schema == EXERCISE_CATALOG_SCHEMA {
+        // Absent kinds read as working sets and absent effort/notes as none, so
+        // schemas 3 and 4 need only the version marker.
+        if (EXERCISE_CATALOG_SCHEMA..SCHEMA_VERSION).contains(&schema) {
             database
                 .connection
                 .pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -476,7 +480,69 @@ impl Database {
             weight_kg: previous.weight_kg,
             reps: previous.reps,
             completed: false,
+            kind: previous.kind,
+            effort: None,
+            note: None,
         });
+        self.store_workout(&workout)
+    }
+
+    fn edit_active_set(
+        &mut self,
+        set_id: &str,
+        change: impl FnOnce(&mut WorkoutSet),
+    ) -> Result<(), DataError> {
+        let mut workout = self.active()?;
+        let set = workout
+            .exercises
+            .iter_mut()
+            .flat_map(|exercise| exercise.sets.iter_mut())
+            .find(|set| set.id == set_id)
+            .ok_or_else(|| DataError::State("The set no longer exists.".into()))?;
+        change(set);
+        self.store_workout(&workout)
+    }
+
+    pub fn set_set_kind(&mut self, set_id: &str, kind: SetKind) -> Result<(), DataError> {
+        self.edit_active_set(set_id, |set| set.kind = kind)
+    }
+
+    pub fn set_set_effort(
+        &mut self,
+        set_id: &str,
+        effort: Option<Effort>,
+    ) -> Result<(), DataError> {
+        if let Some(effort) = &effort {
+            effort.validate()?;
+        }
+        self.edit_active_set(set_id, |set| set.effort = effort)
+    }
+
+    pub fn set_set_note(&mut self, set_id: &str, note: Option<String>) -> Result<(), DataError> {
+        let note = clean_note(note, MAX_SET_NOTE_CHARS)?;
+        self.edit_active_set(set_id, |set| set.note = note)
+    }
+
+    pub fn set_exercise_note(
+        &mut self,
+        workout_exercise_id: &str,
+        note: Option<String>,
+    ) -> Result<(), DataError> {
+        let note = clean_note(note, MAX_EXERCISE_NOTE_CHARS)?;
+        let mut workout = self.active()?;
+        let exercise = workout
+            .exercises
+            .iter_mut()
+            .find(|exercise| exercise.id == workout_exercise_id)
+            .ok_or_else(|| DataError::State("The exercise no longer exists.".into()))?;
+        exercise.note = note;
+        self.store_workout(&workout)
+    }
+
+    pub fn set_workout_note(&mut self, note: Option<String>) -> Result<(), DataError> {
+        let note = clean_note(note, MAX_WORKOUT_NOTE_CHARS)?;
+        let mut workout = self.active()?;
+        workout.note = note;
         self.store_workout(&workout)
     }
 
@@ -755,8 +821,9 @@ pub fn parse_archive(plaintext: &[u8]) -> Result<Archive, DataError> {
             migrate_v1(old)
                 .map_err(|_| DataError::Backup("The backup contains invalid records.".into()))?
         }
-        // Version 3 only adds bundled `rook:` references, so version 2 parses as is.
-        2 => {
+        // Versions 3 and 4 only add bundled references and optional set fields,
+        // so versions 2 and 3 parse as is with working sets and no notes.
+        2 | 3 => {
             let mut archive: Archive = serde_json::from_slice(plaintext).map_err(|_| invalid())?;
             archive.version = ARCHIVE_VERSION;
             archive
@@ -866,10 +933,8 @@ mod recovery_tests {
     /// from a deleted routine whose exercise was renamed between workouts.
     fn legacy_archive() -> v1::Archive {
         let set = |weight_kg: f64, completed: bool| WorkoutSet {
-            id: new_id(),
-            weight_kg,
-            reps: 8,
             completed,
+            ..WorkoutSet::new(weight_kg, 8, SetKind::Working)
         };
         let press = new_id();
         let row = new_id();
@@ -897,6 +962,7 @@ mod recovery_tests {
             settings: Settings {
                 unit: rook_core::WeightUnit::Lb,
                 rest_alerts: true,
+                ..Settings::default()
             },
             routines: vec![v1::Routine {
                 id: routine.clone(),
@@ -1366,6 +1432,128 @@ mod recovery_tests {
             .restore_backup_with_id(backup, PHRASE.into(), RECEIPT.into())
             .expect("undo by restore");
         assert_eq!(store.archive().expect("archive"), before);
+    }
+
+    #[test]
+    fn set_kinds_effort_and_notes_persist_validate_and_round_trip() {
+        let directory = TempDir::new().expect("fixture");
+        let mut store = fixture(&directory.path().join("store.sqlite"), "Synthetic");
+        let workout = store.archive().expect("archive").workouts.remove(0);
+        let exercise = workout.exercises[0].id.clone();
+        let first = workout.exercises[0].sets[0].id.clone();
+        store.set_set_kind(&first, SetKind::Warmup).expect("kind");
+        store
+            .set_set_effort(&first, Some(Effort::Rpe(7.5)))
+            .expect("effort");
+        assert!(
+            store
+                .set_set_effort(&first, Some(Effort::Rpe(7.2)))
+                .is_err()
+        );
+        store
+            .set_set_note(&first, Some("  synthetic grip  ".into()))
+            .expect("note");
+        assert!(
+            store
+                .set_set_note(&first, Some("x".repeat(MAX_SET_NOTE_CHARS + 1)))
+                .is_err()
+        );
+        store
+            .set_exercise_note(&exercise, Some("Synthetic cue".into()))
+            .expect("exercise note");
+        assert!(
+            store
+                .set_exercise_note(&exercise, Some("x".repeat(MAX_EXERCISE_NOTE_CHARS + 1)))
+                .is_err()
+        );
+        store
+            .set_workout_note(Some("Synthetic session".into()))
+            .expect("workout note");
+        assert!(
+            store
+                .set_workout_note(Some("x".repeat(MAX_WORKOUT_NOTE_CHARS + 1)))
+                .is_err()
+        );
+        store.add_set(&exercise).expect("add");
+
+        let saved = store.archive().expect("archive").workouts.remove(0);
+        let sets = &saved.exercises[0].sets;
+        assert_eq!(
+            (sets[0].kind, sets[0].effort, sets[0].note.as_deref()),
+            (
+                SetKind::Warmup,
+                Some(Effort::Rpe(7.5)),
+                Some("synthetic grip")
+            )
+        );
+        assert_eq!(sets.last().expect("added").kind, sets[sets.len() - 2].kind);
+        assert_eq!(saved.exercises[0].note.as_deref(), Some("Synthetic cue"));
+        assert_eq!(saved.note.as_deref(), Some("Synthetic session"));
+
+        store
+            .set_set_note(&first, Some("   ".into()))
+            .expect("clear");
+        store.set_set_effort(&first, None).expect("clear effort");
+        let cleared = store.archive().expect("archive").workouts.remove(0);
+        assert_eq!(
+            (
+                cleared.exercises[0].sets[0].note.clone(),
+                cleared.exercises[0].sets[0].effort
+            ),
+            (None, None)
+        );
+
+        let exported = store.export_backup(PHRASE.into()).expect("export");
+        let restored = Database::create_restored(
+            &directory.path().join("restored.sqlite"),
+            vec![99; 32],
+            exported,
+            PHRASE.into(),
+        )
+        .expect("restore");
+        assert_eq!(
+            restored.archive().expect("archive"),
+            store.archive().expect("archive")
+        );
+    }
+
+    #[test]
+    fn schema_four_stores_and_version_three_backups_read_existing_sets_as_working() {
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("schema4.sqlite");
+        let store = fixture(&path, "Synthetic schema four");
+        let expected = store.archive().expect("archive");
+        let raw: String = store
+            .connection
+            .query_row("SELECT body FROM workouts", [], |row| row.get(0))
+            .expect("body");
+        assert!(
+            !raw.contains("kind") && !raw.contains("note"),
+            "defaults are not written"
+        );
+        store
+            .connection
+            .pragma_update(None, "user_version", 4)
+            .expect("schema 4");
+        store.close().map_err(|(_, e)| e).expect("close");
+        let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
+        assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
+        let archive = upgraded.archive().expect("archive");
+        assert_eq!(archive, expected);
+        assert!(
+            archive.workouts[0].exercises[0]
+                .sets
+                .iter()
+                .all(|set| set.kind == SetKind::Working
+                    && set.effort.is_none()
+                    && set.note.is_none())
+        );
+        let mut json = serde_json::to_value(&expected).expect("json");
+        json["version"] = 3.into();
+        assert_eq!(
+            parse_archive(&serde_json::to_vec(&json).expect("v3")).expect("v3 parse"),
+            expected
+        );
     }
 
     #[test]

@@ -172,11 +172,15 @@ The active-workout summary shows elapsed time, completed/total sets, and one nat
 
 The inline active-workout chart is deferred. Separate Progress remains a native Swift Charts view with a native exercise picker, segmented measure picker, accent-colored line/circle marks for top weight or bars for repetitions, and recorded-value rows. History, empty states, and charts use stored completed work, not fabricated history.
 
+### Set markers, effort, and notes
+
+In the active workout the set number is a menu: one tap opens the native choices for set type (Warm-up, Working, Drop set, Failure), effort when the Effort setting is RPE or RIR (or a value was already recorded), and the set note. Working sets keep their ordinal among working sets; other kinds show W, D, or F in the accent color, with the kind spelled out for VoiceOver and at accessibility sizes. Effort and a "Note" marker sit under the previous value in caption secondary text. Workout and exercise notes open the same sheet editor, which shows a character count against the Rust limit; exercise notes use a 44 pt header button and appear as a footnote row when present. History shows kind, effort, and notes under each completed set.
+
 ### Exercise management and usage markers
 
 Settings › Exercises is a native inset list with a persistent search field: a Yours section, an Archived section with per-row Restore, and a read-only Library row. Edit/Done and New sit in the navigation bar. In Edit mode rows show native selection circles, the tab bar hides, and a bottom toolbar carries only Archive and Merge N…; rows carry no per-row buttons. Exercise editing, merging, and the exercise picker are sheets; merge previews what moves, recommends a backup first, and confirms with a destructive native dialog whose copy names no exercises. Archive keeps the accent tint because it is reversible.
 
-**Usage markers** end each exercise row: three circles that fill with the accent at 1, 5, and 10 logged sessions (track tint otherwise), followed by the tabular session count in footnote secondary text. The circles are 7 pt scaled with Dynamic Type relative to footnote, and the group reads as one accessibility label ("N logged sessions"). At accessibility text sizes the markers move below the name and summary. A session counts only when the exercise has a completed set in a finished workout.
+**Usage markers** end each exercise row: three circles that fill with the accent at 1, 5, and 10 logged sessions (track tint otherwise), followed by the tabular session count in footnote secondary text. The circles are 7 pt scaled with Dynamic Type relative to footnote, and the group reads as one accessibility label ("N logged sessions"). At accessibility text sizes the markers move below the name and summary. A session counts only when the exercise has a completed set other than a warm-up in a finished workout.
 
 ### Source authority and evidence
 

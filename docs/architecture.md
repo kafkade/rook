@@ -65,6 +65,18 @@ inside its write transaction, and the app also binds it to the store session
 the preview came from. Previous-performance prefill still follows the routine
 slot; prefill keyed by exercise across routines belongs to #21.
 
+Sets have a kind (warm-up, working, drop, failure), optional effort, and an
+optional note; workout exercises and workouts have optional notes (ADR 0005).
+Effort stores its own scale (RPE 1–10 in half steps or RIR 0–10), so changing
+the effort setting never reinterprets history; it is never inferred. Notes are
+trimmed, blank notes are removed, and Rust enforces 500/1,000/2,000 characters.
+Warm-ups count toward completed sets and finishing a workout but are excluded
+from working volume, Progress records, and exercise usage. A new workout
+repeats each set's kind from the same routine slot's last session (effort and
+notes are not copied), and Add set copies the previous set's kind. Schema 5
+and archive version 4 add no tables: absent fields read as working sets
+without effort or notes, and default values are not written.
+
 Schema 4 adds no tables: it marks stores whose routines and workouts may
 reference bundled `rook:` IDs, so older binaries refuse them as newer instead
 of failing validation. Archive version 3 does the same for backups; version 2

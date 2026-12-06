@@ -10,15 +10,21 @@ protections. This is not an independently audited implementation or a blanket
 `rook-db` uses bundled SQLCipher with vendored OpenSSL, through `rusqlite`.
 Opening requires a 32-byte raw key, verifies SQLCipher is present, and checks
 the existing schema before performing migrations. It never falls back to
-plaintext SQLite. Schema version 4 stores versioned model JSON, user
+plaintext SQLite. Schema version 5 stores versioned model JSON, user
 exercises, and a local restore-operation receipt inside encrypted pages; these
 are not separate plaintext workout JSON files. The bundled starter exercise
 library is compiled into the app and is never written to the database or
-backups; records reference its entries by stable `rook:` IDs. Versions 1–3
+backups; records reference its entries by stable `rook:` IDs. Versions 1–4
 migrate transactionally without changing workout records: an interrupted
 migration leaves the earlier schema intact and retries on the next open.
-Portable archives are version 3; version 1 and 2 backups still restore and are
+Sets recorded before schema 5 read as working sets without effort or notes.
+Portable archives are version 4; version 1–3 backups still restore and are
 converted on import.
+
+Set, exercise, and workout notes are workout content. rook never logs them;
+they are stored only inside the encrypted database and leave the device only
+in encrypted backups or exports you make. Rust limits them to 500, 1,000, and
+2,000 characters.
 
 The iOS app generates the key using `SecRandomCopyBytes` and stores it as a
 Keychain generic password with
@@ -49,11 +55,11 @@ The decrypted UTF-8 JSON document has these top-level fields:
 
 | Field | Contents |
 | --- | --- |
-| `version` | Integer `3` (versions `1` and `2` are still accepted) |
+| `version` | Integer `4` (versions `1`–`3` are still accepted) |
 | `settings` | Units and local rest-alert preference |
 | `exercises` | User exercises with stable UUIDs, measure type, equipment, muscle groups, and an archived flag |
 | `routines` | Routines whose entries reference user exercises or bundled `rook:` library IDs |
-| `workouts` | Active and completed workout snapshots, sets, and timestamps |
+| `workouts` | Active and completed workout snapshots, sets (with kind, optional effort, and notes), workout and exercise notes, and timestamps |
 
 The complete record schema is defined by the serde models in
 `crates/rook-core/src/lib.rs`. Times are UTC milliseconds and weights are
@@ -108,8 +114,8 @@ The original is retained until the selected replacement has reopened and its
 records are readable. Cleanup errors are surfaced separately from data success.
 Corrupt metadata and unknown artifacts are preserved, not interpreted as
 deletion authority. Existing-only opening never initializes a missing or empty
-selected store. Downgrading to a binary unaware of schema 4 and the selector
-is unsupported, and older binaries cannot read version 3 archives; keep
+selected store. Downgrading to a binary unaware of schema 5 and the selector
+is unsupported, and older binaries cannot read version 4 archives; keep
 portable backups.
 
 After interruption, rook opens only the selected usable store; it does not

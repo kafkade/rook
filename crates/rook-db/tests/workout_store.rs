@@ -172,6 +172,7 @@ fn encrypted_backup_restores_on_a_replacement_device_with_a_different_database_k
         .update_settings(Settings {
             unit: WeightUnit::Lb,
             rest_alerts: true,
+            effort_scale: rook_core::EffortScale::Rir,
         })
         .expect("settings");
     let expected = original.archive().expect("archive");

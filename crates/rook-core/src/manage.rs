@@ -26,7 +26,7 @@ pub struct ExerciseInput {
 pub struct ExerciseUsage {
     pub exercise_id: String,
     pub routines: u32,
-    /// Finished workouts with at least one completed set of the exercise.
+    /// Finished workouts with at least one completed set of the exercise other than a warm-up.
     pub sessions: u32,
     pub completed_sets: u32,
     pub last_finished_ms: Option<i64>,
@@ -155,8 +155,12 @@ pub fn exercise_usage(archive: &Archive) -> Vec<ExerciseUsage> {
     for workout in &archive.workouts {
         let mut completed: std::collections::BTreeMap<&str, u32> = Default::default();
         for exercise in &workout.exercises {
-            *completed.entry(exercise.exercise_id.as_str()).or_default() +=
-                exercise.sets.iter().filter(|set| set.completed).count() as u32;
+            *completed.entry(exercise.exercise_id.as_str()).or_default() += exercise
+                .sets
+                .iter()
+                .filter(|set| set.counts_as_work())
+                .count()
+                as u32;
         }
         for (id, sets) in completed {
             let item = entry(&mut usage, id);
@@ -204,7 +208,7 @@ fn combined_usage(archive: &Archive, ids: &HashSet<&str>) -> ExerciseUsage {
         let sets = rows
             .iter()
             .flat_map(|exercise| &exercise.sets)
-            .filter(|set| set.completed)
+            .filter(|set| set.counts_as_work())
             .count() as u32;
         match workout.finished_ms {
             Some(finished) if sets > 0 => {
@@ -421,10 +425,8 @@ mod tests {
 
     fn set(completed: bool) -> WorkoutSet {
         WorkoutSet {
-            id: new_id(),
-            weight_kg: 60.0,
-            reps: 5,
             completed,
+            ..WorkoutSet::new(60.0, 5, crate::SetKind::Working)
         }
     }
 
@@ -436,6 +438,7 @@ mod tests {
             name: name.into(),
             rest_seconds: 60,
             sets,
+            note: None,
         }
     }
 
@@ -458,6 +461,7 @@ mod tests {
             finished_ms,
             rest_end_ms: None,
             exercises,
+            note: None,
         };
         let archive = Archive {
             version: ARCHIVE_VERSION,

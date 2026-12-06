@@ -5,6 +5,7 @@ struct ActiveWorkoutView: View {
     @EnvironmentObject private var model: RookModel
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var discard = false
+    @State private var noteTarget: NoteTarget?
 
     var body: some View {
         Group {
@@ -30,6 +31,12 @@ struct ActiveWorkoutView: View {
                                 }
                             }
                         }.padding(.vertical, 6)
+                        Button {
+                            noteTarget = .workout(note: workout.note)
+                        } label: {
+                            NoteLine(note: workout.note, placeholder: "Add workout note")
+                        }
+                        .accessibilityIdentifier("workout-note")
                     }.listRowBackground(RookColor.surface)
                     if let end = workout.restEndMs {
                         Section {
@@ -51,6 +58,13 @@ struct ActiveWorkoutView: View {
                     }
                     ForEach(Array(workout.exercises.enumerated()), id: \.element.id) { position, exercise in
                         Section {
+                            if exercise.note != nil {
+                                Button {
+                                    noteTarget = .exercise(id: exercise.id, title: exercise.name, note: exercise.note)
+                                } label: {
+                                    NoteLine(note: exercise.note, placeholder: "")
+                                }
+                            }
                             if !typeSize.isAccessibilitySize {
                                 HStack {
                                     Text("Set").frame(width: 26, alignment: .leading)
@@ -65,7 +79,7 @@ struct ActiveWorkoutView: View {
                                     set: set, exercise: exercise, index: index,
                                     previous: previous(for: exercise, index: index),
                                     position: position
-                                )
+                                ) { noteTarget = $0 }
                             }
                             .onDelete { indices in
                                 Task {
@@ -78,7 +92,18 @@ struct ActiveWorkoutView: View {
                                 Task { _ = await model.perform(.addSet(exercise.id)) }
                             }.frame(minHeight: 44)
                         } header: {
-                            Text(exercise.name).font(.headline).textCase(nil)
+                            HStack {
+                                Text(exercise.name).font(.headline).textCase(nil)
+                                Spacer()
+                                Button {
+                                    noteTarget = .exercise(id: exercise.id, title: exercise.name, note: exercise.note)
+                                } label: {
+                                    Image(systemName: exercise.note == nil ? "square.and.pencil" : "note.text")
+                                        .frame(minWidth: 44, minHeight: 44)
+                                }
+                                .accessibilityLabel(exercise.note == nil ? "Add note for \(exercise.name)" : "Edit note for \(exercise.name)")
+                                .accessibilityIdentifier("exercise-note-\(position)")
+                            }
                         } footer: {
                             Text("Rest \(exercise.restSeconds) sec · Changes save when valid. Complete a set to start rest.")
                                 .foregroundStyle(RookColor.secondary)
@@ -112,6 +137,7 @@ struct ActiveWorkoutView: View {
         }
         .disabled(model.busy)
         .interactiveDismissDisabled()
+        .sheet(item: $noteTarget) { target in NoteEditor(target: target).rookPrivacyCover() }
         .alert("Discard this workout?", isPresented: $discard) {
             Button("Keep workout", role: .cancel) {}
             Button("Discard", role: .destructive) { Task { _ = await model.perform(.discard) } }
@@ -148,6 +174,22 @@ struct ActiveWorkoutView: View {
     }
 }
 
+private struct NoteLine: View {
+    let note: String?
+    let placeholder: LocalizedStringKey
+
+    var body: some View {
+        if let note {
+            Label(note, systemImage: "note.text")
+                .font(.footnote).foregroundStyle(RookColor.secondary)
+                .lineLimit(3).multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            Label(placeholder, systemImage: "square.and.pencil").frame(minHeight: 44, alignment: .leading)
+        }
+    }
+}
+
 private struct SetRow: View {
     @EnvironmentObject private var model: RookModel
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -156,6 +198,7 @@ private struct SetRow: View {
     let index: Int
     let previous: WorkoutSet?
     let position: Int
+    let editNote: (NoteTarget) -> Void
     @State private var weight = ""
     @State private var reps = ""
     @State private var initialized = false
@@ -166,16 +209,20 @@ private struct SetRow: View {
         Group {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack { Text("Set \(index + 1)").font(.headline); Spacer(); completeButton }
+                    HStack { kindMenu; Spacer(); completeButton }
+                    if let details = set.details(includingKind: false) { Text(details).foregroundStyle(RookColor.secondary) }
                     Text("Previous: \(previousLabel)").foregroundStyle(RookColor.secondary)
                     HStack { Text("Weight (\(model.unitLabel))"); weightField }
                     HStack { Text("Reps"); repsField }
                 }.padding(.vertical, 5)
             } else {
                 HStack(spacing: 8) {
-                    Text("\(index + 1)").font(.body.bold()).frame(width: 26, alignment: .leading)
-                    Text(previousLabel).font(.caption.monospacedDigit())
-                        .foregroundStyle(RookColor.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                    kindMenu.frame(width: 26, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(previousLabel).font(.caption.monospacedDigit())
+                        if let details = set.details(includingKind: false) { Text(details).font(.caption) }
+                    }
+                    .foregroundStyle(RookColor.secondary).frame(maxWidth: .infinity, alignment: .leading)
                     weightField.frame(width: 68)
                     repsField.frame(width: 58)
                     completeButton.frame(width: 44)
@@ -194,6 +241,54 @@ private struct SetRow: View {
         .onChange(of: set.weightKg) { _, _ in
             if focused == nil, model.edits[set.id] == nil { weight = RookNumber.editWeight(set.weightKg, unit: model.unit) }
         }
+    }
+
+    /// Position among working sets, so a warm-up first doesn't shift the numbering.
+    private var marker: String {
+        if let letter = set.kind.letter { return letter }
+        return String(exercise.sets.prefix(index + 1).filter { $0.kind == .working }.count)
+    }
+
+    private var effortScale: EffortScale { model.snapshot?.effortScale ?? .off }
+
+    /// One tap on the set marker opens the kind, effort, and note choices.
+    private var kindMenu: some View {
+        Menu {
+            Picker("Set type", selection: Binding(
+                get: { set.kind },
+                set: { kind in Task { _ = await model.perform(.setKind(set.id, kind)) } }
+            )) {
+                ForEach(SetKind.all, id: \.self) { Text($0.title).tag($0) }
+            }
+            if effortScale != .off || set.effort != nil {
+                Menu(set.effort?.label ?? effortScale.title) {
+                    ForEach(effortScale.choices, id: \.label) { effort in
+                        Button(effort.label) { Task { _ = await model.perform(.setEffort(set.id, effort)) } }
+                    }
+                    if set.effort != nil {
+                        Button("Clear effort", role: .destructive) {
+                            Task { _ = await model.perform(.setEffort(set.id, nil)) }
+                        }
+                    }
+                }
+            }
+            Button(set.note == nil ? "Add note…" : "Edit note…", systemImage: "note.text") {
+                editNote(.set(id: set.id, title: String(localized: "Set \(index + 1) note"), note: set.note))
+            }
+        } label: {
+            Text(typeSize.isAccessibilitySize ? setTitle : marker)
+                .font(typeSize.isAccessibilitySize ? .headline : .body.bold())
+                .foregroundStyle(set.kind == .working ? Color.primary : RookColor.accent)
+                .frame(minWidth: 26, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Set \(index + 1), \(set.kind.title)")
+        .accessibilityHint("Change the set type, effort, or note")
+        .accessibilityIdentifier("set-kind-\(position)-\(index)")
+    }
+
+    private var setTitle: String {
+        self.set.kind == .working ? String(localized: "Set \(marker)") : "\(self.set.kind.title) \(index + 1)"
     }
 
     private var previousLabel: String {

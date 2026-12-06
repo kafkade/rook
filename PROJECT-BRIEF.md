@@ -80,6 +80,19 @@ On 2026-12-05 the maintainer approved these exercise-management choices (#18):
   Settings › Exercises, a native list tidied in Edit mode with Archive and
   Merge in the bottom toolbar (chosen from three design proposals).
 
+On 2026-12-05 the maintainer approved these set-model choices (#19):
+
+- The set number opens a native menu for set type, effort, and note; working
+  sets keep their number and other kinds show W, D, or F.
+- Settings › Effort is Off by default, with RPE or RIR; each recorded value
+  keeps its scale.
+- Warm-ups are excluded from volume, Progress records, and usage counts but
+  still count as completed sets for finishing a workout.
+- A new workout repeats each set's kind from the last session; Add set copies
+  the previous set's kind. Effort and notes are never copied.
+- Notes are limited to 500 (set), 1,000 (exercise), and 2,000 (workout)
+  characters, enforced in Rust.
+
 ## Architecture and privacy decisions
 
 - SwiftUI/Charts and Apple APIs for presentation, Keychain, notifications,

@@ -75,7 +75,7 @@ final class RecoveryTests: XCTestCase {
         let resumed = try XCTUnwrap(engine.startWorkout(routineId: routine.id).active)
         let resumedSet = try XCTUnwrap(resumed.exercises.first?.sets.first)
         _ = try engine.setCompleted(setId: resumedSet.id, completed: true)
-        _ = try engine.updateSettings(unit: .lb, restAlerts: alerts)
+        _ = try engine.updateSettings(unit: .lb, restAlerts: alerts, effortScale: .off)
         let data = try engine.exportBackup(passphrase: phrase)
         try engine.close()
         try RecoveryFiles(root: fixture.root).remove(path)
@@ -281,7 +281,7 @@ final class RecoveryTests: XCTestCase {
         try assertMatches(fixture, before)
         let next = try await fixture.repository.beginRestore(expectedEpoch: epoch)
         _ = try await fixture.repository.cancelRestore(expectedEpoch: next)
-        _ = try await fixture.repository.perform(.settings(.lb, false), expectedEpoch: next)
+        _ = try await fixture.repository.perform(.settings(.lb, false, .off), expectedEpoch: next)
     }
 
     func testStaleEpochCannotMutateRestoredSameIDSet() async throws {
@@ -375,7 +375,7 @@ final class RecoveryTests: XCTestCase {
         let active = try await fixture.repository.perform(.startWorkout(routine.id), expectedEpoch: 0)
         let set = try XCTUnwrap(active.snapshot.active?.exercises.first?.sets.first)
         _ = try await fixture.repository.perform(.setCompleted(set.id, true), expectedEpoch: 0)
-        _ = try await fixture.repository.perform(.settings(.kg, true), expectedEpoch: 0)
+        _ = try await fixture.repository.perform(.settings(.kg, true, .off), expectedEpoch: 0)
         let data = try backup(fixture, alerts: true)
         let file = fixture.root.appendingPathComponent("backup.rook.age")
         try data.write(to: file)
