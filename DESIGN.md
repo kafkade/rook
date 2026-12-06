@@ -88,7 +88,7 @@ Native SF typography, Dynamic Type, lists, controls, and navigation carry the in
 - System SF text styles, tabular training values, and generous touch targets.
 - Native list hierarchy and explicit incomplete/completed set markers.
 
-This documents the built SwiftUI implementation, not a proposed redesign. The six native source files listed under Components are the implementation authority.
+This documents the built SwiftUI implementation, not a proposed redesign. The native source files listed under Components are the implementation authority.
 
 ## Colors
 
@@ -172,6 +172,12 @@ The active-workout summary shows elapsed time, completed/total sets, and one nat
 
 The inline active-workout chart is deferred. Separate Progress remains a native Swift Charts view with a native exercise picker, segmented measure picker, accent-colored line/circle marks for top weight or bars for repetitions, and recorded-value rows. History, empty states, and charts use stored completed work, not fabricated history.
 
+### Exercise management and usage markers
+
+Settings › Exercises is a native inset list with a persistent search field: a Yours section, an Archived section with per-row Restore, and a read-only Library row. Edit/Done and New sit in the navigation bar. In Edit mode rows show native selection circles, the tab bar hides, and a bottom toolbar carries only Archive and Merge N…; rows carry no per-row buttons. Exercise editing, merging, and the exercise picker are sheets; merge previews what moves, recommends a backup first, and confirms with a destructive native dialog whose copy names no exercises. Archive keeps the accent tint because it is reversible.
+
+**Usage markers** end each exercise row: three circles that fill with the accent at 1, 5, and 10 logged sessions (track tint otherwise), followed by the tabular session count in footnote secondary text. The circles are 7 pt scaled with Dynamic Type relative to footnote, and the group reads as one accessibility label ("N logged sessions"). At accessibility text sizes the markers move below the name and summary. A session counts only when the exercise has a completed set in a finished workout.
+
 ### Source authority and evidence
 
 - `apple/Rook/Theme.swift`: adaptive role definitions; list, prominent-action, privacy-cover, and alert-host modifiers.
@@ -180,6 +186,7 @@ The inline active-workout chart is deferred. Separate Progress remains a native 
 - `apple/Rook/RoutineEditor.swift`: native routine form, numeric presentation, steppers, save/error states.
 - `apple/Rook/HistoryProgress.swift`: stored-record lists/details, separate native charts, segmented measurement selection, honest empty/error states.
 - `apple/Rook/BackupsSettings.swift`: settings form, backup secure fields, native file presentation, busy and destructive confirmation states.
+- `apple/Rook/ExerciseManager.swift` and `apple/Rook/ExercisePicker.swift`: Exercises list and Edit mode, usage markers, exercise editor, merge sheet, and the searchable picker with create, edit, and archive. Simulator captures are in `.impeccable/review/exercises/`.
 
 Provided native captures are `.impeccable/review/phone-light.png`, `phone-dark.png`, `phone-large.png`, and `phone-empty.png`, identified as iPhone 16 Pro / iOS 18.2; large is dark accessibility XXXL. This documentation pass did not run the app or inspect/review those captures. The supplied finish verdict `disposition: ship` resolves only the footer contrast fix, reported at light 5.63:1 / dark 9.52:1; it does not establish security, physical-hardware, or VoiceOver verification.
 

@@ -55,14 +55,38 @@ extension Equipment {
 }
 
 /// Searches the bundled starter library and the user's exercises; matching
-/// and filtering run in Rust.
+/// and filtering run in Rust. Your own exercises can be created, edited, and
+/// archived here.
 struct ExercisePicker: View {
+    @EnvironmentObject private var model: RookModel
     @Environment(\.dismiss) private var dismiss
-    let catalog: [Exercise]
+    var excluding: Set<String> = []
+    var allowsManagement = true
     let onSelect: (Exercise) -> Void
     @State private var query = ""
     @State private var muscle: Muscle?
     @State private var equipment: Equipment?
+    @State private var editing: PickerEditor?
+
+    private struct PickerEditor: Identifiable {
+        let exercise: Exercise?
+        let name: String
+        var id: String { exercise?.id ?? "new:" + name }
+    }
+
+    private var catalog: [Exercise] {
+        (model.snapshot?.exercises ?? []).filter { !excluding.contains($0.id) }
+    }
+
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Offer creation unless an active exercise already has this exact name.
+    private var offersCreate: Bool {
+        let wanted = trimmedQuery.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+        return allowsManagement && !wanted.isEmpty && !catalog.contains {
+            !$0.archived && $0.name.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased() == wanted
+        }
+    }
 
     var body: some View {
         let outcome = Result {
@@ -70,6 +94,22 @@ struct ExercisePicker: View {
         }
         NavigationStack {
             List {
+                if allowsManagement {
+                    Section {
+                        Button {
+                            editing = PickerEditor(exercise: nil, name: offersCreate ? trimmedQuery : "")
+                        } label: {
+                            Label(
+                                offersCreate ? "Create “\(trimmedQuery)”" : "New exercise",
+                                systemImage: "plus"
+                            )
+                        }
+                        .accessibilityIdentifier("create-exercise")
+                    } footer: {
+                        Text("Set equipment and muscles next. Swipe your own exercises to edit or archive them.")
+                    }
+                    .listRowBackground(RookColor.surface)
+                }
                 Section {
                     Picker("Muscle", selection: $muscle) {
                         Text("Any muscle").tag(Muscle?.none)
@@ -88,21 +128,13 @@ struct ExercisePicker: View {
                 Section {
                     switch outcome {
                     case .success(let exercises) where exercises.isEmpty:
-                        Text("No exercises match. Change the search or filters, or type a name in the routine to create your own.")
+                        Text(allowsManagement
+                             ? "No exercises match. Change the search or filters, or create your own."
+                             : "No exercises match. Change the search or filters.")
                             .foregroundStyle(RookColor.secondary)
                     case .success(let exercises):
                         ForEach(exercises, id: \.id) { exercise in
-                            Button {
-                                onSelect(exercise)
-                                dismiss()
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(exercise.name).foregroundStyle(.primary)
-                                    Text(detail(exercise)).font(.footnote)
-                                        .foregroundStyle(RookColor.secondary)
-                                }
-                            }
-                            .accessibilityIdentifier("exercise-option-\(exercise.id)")
+                            row(exercise)
                         }
                     case .failure(let error):
                         Text(error.localizedDescription).foregroundStyle(RookColor.secondary)
@@ -118,6 +150,49 @@ struct ExercisePicker: View {
             .navigationTitle("Choose exercise").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            }
+            .disabled(model.busy)
+            .sheet(item: $editing) { editor in
+                ExerciseEditor(exercise: editor.exercise, initialName: editor.name) { id in
+                    guard let created = model.snapshot?.exercises.first(where: { $0.id == id }) else { return }
+                    onSelect(created)
+                    dismiss()
+                }
+                .rookPrivacyCover()
+            }
+        }
+        .rookIssueLayer()
+    }
+
+    private func row(_ exercise: Exercise) -> some View {
+        Button {
+            onSelect(exercise)
+            dismiss()
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(exercise.name).foregroundStyle(.primary)
+                Text(detail(exercise)).font(.footnote)
+                    .foregroundStyle(RookColor.secondary)
+            }
+        }
+        .foregroundStyle(.primary)
+        .accessibilityIdentifier("exercise-option-\(exercise.id)")
+        .swipeActions(edge: .trailing) {
+            if allowsManagement && !exercise.bundled {
+                Button("Archive") {
+                    Task { await model.perform(.setExerciseArchived(exercise.id, true)) }
+                }
+                .tint(RookColor.secondary)
+                Button("Edit") { editing = PickerEditor(exercise: exercise, name: exercise.name) }
+                    .tint(RookColor.accent)
+            }
+        }
+        .contextMenu {
+            if allowsManagement && !exercise.bundled {
+                Button("Edit", systemImage: "pencil") { editing = PickerEditor(exercise: exercise, name: exercise.name) }
+                Button("Archive", systemImage: "archivebox") {
+                    Task { await model.perform(.setExerciseArchived(exercise.id, true)) }
+                }
             }
         }
     }

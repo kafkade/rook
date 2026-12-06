@@ -27,6 +27,12 @@
   names and aliases and filters by muscle and equipment. The example routine
   now uses library exercises. Backups are now archive version 3; older
   backups still restore.
+- Manage your own exercises: create them from the exercise picker, rename
+  them and set equipment and muscles, archive ones you no longer use, and
+  merge duplicates (including into a library exercise) after a preview of
+  what moves and a prompt to back up first. Settings › Exercises lists your
+  exercises with how often you've logged them and lets you select several
+  to archive or merge at once. History keeps the names you logged.
 
 ### Changed
 

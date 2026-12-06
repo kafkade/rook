@@ -121,8 +121,8 @@ struct ProgressViewPage: View {
 
     private var points: [ProgressPoint] {
         (model.snapshot?.history ?? []).reversed().compactMap { workout in
-            guard let exercise = workout.exercises.first(where: { $0.exerciseId == selected }) else { return nil }
-            let sets = exercise.sets.filter(\.completed)
+            // A merge can leave two rows for one exercise in a workout; count both.
+            let sets = workout.exercises.filter { $0.exerciseId == selected }.flatMap(\.sets).filter(\.completed)
             guard let maximum = sets.map(\.weightKg).max() else { return nil }
             return ProgressPoint(
                 id: workout.id, date: RookNumber.date(workout.startedMs),
@@ -187,7 +187,7 @@ struct ProgressViewPage: View {
                 } header: {
                     Text("One mark at a time")
                 } footer: {
-                    Text("Series follow an exercise within a routine, including renames. Only completed sets count; no added weight is recorded as zero.")
+                    Text("Series follow an exercise across routines, renames, and merges. Only completed sets count; no added weight is recorded as zero.")
                 }
                 .listRowBackground(RookColor.surface)
             }
@@ -195,7 +195,8 @@ struct ProgressViewPage: View {
         .rookList().navigationTitle("Progress")
         .onAppear { if selected.isEmpty { selected = series.first?.id ?? "" } }
         .onChange(of: series.map(\.id)) { _, ids in
-            if !ids.contains(selected) { selected = ids.first ?? "" }
+            let followed = model.resolvedExerciseID(selected)
+            if !ids.contains(selected) { selected = ids.contains(followed) ? followed : ids.first ?? "" }
         }
     }
 

@@ -5,8 +5,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use age::secrecy::SecretString;
 use rook_core::{
-    ARCHIVE_VERSION, Archive, ExerciseDraft, MAX_SETS, Routine, Settings, ValidationError, Workout,
-    WorkoutSet, catalog, migrate_v1, new_id, v1, validate_id, validate_values,
+    ARCHIVE_VERSION, Archive, Exercise, ExerciseDraft, ExerciseInput, MAX_SETS, MergePreview,
+    Routine, Settings, ValidationError, Workout, WorkoutSet, catalog, create_user_exercise,
+    edit_user_exercise, merge_exercises, merge_preview, migrate_v1, new_id,
+    set_user_exercise_archived, v1, validate_id, validate_values,
 };
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -210,23 +212,83 @@ impl Database {
     }
 
     pub fn archive(&self) -> Result<Archive, DataError> {
-        let settings_json: String =
-            self.connection
-                .query_row("SELECT body FROM settings WHERE id = 1", [], |row| {
-                    row.get(0)
-                })?;
-        let archive = Archive {
-            version: ARCHIVE_VERSION,
-            settings: serde_json::from_str(&settings_json)?,
-            exercises: read_bodies(&self.connection, "SELECT body FROM exercises ORDER BY id")?,
-            routines: read_bodies(&self.connection, "SELECT body FROM routines ORDER BY id")?,
-            workouts: read_bodies(
-                &self.connection,
-                "SELECT body FROM workouts ORDER BY started_ms DESC, id",
-            )?,
-        };
-        archive.validate()?;
-        Ok(archive)
+        read_archive(&self.connection)
+    }
+
+    /// Writes one user exercise after `change` derives it from the stored state
+    /// read inside the same write transaction.
+    fn write_exercise(
+        &mut self,
+        change: impl FnOnce(&Archive) -> Result<Exercise, ValidationError>,
+    ) -> Result<String, DataError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut state = read_archive(&transaction)?;
+        let exercise = change(&state)?;
+        state.exercises.retain(|item| item.id != exercise.id);
+        state.exercises.push(exercise.clone());
+        state.validate()?;
+        transaction.execute(
+            "INSERT INTO exercises (id, body) VALUES (?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET body = excluded.body",
+            params![exercise.id, serde_json::to_string(&exercise)?],
+        )?;
+        transaction.commit()?;
+        Ok(exercise.id)
+    }
+
+    pub fn create_exercise(&mut self, input: ExerciseInput) -> Result<String, DataError> {
+        self.write_exercise(|state| create_user_exercise(&state.exercises, input))
+    }
+
+    pub fn update_exercise(&mut self, id: &str, input: ExerciseInput) -> Result<(), DataError> {
+        self.write_exercise(|state| edit_user_exercise(&state.exercises, id, input))
+            .map(|_| ())
+    }
+
+    pub fn set_exercise_archived(&mut self, id: &str, archived: bool) -> Result<(), DataError> {
+        self.write_exercise(|state| set_user_exercise_archived(&state.exercises, id, archived))
+            .map(|_| ())
+    }
+
+    pub fn merge_preview(
+        &self,
+        sources: &[String],
+        target: &str,
+    ) -> Result<MergePreview, DataError> {
+        Ok(merge_preview(&self.archive()?, sources, target)?)
+    }
+
+    /// Merges in one transaction after re-checking the preview fingerprint
+    /// against the state read inside it.
+    pub fn merge_exercises(
+        &mut self,
+        sources: &[String],
+        target: &str,
+        fingerprint: &str,
+    ) -> Result<(), DataError> {
+        self.merge_exercises_observed(sources, target, fingerprint, || Ok(()))
+    }
+
+    fn merge_exercises_observed(
+        &mut self,
+        sources: &[String],
+        target: &str,
+        fingerprint: &str,
+        before_commit: impl FnOnce() -> Result<(), DataError>,
+    ) -> Result<(), DataError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let merged = merge_exercises(&read_archive(&transaction)?, sources, target, fingerprint)?;
+        for source in sources {
+            transaction.execute("DELETE FROM exercises WHERE id = ?1", [source])?;
+        }
+        write_records(&transaction, &merged)?;
+        before_commit()?;
+        transaction.commit()?;
+        Ok(())
     }
 
     pub fn save_routine(
@@ -259,8 +321,30 @@ impl Database {
                 "New routines must use new exercise identifiers.".into(),
             ));
         }
-        let (routine, created) =
-            Routine::from_draft(id, name, exercises, &catalog(&state.exercises)?)?;
+        // An archived user exercise or retired library entry stays only on a
+        // slot that already used it; it is never newly chosen.
+        let full_catalog = catalog(&state.exercises)?;
+        for exercise in &exercises {
+            if let Some(exercise_id) = &exercise.exercise_id
+                && full_catalog
+                    .iter()
+                    .any(|item| &item.id == exercise_id && item.archived)
+            {
+                let kept = exercise.id.as_ref().is_some_and(|slot| {
+                    state
+                        .routines
+                        .iter()
+                        .flat_map(|routine| &routine.exercises)
+                        .any(|plan| &plan.id == slot && &plan.exercise_id == exercise_id)
+                });
+                if !kept {
+                    return Err(DataError::State(
+                        "Restore the archived exercise before adding it to a routine.".into(),
+                    ));
+                }
+            }
+        }
+        let (routine, created) = Routine::from_draft(id, name, exercises, &full_catalog)?;
         let transaction = self.connection.transaction()?;
         for exercise in &created {
             transaction.execute(
@@ -596,6 +680,25 @@ impl Database {
     }
 }
 
+fn read_archive(connection: &Connection) -> Result<Archive, DataError> {
+    let settings_json: String =
+        connection.query_row("SELECT body FROM settings WHERE id = 1", [], |row| {
+            row.get(0)
+        })?;
+    let archive = Archive {
+        version: ARCHIVE_VERSION,
+        settings: serde_json::from_str(&settings_json)?,
+        exercises: read_bodies(connection, "SELECT body FROM exercises ORDER BY id")?,
+        routines: read_bodies(connection, "SELECT body FROM routines ORDER BY id")?,
+        workouts: read_bodies(
+            connection,
+            "SELECT body FROM workouts ORDER BY started_ms DESC, id",
+        )?,
+    };
+    archive.validate()?;
+    Ok(archive)
+}
+
 fn read_bodies<T: serde::de::DeserializeOwned>(
     connection: &Connection,
     sql: &str,
@@ -714,6 +817,7 @@ pub fn decrypt_backup(ciphertext: &[u8], passphrase: String) -> Result<Archive, 
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+    use rook_core::ExerciseInput;
     use std::process::{Command, Stdio};
     use std::time::Instant;
     use tempfile::TempDir;
@@ -1125,6 +1229,143 @@ mod recovery_tests {
             replacement.archive().expect("archive"),
             store.archive().expect("archive")
         );
+    }
+
+    fn exercise_input(name: &str) -> ExerciseInput {
+        ExerciseInput {
+            name: name.into(),
+            equipment: None,
+            primary_muscles: Vec::new(),
+            secondary_muscles: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn user_exercises_are_created_edited_archived_and_library_entries_stay_read_only() {
+        let directory = TempDir::new().expect("fixture");
+        let mut store = fixture(&directory.path().join("store.sqlite"), "Synthetic");
+        let press = store.archive().expect("archive").exercises[0].clone();
+        let id = store
+            .create_exercise(ExerciseInput {
+                equipment: Some(rook_core::Equipment::Other),
+                primary_muscles: vec![rook_core::Muscle::Quads],
+                ..exercise_input("Synthetic sled")
+            })
+            .expect("create");
+        assert!(
+            store
+                .create_exercise(exercise_input("synthetic SLED"))
+                .is_err()
+        );
+        store
+            .update_exercise(&press.id, exercise_input("Synthetic press renamed"))
+            .expect("rename");
+        let archive = store.archive().expect("archive");
+        let renamed = archive
+            .exercises
+            .iter()
+            .find(|e| e.id == press.id)
+            .expect("press");
+        assert_eq!(renamed.name, "Synthetic press renamed");
+        assert_eq!(
+            archive.workouts[0].exercises[0].name, "Synthetic press",
+            "logged names stay as performed"
+        );
+        store.set_exercise_archived(&id, true).expect("archive");
+        assert!(
+            store
+                .archive()
+                .expect("archive")
+                .exercises
+                .iter()
+                .any(|e| e.id == id && e.archived)
+        );
+        store.set_exercise_archived(&id, false).expect("restore");
+        assert!(
+            store
+                .update_exercise("rook:barbell-bench-press", exercise_input("Mine"))
+                .is_err()
+        );
+        assert!(
+            store
+                .set_exercise_archived("rook:barbell-bench-press", true)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn archived_exercises_stay_on_existing_slots_but_cannot_be_newly_chosen() {
+        let directory = TempDir::new().expect("fixture");
+        let mut store = fixture(&directory.path().join("store.sqlite"), "Synthetic");
+        let archive = store.archive().expect("archive");
+        let routine = archive.routines[0].clone();
+        let plan = routine.exercises[0].clone();
+        store
+            .set_exercise_archived(&plan.exercise_id, true)
+            .expect("archive");
+        let keep = ExerciseDraft {
+            id: Some(plan.id.clone()),
+            exercise_id: Some(plan.exercise_id.clone()),
+            name: "Synthetic press".into(),
+            sets: 2,
+            reps: 8,
+            weight_kg: 42.5,
+            rest_seconds: 90,
+        };
+        store
+            .save_routine(
+                Some(routine.id.clone()),
+                routine.name.clone(),
+                vec![keep.clone()],
+            )
+            .expect("existing archived slot is kept");
+        let new_slot = ExerciseDraft { id: None, ..keep };
+        assert!(
+            store
+                .save_routine(None, "Synthetic other".into(), vec![new_slot])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn merge_is_transactional_and_a_pre_merge_backup_restores_exactly() {
+        let directory = TempDir::new().expect("fixture");
+        let mut store = fixture(&directory.path().join("store.sqlite"), "Synthetic");
+        let before = store.archive().expect("archive");
+        let source = vec![before.exercises[0].id.clone()];
+        let target = "rook:barbell-bench-press";
+        let backup = store
+            .export_backup(PHRASE.into())
+            .expect("pre-merge backup");
+        let preview = store.merge_preview(&source, target).expect("preview");
+        assert!(preview.sources.in_active_workout);
+
+        let failed = store.merge_exercises_observed(&source, target, &preview.fingerprint, || {
+            Err(DataError::State("synthetic interruption".into()))
+        });
+        assert!(failed.is_err());
+        assert_eq!(store.archive().expect("archive"), before, "rolled back");
+        assert_eq!(store.restore_receipt().expect("receipt"), None);
+
+        assert!(
+            store
+                .merge_exercises(&source, target, "0000000000000000")
+                .is_err()
+        );
+        store
+            .merge_exercises(&source, target, &preview.fingerprint)
+            .expect("merge");
+        let merged = store.archive().expect("archive");
+        assert!(merged.exercises.is_empty());
+        assert_eq!(merged.routines[0].exercises[0].exercise_id, target);
+        assert_eq!(merged.workouts[0].exercises[0].exercise_id, target);
+        assert_eq!(merged.workouts[0].exercises[0].name, "Synthetic press");
+        assert_eq!(store.restore_receipt().expect("receipt"), None);
+
+        store
+            .restore_backup_with_id(backup, PHRASE.into(), RECEIPT.into())
+            .expect("undo by restore");
+        assert_eq!(store.archive().expect("archive"), before);
     }
 
     #[test]

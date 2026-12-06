@@ -145,6 +145,160 @@ final class RookUITests: XCTestCase {
     }
 
     @MainActor
+    func testCustomExercisesAreCreatedMergedAndArchivedWithHistoryKept() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.buttons["create-first-routine"].waitForExistence(timeout: 20))
+        app.buttons["create-first-routine"].tap()
+        let routineName = app.textFields["routine-name"]
+        XCTAssertTrue(routineName.waitForExistence(timeout: 10))
+        routineName.tap()
+        routineName.typeText("Synthetic tidy")
+        app.buttons["choose-exercise"].firstMatch.tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText("Synthetic sled")
+        app.buttons["create-exercise"].tap()
+        XCTAssertTrue(app.buttons["save-exercise"].waitForExistence(timeout: 10))
+        app.buttons["save-exercise"].tap()
+        XCTAssertTrue(app.textFields["exercise-name"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.textFields["exercise-name"].firstMatch.value as? String, "Synthetic sled")
+        app.buttons["save-routine"].tap()
+
+        XCTAssertTrue(app.buttons["start-workout"].waitForExistence(timeout: 10))
+        app.buttons["start-workout"].tap()
+        XCTAssertTrue(app.buttons["complete-0-0"].waitForExistence(timeout: 10))
+        app.buttons["complete-0-0"].tap()
+        app.buttons["finish-workout"].tap()
+
+        XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Settings"].tap()
+        app.buttons["manage-exercises"].tap()
+        XCTAssertTrue(app.buttons["new-exercise"].waitForExistence(timeout: 10))
+        app.buttons["new-exercise"].tap()
+        let editorName = app.textFields["exercise-editor-name"]
+        XCTAssertTrue(editorName.waitForExistence(timeout: 10))
+        editorName.tap()
+        editorName.typeText("Synthetic sled push")
+        app.buttons["save-exercise"].tap()
+
+        let sled = app.descendants(matching: .any)["exercise-row-Synthetic sled"].firstMatch
+        let push = app.descendants(matching: .any)["exercise-row-Synthetic sled push"].firstMatch
+        XCTAssertTrue(push.waitForExistence(timeout: 10))
+        app.buttons["edit-exercises"].tap()
+        sled.tap()
+        push.tap()
+        XCTAssertEqual(app.buttons["merge-selected"].label, "Merge 2…")
+        app.buttons["merge-selected"].tap()
+        let keep = app.buttons["merge-keep-Synthetic sled push"]
+        XCTAssertTrue(keep.waitForExistence(timeout: 10))
+        keep.tap()
+        XCTAssertTrue(app.staticTexts["What moves"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["merge-backup"].exists, "A backup is recommended before merging")
+        reveal(app.buttons["confirm-merge"], in: app)
+        app.buttons["confirm-merge"].tap()
+        let confirm = app.sheets.buttons["Merge"].exists ? app.sheets.buttons["Merge"] : app.buttons["Merge"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        confirm.tap()
+        XCTAssertTrue(push.waitForExistence(timeout: 10))
+        XCTAssertFalse(sled.exists, "The merged exercise is removed")
+
+        app.buttons["edit-exercises"].tap()
+        push.tap()
+        XCTAssertTrue(app.buttons["archive-selected"].isEnabled)
+        app.buttons["archive-selected"].tap()
+        XCTAssertTrue(app.buttons["Restore Synthetic sled push"].waitForExistence(timeout: 10))
+
+        app.tabBars.buttons["History"].tap()
+        XCTAssertTrue(app.staticTexts["Synthetic tidy"].waitForExistence(timeout: 10))
+        app.staticTexts["Synthetic tidy"].tap()
+        XCTAssertTrue(app.staticTexts["Synthetic sled"].waitForExistence(timeout: 10), "History keeps the performed name")
+    }
+
+    @MainActor
+    func testMergingFromAnOpenRoutineEditorKeepsItsEntryLinked() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 20))
+        app.tabBars.buttons["Settings"].tap()
+        app.buttons["manage-exercises"].tap()
+        for name in ["Synthetic curl old", "Synthetic curl new"] {
+            XCTAssertTrue(app.buttons["new-exercise"].waitForExistence(timeout: 10))
+            app.buttons["new-exercise"].tap()
+            let field = app.textFields["exercise-editor-name"]
+            XCTAssertTrue(field.waitForExistence(timeout: 10))
+            field.tap()
+            field.typeText(name)
+            app.buttons["save-exercise"].tap()
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["exercise-row-Synthetic curl new"].firstMatch.waitForExistence(timeout: 10))
+
+        app.tabBars.buttons["Routines"].tap()
+        XCTAssertTrue(app.buttons["create-first-routine"].waitForExistence(timeout: 10))
+        app.buttons["create-first-routine"].tap()
+        let routineName = app.textFields["routine-name"]
+        XCTAssertTrue(routineName.waitForExistence(timeout: 10))
+        routineName.tap()
+        routineName.typeText("Synthetic open")
+        let old = NSPredicate(format: "label BEGINSWITH %@", "Synthetic curl old")
+        app.buttons["choose-exercise"].firstMatch.tap()
+        searchPicker(app, for: "Synthetic curl old")
+        XCTAssertTrue(app.buttons.matching(old).firstMatch.waitForExistence(timeout: 10))
+        app.buttons.matching(old).firstMatch.tap()
+        XCTAssertEqual(app.textFields["exercise-name"].firstMatch.value as? String, "Synthetic curl old")
+
+        app.buttons["choose-exercise"].firstMatch.tap()
+        searchPicker(app, for: "Synthetic curl old")
+        let row = app.buttons.matching(old).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.swipeLeft()
+        app.buttons["Edit"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["merge-into"].waitForExistence(timeout: 10))
+        app.buttons["merge-into"].tap()
+        app.buttons["choose-merge-target"].tap()
+        // The routine editor's picker stays beneath; type into the newest search field.
+        let fields = app.searchFields.matching(NSPredicate(format: "value != %@", "Synthetic curl old"))
+        let search = fields.element(boundBy: max(fields.count - 1, 0))
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText("Synthetic curl new")
+        let target = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Synthetic curl new")).firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: 10))
+        target.tap()
+        XCTAssertTrue(app.staticTexts["What moves"].waitForExistence(timeout: 10))
+        reveal(app.buttons["confirm-merge"], in: app)
+        app.buttons["confirm-merge"].tap()
+        let confirm = app.sheets.buttons["Merge"].exists ? app.sheets.buttons["Merge"] : app.buttons["Merge"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        confirm.tap()
+
+        let cancel = app.navigationBars["Choose exercise"].buttons["Cancel"]
+        var closes = 0
+        while !cancel.waitForExistence(timeout: 2) && closes < 3 {
+            // Leave search mode so the sheet's Cancel button returns.
+            if app.buttons["Close"].exists { app.buttons["Close"].firstMatch.tap() }
+            closes += 1
+        }
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
+        let entry = app.textFields["exercise-name"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        XCTAssertEqual(entry.value as? String, "Synthetic curl new", "The open draft follows the merge")
+        app.buttons["save-routine"].tap()
+        XCTAssertTrue(app.staticTexts["Synthetic open"].waitForExistence(timeout: 10))
+
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["exercise-row-Synthetic curl new"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(
+            app.descendants(matching: .any)["exercise-row-Synthetic curl old"].firstMatch.exists,
+            "Saving the open routine must not recreate the merged exercise"
+        )
+    }
+
+    @MainActor
     func testEditedSetValuesAutosaveBeforeCompletion() throws {
         let app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
@@ -203,6 +357,21 @@ final class RookUITests: XCTestCase {
     }
 
     @MainActor
+    private func searchPicker(_ app: XCUIApplication, for text: String) {
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText(text)
+    }
+
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
+        var attempts = 0
+        while !(element.exists && element.isHittable) && attempts < 6 {
+            app.swipeUp()
+            attempts += 1
+        }
+    }
+
     private func capture(_ app: XCUIApplication, name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name

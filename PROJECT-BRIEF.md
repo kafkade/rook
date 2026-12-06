@@ -66,6 +66,20 @@ On 2026-12-05 the maintainer approved these starter-library choices (#17):
   #20.
 - The picker lives in the routine editor; there is no separate library screen.
 
+On 2026-12-05 the maintainer approved these exercise-management choices (#18):
+
+- A user exercise merges into another user exercise or a library exercise;
+  library entries are never a merge source and stay read-only.
+- Merged exercises are removed; undo is restoring a backup made beforehand,
+  which the merge screen recommends.
+- Archiving is allowed while routines use the exercise; it is hidden from
+  choosing and restorable. History is never deleted.
+- Creating, renaming, or restoring to an active user exercise's name is
+  rejected with merge guidance; library-name collisions are allowed.
+- Management lives in the picker (create, edit, archive, merge) and in
+  Settings › Exercises, a native list tidied in Edit mode with Archive and
+  Merge in the bottom toolbar (chosen from three design proposals).
+
 ## Architecture and privacy decisions
 
 - SwiftUI/Charts and Apple APIs for presentation, Keychain, notifications,

@@ -51,11 +51,31 @@ final class EngineTests: XCTestCase {
             library.routines.first { $0.name == "Synthetic library" }?.exercises.first?.exerciseId,
             "rook:overhead-press"
         )
+        let created = try engine.createExercise(input: ExerciseInput(
+            name: "Synthetic sled", equipment: .other, primaryMuscles: [.quads], secondaryMuscles: [.glutes]
+        ))
+        XCTAssertEqual(created.snapshot.exercises.first { $0.id == created.exerciseId }?.equipment, .other)
+        XCTAssertThrowsError(try engine.createExercise(input: ExerciseInput(
+            name: " synthetic SLED ", equipment: nil, primaryMuscles: [], secondaryMuscles: []
+        )))
+        XCTAssertThrowsError(try engine.updateExercise(id: "rook:overhead-press", input: ExerciseInput(
+            name: "Mine", equipment: nil, primaryMuscles: [], secondaryMuscles: []
+        )))
+        let archived = try engine.setExerciseArchived(id: created.exerciseId, archived: true)
+        XCTAssertEqual(archived.exercises.first { $0.id == created.exerciseId }?.archived, true)
+        _ = try engine.setExerciseArchived(id: created.exerciseId, archived: false)
+        let preview = try engine.mergePreview(sourceIds: [created.exerciseId], targetId: exercise.id)
+        XCTAssertEqual(preview.sourceNames, ["Synthetic sled"])
+        XCTAssertEqual(preview.sources.sessions, 0)
+        XCTAssertThrowsError(try engine.mergeExercises(sourceIds: [created.exerciseId], targetId: exercise.id, fingerprint: "stale"))
+        let merged = try engine.mergeExercises(sourceIds: [created.exerciseId], targetId: exercise.id, fingerprint: preview.fingerprint)
+        XCTAssertFalse(merged.exercises.contains { $0.id == created.exerciseId })
         let active = try XCTUnwrap(engine.startWorkout(routineId: routine.id).active)
         XCTAssertEqual(active.exercises.first?.exerciseId, exercise.id)
         let set = try XCTUnwrap(active.exercises.first?.sets.first)
         let logged = try engine.updateSet(setId: set.id, weight: 135, unit: .lb, reps: 8, completed: true)
         XCTAssertEqual(logged.active?.completedSets, 1)
+        XCTAssertEqual(logged.usage.first { $0.exerciseId == exercise.id }?.inActiveWorkout, true)
         XCTAssertNotNil(logged.active?.restEndMs)
         let backup = try engine.exportBackup(passphrase: "synthetic binding backup phrase")
         let receipt = UUID().uuidString.lowercased()

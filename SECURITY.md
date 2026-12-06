@@ -49,10 +49,10 @@ The decrypted UTF-8 JSON document has these top-level fields:
 
 | Field | Contents |
 | --- | --- |
-| `version` | Integer `2` (version `1` backups are still accepted) |
+| `version` | Integer `3` (versions `1` and `2` are still accepted) |
 | `settings` | Units and local rest-alert preference |
-| `exercises` | User exercises with stable UUIDs, measure type, equipment, and muscle groups |
-| `routines` | Routines whose entries reference exercises by ID |
+| `exercises` | User exercises with stable UUIDs, measure type, equipment, muscle groups, and an archived flag |
+| `routines` | Routines whose entries reference user exercises or bundled `rook:` library IDs |
 | `workouts` | Active and completed workout snapshots, sets, and timestamps |
 
 The complete record schema is defined by the serde models in
@@ -62,6 +62,13 @@ Archives are validated for record IDs, duplicates, counts, finite values,
 timestamps, exercise references, and at most one active workout. The device database key is never
 part of the archive. An age-compatible passphrase decryption tool can recover
 the JSON, but doing so creates plaintext outside rook's protections.
+
+Merging exercises is the one user action that removes exercise records: the
+merged exercises are deleted after their routine entries and logged sets move
+to the kept exercise, in one transaction that re-checks the previewed data.
+Logged sets keep the names as performed. There is no in-app undo; the app
+recommends creating a backup first, and restoring that backup is the recovery
+path. Archiving never deletes records.
 
 Export requires at least 12 passphrase characters. Prefer multiple randomly
 chosen words, store the passphrase separately from the file, and do not assume

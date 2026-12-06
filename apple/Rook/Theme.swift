@@ -44,6 +44,20 @@ extension View {
     func rookIssueHost(active: Bool = true) -> some View {
         modifier(RookIssueHost(active: active))
     }
+
+    /// Hosts issues for a stacked sheet; only the topmost layer presents them.
+    func rookIssueLayer() -> some View { modifier(RookIssueLayer()) }
+}
+
+private struct RookIssueLayer: ViewModifier {
+    @EnvironmentObject private var model: RookModel
+    @State private var level: Int?
+    func body(content: Content) -> some View {
+        content
+            .rookIssueHost(active: level != nil && level == model.issueLayers)
+            .onAppear { model.issueLayers += 1; level = model.issueLayers }
+            .onDisappear { model.issueLayers -= 1; level = nil }
+    }
 }
 
 private struct RookPrivacyCover: ViewModifier {

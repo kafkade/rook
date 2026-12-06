@@ -1,0 +1,630 @@
+//! User exercise management (#18, ADR 0004): create, edit, archive, and merge.
+//!
+//! Bundled library entries are read-only. Name collisions are checked only
+//! against active user exercises when a name is created, changed, or restored;
+//! archives keep accepting older stores that already contain equal names.
+
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeSet, HashSet};
+use std::hash::{Hash, Hasher};
+
+use crate::{
+    Archive, Equipment, Exercise, MeasureType, Muscle, ValidationError, is_library_id, library,
+    new_id, normalized_name, require, validate_name,
+};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExerciseInput {
+    pub name: String,
+    pub equipment: Option<Equipment>,
+    pub primary_muscles: Vec<Muscle>,
+    pub secondary_muscles: Vec<Muscle>,
+}
+
+/// How much stored work references an exercise.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExerciseUsage {
+    pub exercise_id: String,
+    pub routines: u32,
+    /// Finished workouts with at least one completed set of the exercise.
+    pub sessions: u32,
+    pub completed_sets: u32,
+    pub last_finished_ms: Option<i64>,
+    pub in_active_workout: bool,
+}
+
+/// What a merge will move, plus a fingerprint of the affected records so a
+/// confirmation cannot apply to data that changed after the preview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergePreview {
+    pub source_ids: Vec<String>,
+    pub source_names: Vec<String>,
+    pub target_id: String,
+    pub target_name: String,
+    /// Combined usage of every source; `exercise_id` is empty.
+    pub sources: ExerciseUsage,
+    pub fingerprint: String,
+}
+
+fn read_only() -> ValidationError {
+    ValidationError("Library exercises can't be changed. Create your own exercise instead.".into())
+}
+
+fn user_index(user: &[Exercise], id: &str) -> Result<usize, ValidationError> {
+    if is_library_id(id) {
+        return Err(read_only());
+    }
+    user.iter()
+        .position(|exercise| exercise.id == id)
+        .ok_or_else(|| ValidationError("The exercise no longer exists.".into()))
+}
+
+fn reject_collision(
+    user: &[Exercise],
+    name: &str,
+    except: Option<&str>,
+) -> Result<(), ValidationError> {
+    let wanted = normalized_name(name);
+    let taken = user.iter().any(|exercise| {
+        !exercise.archived
+            && Some(exercise.id.as_str()) != except
+            && normalized_name(&exercise.name) == wanted
+    });
+    require(
+        !taken,
+        "You already have an exercise with this name. Merge the two instead of keeping duplicates.",
+    )
+}
+
+fn apply_input(exercise: &mut Exercise, input: ExerciseInput) -> Result<(), ValidationError> {
+    validate_name(&input.name)?;
+    exercise.name = input.name.trim().to_owned();
+    exercise.equipment = input.equipment;
+    exercise.primary_muscles = input.primary_muscles;
+    exercise.secondary_muscles = input.secondary_muscles;
+    exercise.validate()
+}
+
+pub fn create_user_exercise(
+    user: &[Exercise],
+    input: ExerciseInput,
+) -> Result<Exercise, ValidationError> {
+    reject_collision(user, &input.name, None)?;
+    let mut exercise = Exercise {
+        id: new_id(),
+        name: String::new(),
+        measure: MeasureType::WeightReps,
+        equipment: None,
+        primary_muscles: Vec::new(),
+        secondary_muscles: Vec::new(),
+        archived: false,
+    };
+    apply_input(&mut exercise, input)?;
+    Ok(exercise)
+}
+
+/// Edits a user exercise. Workout snapshots keep their performed names.
+pub fn edit_user_exercise(
+    user: &[Exercise],
+    id: &str,
+    input: ExerciseInput,
+) -> Result<Exercise, ValidationError> {
+    let mut exercise = user[user_index(user, id)?].clone();
+    if !exercise.archived {
+        reject_collision(user, &input.name, Some(id))?;
+    }
+    apply_input(&mut exercise, input)?;
+    Ok(exercise)
+}
+
+pub fn set_user_exercise_archived(
+    user: &[Exercise],
+    id: &str,
+    archived: bool,
+) -> Result<Exercise, ValidationError> {
+    let mut exercise = user[user_index(user, id)?].clone();
+    if exercise.archived && !archived {
+        reject_collision(user, &exercise.name, Some(id))?;
+    }
+    exercise.archived = archived;
+    Ok(exercise)
+}
+
+/// Usage for every exercise referenced by routines or workouts.
+pub fn exercise_usage(archive: &Archive) -> Vec<ExerciseUsage> {
+    let mut usage: std::collections::BTreeMap<String, ExerciseUsage> = Default::default();
+    fn entry<'a>(
+        usage: &'a mut std::collections::BTreeMap<String, ExerciseUsage>,
+        id: &str,
+    ) -> &'a mut ExerciseUsage {
+        usage.entry(id.to_owned()).or_insert_with(|| ExerciseUsage {
+            exercise_id: id.to_owned(),
+            ..ExerciseUsage::default()
+        })
+    }
+    for routine in &archive.routines {
+        let ids: BTreeSet<&str> = routine
+            .exercises
+            .iter()
+            .map(|plan| plan.exercise_id.as_str())
+            .collect();
+        for id in ids {
+            entry(&mut usage, id).routines += 1;
+        }
+    }
+    for workout in &archive.workouts {
+        let mut completed: std::collections::BTreeMap<&str, u32> = Default::default();
+        for exercise in &workout.exercises {
+            *completed.entry(exercise.exercise_id.as_str()).or_default() +=
+                exercise.sets.iter().filter(|set| set.completed).count() as u32;
+        }
+        for (id, sets) in completed {
+            let item = entry(&mut usage, id);
+            match workout.finished_ms {
+                Some(finished) if sets > 0 => {
+                    item.sessions += 1;
+                    item.completed_sets += sets;
+                    item.last_finished_ms = Some(
+                        item.last_finished_ms
+                            .map_or(finished, |last| last.max(finished)),
+                    );
+                }
+                Some(_) => {}
+                None => item.in_active_workout = true,
+            }
+        }
+    }
+    usage.into_values().collect()
+}
+
+/// Combined usage of a set of exercises, counting each workout once.
+fn combined_usage(archive: &Archive, ids: &HashSet<&str>) -> ExerciseUsage {
+    let mut usage = ExerciseUsage {
+        routines: archive
+            .routines
+            .iter()
+            .filter(|routine| {
+                routine
+                    .exercises
+                    .iter()
+                    .any(|plan| ids.contains(plan.exercise_id.as_str()))
+            })
+            .count() as u32,
+        ..ExerciseUsage::default()
+    };
+    for workout in &archive.workouts {
+        let rows: Vec<_> = workout
+            .exercises
+            .iter()
+            .filter(|exercise| ids.contains(exercise.exercise_id.as_str()))
+            .collect();
+        if rows.is_empty() {
+            continue;
+        }
+        let sets = rows
+            .iter()
+            .flat_map(|exercise| &exercise.sets)
+            .filter(|set| set.completed)
+            .count() as u32;
+        match workout.finished_ms {
+            Some(finished) if sets > 0 => {
+                usage.sessions += 1;
+                usage.completed_sets += sets;
+                usage.last_finished_ms = Some(
+                    usage
+                        .last_finished_ms
+                        .map_or(finished, |last| last.max(finished)),
+                );
+            }
+            Some(_) => {}
+            None => usage.in_active_workout = true,
+        }
+    }
+    usage
+}
+
+fn encode<T: serde::Serialize>(value: &T) -> Result<String, ValidationError> {
+    serde_json::to_string(value)
+        .map_err(|_| ValidationError("A record could not be compared.".into()))
+}
+
+/// Digest of the sources, the target, and every record that references a source.
+fn fingerprint(
+    archive: &Archive,
+    sources: &HashSet<&str>,
+    target: &str,
+) -> Result<String, ValidationError> {
+    let mut hasher = DefaultHasher::new();
+    let mut ids: Vec<_> = sources.iter().collect();
+    ids.sort();
+    ids.hash(&mut hasher);
+    target.hash(&mut hasher);
+    for exercise in archive
+        .exercises
+        .iter()
+        .filter(|exercise| sources.contains(exercise.id.as_str()) || exercise.id == target)
+    {
+        encode(exercise)?.hash(&mut hasher);
+    }
+    for routine in archive.routines.iter().filter(|routine| {
+        routine
+            .exercises
+            .iter()
+            .any(|plan| sources.contains(plan.exercise_id.as_str()))
+    }) {
+        encode(routine)?.hash(&mut hasher);
+    }
+    for workout in archive.workouts.iter().filter(|workout| {
+        workout
+            .exercises
+            .iter()
+            .any(|exercise| sources.contains(exercise.exercise_id.as_str()))
+    }) {
+        encode(workout)?.hash(&mut hasher);
+    }
+    Ok(format!("{:016x}", hasher.finish()))
+}
+
+fn source_set<'a>(
+    archive: &Archive,
+    sources: &'a [String],
+    target: &str,
+) -> Result<(HashSet<&'a str>, Vec<String>), ValidationError> {
+    require(
+        !sources.is_empty(),
+        "Choose at least one exercise to merge.",
+    )?;
+    let mut set = HashSet::new();
+    let mut names = Vec::new();
+    for source in sources {
+        require(set.insert(source.as_str()), "An exercise was chosen twice.")?;
+        require(
+            source != target,
+            "Choose a different exercise to merge into.",
+        )?;
+        names.push(
+            archive.exercises[user_index(&archive.exercises, source)?]
+                .name
+                .clone(),
+        );
+    }
+    Ok((set, names))
+}
+
+fn target_name(archive: &Archive, target: &str) -> Result<String, ValidationError> {
+    if is_library_id(target) {
+        let entry = library()?
+            .get(target)
+            .ok_or_else(|| ValidationError("The target exercise no longer exists.".into()))?;
+        require(
+            entry.replaced_by.is_none(),
+            "This library exercise was retired. Choose its replacement instead.",
+        )?;
+        return Ok(entry.name.clone());
+    }
+    let exercise = archive
+        .exercises
+        .iter()
+        .find(|exercise| exercise.id == target)
+        .ok_or_else(|| ValidationError("The target exercise no longer exists.".into()))?;
+    require(
+        !exercise.archived,
+        "Restore the archived exercise before merging into it.",
+    )?;
+    Ok(exercise.name.clone())
+}
+
+pub fn merge_preview(
+    archive: &Archive,
+    sources: &[String],
+    target: &str,
+) -> Result<MergePreview, ValidationError> {
+    let (set, source_names) = source_set(archive, sources, target)?;
+    Ok(MergePreview {
+        source_ids: sources.to_vec(),
+        source_names,
+        target_id: target.to_owned(),
+        target_name: target_name(archive, target)?,
+        sources: combined_usage(archive, &set),
+        fingerprint: fingerprint(archive, &set, target)?,
+    })
+}
+
+/// Moves every routine entry and logged exercise from each source to `target`
+/// and removes the sources. Rows, template IDs, set IDs, and performed names
+/// are kept, so history reads exactly as it was performed.
+pub fn merge_exercises(
+    archive: &Archive,
+    sources: &[String],
+    target: &str,
+    expected_fingerprint: &str,
+) -> Result<Archive, ValidationError> {
+    let preview = merge_preview(archive, sources, target)?;
+    require(
+        preview.fingerprint == expected_fingerprint,
+        "Your data changed since the preview. Review the merge again.",
+    )?;
+    let set: HashSet<&str> = sources.iter().map(String::as_str).collect();
+    let mut merged = archive.clone();
+    merged
+        .exercises
+        .retain(|exercise| !set.contains(exercise.id.as_str()));
+    for plan in merged
+        .routines
+        .iter_mut()
+        .flat_map(|routine| routine.exercises.iter_mut())
+        .filter(|plan| set.contains(plan.exercise_id.as_str()))
+    {
+        plan.exercise_id = target.to_owned();
+    }
+    for exercise in merged
+        .workouts
+        .iter_mut()
+        .flat_map(|workout| workout.exercises.iter_mut())
+        .filter(|exercise| set.contains(exercise.exercise_id.as_str()))
+    {
+        exercise.exercise_id = target.to_owned();
+    }
+    merged.validate()?;
+    Ok(merged)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        ARCHIVE_VERSION, ExercisePlan, Routine, Settings, Workout, WorkoutExercise, WorkoutSet,
+    };
+
+    fn input(name: &str) -> ExerciseInput {
+        ExerciseInput {
+            name: name.into(),
+            equipment: Some(Equipment::Barbell),
+            primary_muscles: vec![Muscle::Chest],
+            secondary_muscles: vec![Muscle::Triceps],
+        }
+    }
+
+    #[test]
+    fn create_edit_and_restore_reject_active_user_name_collisions_only() {
+        let press = create_user_exercise(&[], input("Synthetic press")).expect("create");
+        assert_eq!(press.equipment, Some(Equipment::Barbell));
+        let user = vec![press.clone()];
+        assert!(create_user_exercise(&user, input("  synthetic   PRESS")).is_err());
+        assert!(
+            create_user_exercise(&user, input("Barbell bench press")).is_ok(),
+            "library names may be reused"
+        );
+        let row = create_user_exercise(&user, input("Synthetic row")).expect("row");
+        let mut user = vec![press.clone(), row.clone()];
+        assert!(edit_user_exercise(&user, &row.id, input("Synthetic press")).is_err());
+        let renamed = edit_user_exercise(&user, &press.id, input("Synthetic PRESS")).expect("self");
+        assert_eq!(renamed.name, "Synthetic PRESS");
+
+        user[1] = set_user_exercise_archived(&user, &row.id, true).expect("archive");
+        let mut duplicate = create_user_exercise(&user, input("Synthetic row")).expect("free name");
+        duplicate.id = new_id();
+        user.push(duplicate);
+        assert!(
+            set_user_exercise_archived(&user, &row.id, false).is_err(),
+            "restoring a colliding name is refused"
+        );
+        assert!(
+            edit_user_exercise(&user, "rook:barbell-bench-press", input("Mine")).is_err(),
+            "library entries are read-only"
+        );
+        assert!(set_user_exercise_archived(&user, "rook:barbell-bench-press", true).is_err());
+        let mut invalid = input("Synthetic");
+        invalid.secondary_muscles = vec![Muscle::Chest];
+        assert!(create_user_exercise(&[], invalid).is_err());
+    }
+
+    fn set(completed: bool) -> WorkoutSet {
+        WorkoutSet {
+            id: new_id(),
+            weight_kg: 60.0,
+            reps: 5,
+            completed,
+        }
+    }
+
+    fn logged(exercise_id: &str, name: &str, sets: Vec<WorkoutSet>) -> WorkoutExercise {
+        WorkoutExercise {
+            id: new_id(),
+            template_id: new_id(),
+            exercise_id: exercise_id.into(),
+            name: name.into(),
+            rest_seconds: 60,
+            sets,
+        }
+    }
+
+    fn fixture() -> (Archive, Exercise, Exercise) {
+        let source = create_user_exercise(&[], input("Old bench")).expect("source");
+        let other = create_user_exercise(&[], input("Synthetic row")).expect("other");
+        let plan = |exercise_id: &str| ExercisePlan {
+            id: new_id(),
+            exercise_id: exercise_id.into(),
+            sets: 3,
+            reps: 5,
+            weight_kg: 60.0,
+            rest_seconds: 60,
+        };
+        let workout = |started_ms, finished_ms, exercises| Workout {
+            id: new_id(),
+            routine_id: new_id(),
+            routine_name: "Synthetic".into(),
+            started_ms,
+            finished_ms,
+            rest_end_ms: None,
+            exercises,
+        };
+        let archive = Archive {
+            version: ARCHIVE_VERSION,
+            settings: Settings::default(),
+            exercises: vec![source.clone(), other.clone()],
+            routines: vec![Routine {
+                id: new_id(),
+                name: "Synthetic".into(),
+                exercises: vec![
+                    plan(&source.id),
+                    plan("rook:barbell-bench-press"),
+                    plan(&other.id),
+                ],
+            }],
+            workouts: vec![
+                workout(
+                    3_000,
+                    None,
+                    vec![logged(&source.id, "Old bench", vec![set(true)])],
+                ),
+                workout(
+                    2_000,
+                    Some(2_500),
+                    vec![
+                        logged(&source.id, "Old bench", vec![set(true), set(false)]),
+                        logged(
+                            "rook:barbell-bench-press",
+                            "Barbell bench press",
+                            vec![set(true)],
+                        ),
+                    ],
+                ),
+                workout(
+                    1_000,
+                    Some(1_500),
+                    vec![logged(
+                        &source.id,
+                        "Bench (2025)",
+                        vec![set(true), set(true)],
+                    )],
+                ),
+            ],
+        };
+        archive.validate().expect("fixture");
+        (archive, source, other)
+    }
+
+    #[test]
+    fn merge_preview_counts_usage_and_validates_source_and_target() {
+        let (archive, source, other) = fixture();
+        let one = |id: &str| vec![id.to_owned()];
+        let preview =
+            merge_preview(&archive, &one(&source.id), "rook:barbell-bench-press").expect("preview");
+        assert_eq!(preview.source_names, ["Old bench"]);
+        assert_eq!(preview.target_name, "Barbell bench press");
+        assert_eq!(
+            (
+                preview.sources.routines,
+                preview.sources.sessions,
+                preview.sources.completed_sets,
+                preview.sources.last_finished_ms,
+                preview.sources.in_active_workout
+            ),
+            (1, 2, 3, Some(2_500), true)
+        );
+        assert!(merge_preview(&archive, &one("rook:barbell-bench-press"), &source.id).is_err());
+        assert!(merge_preview(&archive, &one(&source.id), &source.id).is_err());
+        assert!(merge_preview(&archive, &one(&source.id), "rook:no-such-movement").is_err());
+        assert!(merge_preview(&archive, &one(&source.id), &new_id()).is_err());
+        assert!(merge_preview(&archive, &[], &other.id).is_err());
+        assert!(
+            merge_preview(&archive, &[source.id.clone(), source.id.clone()], &other.id).is_err()
+        );
+        let mut archived = archive.clone();
+        archived.exercises[1].archived = true;
+        assert!(merge_preview(&archived, &one(&source.id), &other.id).is_err());
+    }
+
+    #[test]
+    fn merge_moves_every_reference_keeps_rows_and_performed_names_and_removes_the_source() {
+        let (archive, source, _) = fixture();
+        let target = "rook:barbell-bench-press";
+        let sources = vec![source.id.clone()];
+        let preview = merge_preview(&archive, &sources, target).expect("preview");
+        let merged =
+            merge_exercises(&archive, &sources, target, &preview.fingerprint).expect("merge");
+        assert!(
+            merged
+                .exercises
+                .iter()
+                .all(|exercise| exercise.id != source.id)
+        );
+        let all_refs = merged
+            .routines
+            .iter()
+            .flat_map(|routine| {
+                routine
+                    .exercises
+                    .iter()
+                    .map(|plan| plan.exercise_id.as_str())
+            })
+            .chain(
+                merged
+                    .workouts
+                    .iter()
+                    .flat_map(|workout| workout.exercises.iter().map(|e| e.exercise_id.as_str())),
+            );
+        assert!(all_refs.into_iter().all(|id| id != source.id));
+        assert_eq!(merged.routines[0].exercises.len(), 3, "both slots kept");
+        for (before, after) in archive.workouts.iter().zip(&merged.workouts) {
+            assert_eq!(before.exercises.len(), after.exercises.len());
+            for (old, new) in before.exercises.iter().zip(&after.exercises) {
+                assert_eq!(
+                    (&old.id, &old.template_id, &old.name, &old.sets),
+                    (&new.id, &new.template_id, &new.name, &new.sets)
+                );
+            }
+        }
+        let usage = combined_usage(&merged, &HashSet::from([target]));
+        assert_eq!((usage.sessions, usage.completed_sets), (2, 4));
+    }
+
+    #[test]
+    fn sessions_count_only_finished_workouts_with_a_completed_set() {
+        let (mut archive, source, _) = fixture();
+        archive.workouts[2].exercises[0].sets = vec![set(false)];
+        archive.workouts[2].exercises.push(logged(
+            "rook:barbell-bench-press",
+            "Barbell bench press",
+            vec![set(true)],
+        ));
+        let usage = exercise_usage(&archive);
+        let of = |id: &str| usage.iter().find(|item| item.exercise_id == id).cloned();
+        let source = of(&source.id).expect("source usage");
+        assert_eq!((source.sessions, source.completed_sets), (1, 1));
+        assert!(source.in_active_workout);
+        assert_eq!(of("rook:barbell-bench-press").expect("library").sessions, 2);
+    }
+
+    #[test]
+    fn several_sources_merge_in_one_step_and_shared_workouts_count_once() {
+        let (archive, source, other) = fixture();
+        let sources = vec![source.id.clone(), other.id.clone()];
+        let target = "rook:barbell-bench-press";
+        let mut shared = archive.clone();
+        shared.workouts[1]
+            .exercises
+            .push(logged(&other.id, "Synthetic row", vec![set(true)]));
+        let preview = merge_preview(&shared, &sources, target).expect("preview");
+        assert_eq!(preview.source_names, ["Old bench", "Synthetic row"]);
+        assert_eq!(
+            (preview.sources.sessions, preview.sources.completed_sets),
+            (2, 4)
+        );
+        let merged =
+            merge_exercises(&shared, &sources, target, &preview.fingerprint).expect("merge");
+        assert!(merged.exercises.is_empty());
+    }
+
+    #[test]
+    fn merge_refuses_when_affected_records_changed_after_the_preview() {
+        let (mut archive, source, other) = fixture();
+        let sources = vec![source.id.clone()];
+        let preview = merge_preview(&archive, &sources, &other.id).expect("preview");
+        archive.workouts[1].exercises[0].sets[1].completed = true;
+        assert!(merge_exercises(&archive, &sources, &other.id, &preview.fingerprint).is_err());
+        let fresh = merge_preview(&archive, &sources, &other.id).expect("preview");
+        assert!(merge_exercises(&archive, &sources, &other.id, &fresh.fingerprint).is_ok());
+    }
+}
