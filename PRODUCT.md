@@ -56,7 +56,9 @@ must remain independent of later routine edits.
 - A bundled starter exercise library with search and muscle/equipment
   filters ships offline in the app. Your own exercises can be created,
   renamed, archived, and merged, with a preview and a backup recommendation
-  before merging. Apple Watch,
+  before merging. Sets can be marked warm-up, working, drop, or failure, with
+  optional RPE or RIR and notes on sets, exercises, and workouts; warm-ups
+  are left out of volume and records. Apple Watch,
   HealthKit, runs, races, sync, and web support are later roadmap stages
   (`docs/roadmap.md`), not current features.
 - Keep domain logic separate from platform I/O for future extensions.

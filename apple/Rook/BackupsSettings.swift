@@ -28,11 +28,28 @@ struct SettingsView: View {
             Section {
                 Picker("Weight unit", selection: Binding(
                     get: { model.unit },
-                    set: { value in Task { _ = await model.perform(.settings(value, model.snapshot?.restAlerts == true)) } }
+                    set: { value in
+                        Task {
+                            _ = await model.perform(.settings(
+                                value, model.snapshot?.restAlerts == true, model.snapshot?.effortScale ?? .off
+                            ))
+                        }
+                    }
                 )) {
                     Text("Kilograms").tag(WeightUnit.kg)
                     Text("Pounds").tag(WeightUnit.lb)
                 }
+                Picker("Effort", selection: Binding(
+                    get: { model.snapshot?.effortScale ?? .off },
+                    set: { value in
+                        Task { _ = await model.perform(.settings(model.unit, model.snapshot?.restAlerts == true, value)) }
+                    }
+                )) {
+                    Text("Off").tag(EffortScale.off)
+                    Text("RPE").tag(EffortScale.rpe)
+                    Text("RIR").tag(EffortScale.rir)
+                }
+                .accessibilityIdentifier("effort-scale")
                 Toggle("Rest alerts", isOn: Binding(
                     get: { model.snapshot?.restAlerts == true },
                     set: { value in Task { await model.changeAlerts(value) } }
@@ -40,7 +57,7 @@ struct SettingsView: View {
             } header: {
                 Text("Training")
             } footer: {
-                Text("Rest deadlines are saved. Optional notifications use a generic message when rook is in the background.")
+                Text("Effort is optional and never inferred. Rest deadlines are saved. Optional notifications use a generic message when rook is in the background.")
             }
             .listRowBackground(RookColor.surface)
             Section {

@@ -353,7 +353,7 @@ final class RookModel: ObservableObject {
         do {
             try await flushEdits(expectedEpoch: expected)
             guard !privacyCover, expected == sessionEpoch else { throw StorageFailure.stale }
-            apply(try await repository.perform(.settings(unit, enabled), expectedEpoch: expected))
+            apply(try await repository.perform(.settings(unit, enabled, snapshot?.effortScale ?? .off), expectedEpoch: expected))
             if let warning = await syncRestAlert() { report(StorageFailure.message(warning)) }
         } catch { report(error) }
     }

@@ -81,6 +81,38 @@ macro_rules! mirror_enum {
 }
 
 mirror_enum!(MeasureType { WeightReps });
+mirror_enum!(SetKind {
+    Warmup,
+    Working,
+    Drop,
+    Failure
+});
+mirror_enum!(EffortScale { Off, Rpe, Rir });
+
+/// Effort as entered: RPE 1–10 in half steps or RIR 0–10.
+#[derive(Clone, Copy, uniffi::Enum)]
+pub enum Effort {
+    Rpe { value: f64 },
+    Rir { value: u32 },
+}
+
+impl From<core::Effort> for Effort {
+    fn from(value: core::Effort) -> Self {
+        match value {
+            core::Effort::Rpe(value) => Self::Rpe { value },
+            core::Effort::Rir(value) => Self::Rir { value },
+        }
+    }
+}
+
+impl From<Effort> for core::Effort {
+    fn from(value: Effort) -> Self {
+        match value {
+            Effort::Rpe { value } => Self::Rpe(value),
+            Effort::Rir { value } => Self::Rir(value),
+        }
+    }
+}
 mirror_enum!(Equipment {
     Barbell,
     Dumbbell,
@@ -267,6 +299,9 @@ pub struct WorkoutSet {
     pub weight_kg: f64,
     pub reps: u32,
     pub completed: bool,
+    pub kind: SetKind,
+    pub effort: Option<Effort>,
+    pub note: Option<String>,
 }
 
 #[derive(uniffi::Record)]
@@ -277,6 +312,7 @@ pub struct WorkoutExercise {
     pub name: String,
     pub rest_seconds: u32,
     pub sets: Vec<WorkoutSet>,
+    pub note: Option<String>,
 }
 
 #[derive(uniffi::Record)]
@@ -288,7 +324,9 @@ pub struct Workout {
     pub finished_ms: Option<i64>,
     pub rest_end_ms: Option<i64>,
     pub exercises: Vec<WorkoutExercise>,
+    pub note: Option<String>,
     pub completed_sets: u32,
+    /// Working volume: completed sets other than warm-ups.
     pub volume_kg: f64,
 }
 
@@ -296,6 +334,7 @@ pub struct Workout {
 pub struct Snapshot {
     pub unit: WeightUnit,
     pub rest_alerts: bool,
+    pub effort_scale: EffortScale,
     pub exercises: Vec<Exercise>,
     /// Usage for exercises that routines or workouts reference.
     pub usage: Vec<ExerciseUsage>,
@@ -343,6 +382,7 @@ impl From<core::Workout> for Workout {
             rest_end_ms: value.rest_end_ms,
             completed_sets,
             volume_kg,
+            note: value.note,
             exercises: value
                 .exercises
                 .into_iter()
@@ -360,8 +400,12 @@ impl From<core::Workout> for Workout {
                             weight_kg: set.weight_kg,
                             reps: set.reps,
                             completed: set.completed,
+                            kind: set.kind.into(),
+                            effort: set.effort.map(Into::into),
+                            note: set.note,
                         })
                         .collect(),
+                    note: exercise.note,
                 })
                 .collect(),
         }
@@ -396,6 +440,7 @@ fn snapshot(database: &Database) -> Result<Snapshot, RookError> {
     Ok(Snapshot {
         unit: archive.settings.unit.into(),
         rest_alerts: archive.settings.rest_alerts,
+        effort_scale: archive.settings.effort_scale.into(),
         exercises,
         usage,
         routines,
@@ -691,12 +736,61 @@ impl RookEngine {
         &self,
         unit: WeightUnit,
         rest_alerts: bool,
+        effort_scale: EffortScale,
     ) -> Result<Snapshot, RookError> {
         self.with_database(|database| {
             database.update_settings(core::Settings {
                 unit: unit.into(),
                 rest_alerts,
+                effort_scale: effort_scale.into(),
             })?;
+            snapshot(database)
+        })
+    }
+
+    pub fn set_set_kind(&self, set_id: String, kind: SetKind) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.set_set_kind(&set_id, kind.into())?;
+            snapshot(database)
+        })
+    }
+
+    pub fn set_set_effort(
+        &self,
+        set_id: String,
+        effort: Option<Effort>,
+    ) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.set_set_effort(&set_id, effort.map(Into::into))?;
+            snapshot(database)
+        })
+    }
+
+    pub fn set_set_note(
+        &self,
+        set_id: String,
+        note: Option<String>,
+    ) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.set_set_note(&set_id, note)?;
+            snapshot(database)
+        })
+    }
+
+    pub fn set_exercise_note(
+        &self,
+        workout_exercise_id: String,
+        note: Option<String>,
+    ) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.set_exercise_note(&workout_exercise_id, note)?;
+            snapshot(database)
+        })
+    }
+
+    pub fn set_workout_note(&self, note: Option<String>) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.set_workout_note(note)?;
             snapshot(database)
         })
     }
@@ -722,6 +816,23 @@ impl RookEngine {
 pub fn validate_backup(ciphertext: Vec<u8>, passphrase: String) -> Result<(), RookError> {
     rook_db::decrypt_backup(&ciphertext, passphrase)?;
     Ok(())
+}
+
+/// Character limits Rust enforces for notes, for display only.
+#[derive(uniffi::Record)]
+pub struct NoteLimits {
+    pub set: u32,
+    pub exercise: u32,
+    pub workout: u32,
+}
+
+#[uniffi::export]
+pub fn note_limits() -> NoteLimits {
+    NoteLimits {
+        set: core::MAX_SET_NOTE_CHARS as u32,
+        exercise: core::MAX_EXERCISE_NOTE_CHARS as u32,
+        workout: core::MAX_WORKOUT_NOTE_CHARS as u32,
+    }
 }
 
 /// Searches a snapshot catalog (user and bundled exercises) without storage access.

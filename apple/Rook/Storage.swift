@@ -129,7 +129,12 @@ enum EngineCommand: Sendable {
     case finish
     case discard
     case deleteWorkout(String)
-    case settings(WeightUnit, Bool)
+    case settings(WeightUnit, Bool, EffortScale)
+    case setKind(String, SetKind)
+    case setEffort(String, Effort?)
+    case setNote(String, String?)
+    case exerciseNote(String, String?)
+    case workoutNote(String?)
     case createExercise(ExerciseInput)
     case updateExercise(String, ExerciseInput)
     case setExerciseArchived(String, Bool)
@@ -403,7 +408,14 @@ actor RookRepository {
         case .finish: snapshot = try engine.finishWorkout()
         case .discard: snapshot = try engine.discardWorkout()
         case .deleteWorkout(let id): snapshot = try engine.deleteWorkout(id: id)
-        case .settings(let unit, let alerts): snapshot = try engine.updateSettings(unit: unit, restAlerts: alerts)
+        case .settings(let unit, let alerts, let effort):
+            snapshot = try engine.updateSettings(unit: unit, restAlerts: alerts, effortScale: effort)
+        case .setKind(let id, let kind): snapshot = try engine.setSetKind(setId: id, kind: kind)
+        case .setEffort(let id, let effort): snapshot = try engine.setSetEffort(setId: id, effort: effort)
+        case .setNote(let id, let note): snapshot = try engine.setSetNote(setId: id, note: note)
+        case .exerciseNote(let id, let note):
+            snapshot = try engine.setExerciseNote(workoutExerciseId: id, note: note)
+        case .workoutNote(let note): snapshot = try engine.setWorkoutNote(note: note)
         case .createExercise(let input):
             let created = try engine.createExercise(input: input)
             snapshot = created.snapshot

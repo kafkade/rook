@@ -175,6 +175,7 @@ final class RookUITests: XCTestCase {
 
         XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 10))
         app.tabBars.buttons["Settings"].tap()
+        reveal(app.buttons["manage-exercises"], in: app)
         app.buttons["manage-exercises"].tap()
         XCTAssertTrue(app.buttons["new-exercise"].waitForExistence(timeout: 10))
         app.buttons["new-exercise"].tap()
@@ -224,6 +225,7 @@ final class RookUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 20))
         app.tabBars.buttons["Settings"].tap()
+        reveal(app.buttons["manage-exercises"], in: app)
         app.buttons["manage-exercises"].tap()
         for name in ["Synthetic curl old", "Synthetic curl new"] {
             XCTAssertTrue(app.buttons["new-exercise"].waitForExistence(timeout: 10))
@@ -299,6 +301,65 @@ final class RookUITests: XCTestCase {
     }
 
     @MainActor
+    func testSetKindEffortAndNotesAreRecordedWhileLogging() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 20))
+        app.tabBars.buttons["Settings"].tap()
+        let scale = app.buttons["effort-scale"].firstMatch
+        XCTAssertTrue(scale.waitForExistence(timeout: 20))
+        scale.tap()
+        tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "RPE")), "The effort choices open")
+        app.tabBars.buttons["Routines"].tap()
+        XCTAssertTrue(app.buttons["add-example"].waitForExistence(timeout: 10))
+        app.buttons["add-example"].tap()
+        XCTAssertTrue(app.buttons["start-workout"].waitForExistence(timeout: 10))
+        app.buttons["start-workout"].tap()
+
+        let marker = app.buttons["set-kind-0-0"]
+        XCTAssertTrue(marker.waitForExistence(timeout: 10))
+        marker.tap()
+        let warmup = app.buttons["Warm-up"].firstMatch
+        XCTAssertTrue(warmup.waitForExistence(timeout: 10), "One tap opens the set type choices")
+        warmup.tap()
+        XCTAssertTrue(app.staticTexts["W"].waitForExistence(timeout: 10))
+
+        marker.tap()
+        tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "RPE")), "The effort submenu is offered")
+        tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "RPE 8")), "RPE values are offered")
+
+        marker.tap()
+        let addNote = app.buttons["Add note…"].firstMatch
+        XCTAssertTrue(addNote.waitForExistence(timeout: 10))
+        addNote.tap()
+        let editor = app.textViews["note-editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        editor.typeText("Synthetic grip")
+        app.buttons["save-note"].tap()
+        XCTAssertTrue(
+            app.staticTexts["RPE 8 · Note"].waitForExistence(timeout: 10),
+            "The row shows the effort and note beside the W marker"
+        )
+
+        app.buttons["workout-note"].tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        editor.typeText("Synthetic session")
+        app.buttons["save-note"].tap()
+        XCTAssertTrue(app.staticTexts["Synthetic session"].waitForExistence(timeout: 10))
+
+        app.buttons["complete-0-0"].tap()
+        app.buttons["complete-0-1"].tap()
+        app.buttons["finish-workout"].tap()
+        XCTAssertTrue(app.tabBars.buttons["History"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["History"].tap()
+        XCTAssertTrue(app.staticTexts["Upper body"].waitForExistence(timeout: 10))
+        app.staticTexts["Upper body"].tap()
+        XCTAssertTrue(app.staticTexts["Synthetic session"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Synthetic grip"].exists, "History keeps the set note")
+    }
+
+    @MainActor
     func testEditedSetValuesAutosaveBeforeCompletion() throws {
         let app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
@@ -362,6 +423,22 @@ final class RookUITests: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
         search.typeText(text)
+    }
+
+    /// Taps the first hittable match, waiting for menus to finish opening.
+    private func tapHittable(
+        _ query: XCUIElementQuery, _ message: String, timeout: TimeInterval = 10,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let element = query.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable }) {
+                element.tap()
+                return
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        XCTFail(message, file: file, line: line)
     }
 
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {

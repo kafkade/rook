@@ -18,6 +18,7 @@ REQUIRED_NATIVE_TESTS = {
     "RookUITests/testLibraryPickerSearchesAliasesAndLinksAnExercise()",
     "RookUITests/testCustomExercisesAreCreatedMergedAndArchivedWithHistoryKept()",
     "RookUITests/testMergingFromAnOpenRoutineEditorKeepsItsEntryLinked()",
+    "RookUITests/testSetKindEffortAndNotesAreRecordedWhileLogging()",
     "RookUITests/testEditedSetValuesAutosaveBeforeCompletion()",
     "RookUITests/testCaptureRouteMarkersLightDarkAndLargeText()",
     "RookUITests/testInterruptedRestoreAfterMetadataWriteRequiresRetry()",

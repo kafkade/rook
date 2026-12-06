@@ -13,7 +13,10 @@ pub const MAX_EXERCISES: usize = 50;
 pub const MAX_SETS: u32 = 100;
 pub const MAX_REST_SECONDS: u32 = 3_600;
 pub const KG_PER_POUND: f64 = 0.453_592_37;
-pub const ARCHIVE_VERSION: u32 = 3;
+pub const ARCHIVE_VERSION: u32 = 4;
+pub const MAX_SET_NOTE_CHARS: usize = 500;
+pub const MAX_EXERCISE_NOTE_CHARS: usize = 1_000;
+pub const MAX_WORKOUT_NOTE_CHARS: usize = 2_000;
 
 #[derive(Debug, Error)]
 #[error("{0}")]
@@ -46,6 +49,9 @@ impl WeightUnit {
 pub struct Settings {
     pub unit: WeightUnit,
     pub rest_alerts: bool,
+    /// Which effort scale the set editor offers; recorded values keep their own scale.
+    #[serde(default, skip_serializing_if = "EffortScale::is_off")]
+    pub effort_scale: EffortScale,
 }
 
 impl Default for Settings {
@@ -53,8 +59,86 @@ impl Default for Settings {
         Self {
             unit: WeightUnit::Kg,
             rest_alerts: false,
+            effort_scale: EffortScale::Off,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffortScale {
+    #[default]
+    Off,
+    Rpe,
+    Rir,
+}
+
+impl EffortScale {
+    fn is_off(&self) -> bool {
+        *self == Self::Off
+    }
+}
+
+/// Warm-up sets are excluded from working volume and records (ADR 0005).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetKind {
+    Warmup,
+    #[default]
+    Working,
+    Drop,
+    Failure,
+}
+
+impl SetKind {
+    fn is_working(&self) -> bool {
+        *self == Self::Working
+    }
+}
+
+/// Effort as entered: RPE 1–10 in half steps or RIR 0–10. Never inferred.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "scale", content = "value")]
+pub enum Effort {
+    Rpe(f64),
+    Rir(u32),
+}
+
+impl Effort {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        match *self {
+            Self::Rpe(value) => require(
+                value.is_finite() && (1.0..=10.0).contains(&value) && (value * 2.0).fract() == 0.0,
+                "RPE must be between 1 and 10 in steps of 0.5.",
+            ),
+            Self::Rir(value) => require(value <= 10, "RIR must be between 0 and 10."),
+        }
+    }
+}
+
+/// Trims a note and treats blank text as no note. Notes are workout content:
+/// they are never logged and leave the device only in backups or exports.
+pub fn clean_note(note: Option<String>, limit: usize) -> Result<Option<String>, ValidationError> {
+    let Some(note) = note else { return Ok(None) };
+    let trimmed = note.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    require(
+        trimmed.chars().count() <= limit,
+        &format!("Notes can have at most {limit} characters."),
+    )?;
+    Ok(Some(trimmed.to_owned()))
+}
+
+fn validate_note(note: &Option<String>, limit: usize) -> Result<(), ValidationError> {
+    if let Some(text) = note {
+        require(
+            clean_note(Some(text.clone()), limit)?.as_deref() == Some(text.as_str()),
+            "A note is blank or has surrounding whitespace.",
+        )?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,6 +278,31 @@ pub struct WorkoutSet {
     pub weight_kg: f64,
     pub reps: u32,
     pub completed: bool,
+    #[serde(default, skip_serializing_if = "SetKind::is_working")]
+    pub kind: SetKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl WorkoutSet {
+    pub fn new(weight_kg: f64, reps: u32, kind: SetKind) -> Self {
+        Self {
+            id: new_id(),
+            weight_kg,
+            reps,
+            completed: false,
+            kind,
+            effort: None,
+            note: None,
+        }
+    }
+
+    /// Completed sets that count toward working volume and records.
+    pub fn counts_as_work(&self) -> bool {
+        self.completed && self.kind != SetKind::Warmup
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -205,6 +314,8 @@ pub struct WorkoutExercise {
     pub name: String,
     pub rest_seconds: u32,
     pub sets: Vec<WorkoutSet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -217,6 +328,8 @@ pub struct Workout {
     pub finished_ms: Option<i64>,
     pub rest_end_ms: Option<i64>,
     pub exercises: Vec<WorkoutExercise>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -396,17 +509,17 @@ impl Workout {
                 rest_seconds: plan.rest_seconds,
                 sets: (0..plan.sets)
                     .map(|index| {
-                        let last = earlier
-                            .and_then(|exercise| exercise.sets.get(index as usize))
-                            .filter(|set| set.completed);
-                        WorkoutSet {
-                            id: new_id(),
-                            weight_kg: last.map_or(plan.weight_kg, |set| set.weight_kg),
-                            reps: last.map_or(plan.reps, |set| set.reps),
-                            completed: false,
-                        }
+                        let same = earlier.and_then(|exercise| exercise.sets.get(index as usize));
+                        let last = same.filter(|set| set.completed);
+                        // The kind repeats (warm-ups stay warm-ups); effort and notes do not.
+                        WorkoutSet::new(
+                            last.map_or(plan.weight_kg, |set| set.weight_kg),
+                            last.map_or(plan.reps, |set| set.reps),
+                            same.map_or(SetKind::Working, |set| set.kind),
+                        )
                     })
                     .collect(),
+                note: None,
             });
         }
         Ok(Self {
@@ -417,6 +530,7 @@ impl Workout {
             finished_ms: None,
             rest_end_ms: None,
             exercises,
+            note: None,
         })
     }
 
@@ -428,11 +542,12 @@ impl Workout {
             .count() as u32
     }
 
+    /// Working volume: completed sets other than warm-ups.
     pub fn volume_kg(&self) -> f64 {
         self.exercises
             .iter()
             .flat_map(|exercise| &exercise.sets)
-            .filter(|set| set.completed)
+            .filter(|set| set.counts_as_work())
             .map(|set| set.weight_kg * f64::from(set.reps))
             .sum()
     }
@@ -476,8 +591,14 @@ impl Workout {
             for set in &exercise.sets {
                 unique_id(&set.id, &mut ids)?;
                 validate_values(set.weight_kg, set.reps)?;
+                if let Some(effort) = &set.effort {
+                    effort.validate()?;
+                }
+                validate_note(&set.note, MAX_SET_NOTE_CHARS)?;
             }
+            validate_note(&exercise.note, MAX_EXERCISE_NOTE_CHARS)?;
         }
+        validate_note(&self.note, MAX_WORKOUT_NOTE_CHARS)?;
         require(
             self.volume_kg().is_finite(),
             "Workout volume exceeds the supported range.",
@@ -686,8 +807,10 @@ pub fn migrate_v1(old: v1::Archive) -> Result<Archive, ValidationError> {
                         name: exercise.name,
                         rest_seconds: exercise.rest_seconds,
                         sets: exercise.sets,
+                        note: None,
                     })
                     .collect(),
+                note: None,
             })
             .collect(),
     };
@@ -729,6 +852,167 @@ mod tests {
             weight_kg: 50.0,
             rest_seconds: 90,
         }
+    }
+
+    #[test]
+    fn effort_and_note_limits_are_explicit() {
+        for valid in [
+            Effort::Rpe(1.0),
+            Effort::Rpe(7.5),
+            Effort::Rpe(10.0),
+            Effort::Rir(0),
+            Effort::Rir(10),
+        ] {
+            assert!(valid.validate().is_ok(), "{valid:?}");
+        }
+        for invalid in [
+            Effort::Rpe(0.5),
+            Effort::Rpe(10.5),
+            Effort::Rpe(7.3),
+            Effort::Rpe(f64::NAN),
+            Effort::Rir(11),
+        ] {
+            assert!(invalid.validate().is_err(), "{invalid:?}");
+        }
+        assert_eq!(
+            clean_note(Some("  felt easy \n".into()), 10).expect("note"),
+            Some("felt easy".into())
+        );
+        assert_eq!(clean_note(Some("   ".into()), 10).expect("blank"), None);
+        assert!(
+            clean_note(Some("é".repeat(10)), 10).is_ok(),
+            "limits count characters"
+        );
+        assert!(clean_note(Some("é".repeat(11)), 10).is_err());
+    }
+
+    fn logged_workout(kinds: &[(SetKind, bool)]) -> Workout {
+        Workout {
+            id: new_id(),
+            routine_id: new_id(),
+            routine_name: "Synthetic".into(),
+            started_ms: 1_000,
+            finished_ms: None,
+            rest_end_ms: None,
+            exercises: vec![WorkoutExercise {
+                id: new_id(),
+                template_id: new_id(),
+                exercise_id: new_id(),
+                name: "Synthetic press".into(),
+                rest_seconds: 60,
+                sets: kinds
+                    .iter()
+                    .map(|&(kind, completed)| WorkoutSet {
+                        completed,
+                        ..WorkoutSet::new(50.0, 10, kind)
+                    })
+                    .collect(),
+                note: None,
+            }],
+            note: None,
+        }
+    }
+
+    #[test]
+    fn warm_ups_count_as_completed_but_not_as_working_volume() {
+        let workout = logged_workout(&[
+            (SetKind::Warmup, true),
+            (SetKind::Working, true),
+            (SetKind::Drop, true),
+            (SetKind::Failure, false),
+        ]);
+        assert_eq!(workout.completed_sets(), 3);
+        assert_eq!(workout.volume_kg(), 1_000.0);
+    }
+
+    #[test]
+    fn workouts_validate_notes_and_effort() {
+        let mut workout = logged_workout(&[(SetKind::Working, true)]);
+        workout.note = Some("Synthetic session".into());
+        workout.exercises[0].note = Some("Synthetic cue".into());
+        workout.exercises[0].sets[0].note = Some("Synthetic set".into());
+        workout.exercises[0].sets[0].effort = Some(Effort::Rpe(8.5));
+        assert!(workout.validate().is_ok());
+        for broken in [
+            |w: &mut Workout| w.note = Some(" padded".into()),
+            |w: &mut Workout| w.note = Some("x".repeat(MAX_WORKOUT_NOTE_CHARS + 1)),
+            |w: &mut Workout| w.exercises[0].note = Some("x".repeat(MAX_EXERCISE_NOTE_CHARS + 1)),
+            |w: &mut Workout| w.exercises[0].sets[0].note = Some(String::new()),
+            |w: &mut Workout| {
+                w.exercises[0].sets[0].note = Some("x".repeat(MAX_SET_NOTE_CHARS + 1))
+            },
+            |w: &mut Workout| w.exercises[0].sets[0].effort = Some(Effort::Rir(12)),
+        ] {
+            let mut copy = workout.clone();
+            broken(&mut copy);
+            assert!(copy.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn records_without_new_fields_read_as_working_sets_and_defaults_are_not_written() {
+        let old = r#"{"id":"0e3f2ae5-5c7b-4c43-8d8f-2b1ef1f2c6a1","weight_kg":40.0,"reps":5,"completed":true}"#;
+        let set: WorkoutSet = serde_json::from_str(old).expect("old set");
+        assert_eq!(
+            (set.kind, set.effort, set.note.as_deref()),
+            (SetKind::Working, None, None)
+        );
+        assert_eq!(serde_json::to_string(&set).expect("json"), old);
+        let settings: Settings =
+            serde_json::from_str(r#"{"unit":"Kg","rest_alerts":false}"#).expect("old settings");
+        assert_eq!(settings.effort_scale, EffortScale::Off);
+        let tagged = WorkoutSet {
+            kind: SetKind::Warmup,
+            effort: Some(Effort::Rir(2)),
+            ..set
+        };
+        let json = serde_json::to_string(&tagged).expect("json");
+        assert!(
+            json.contains(r#""kind":"warmup""#)
+                && json.contains(r#""effort":{"scale":"rir","value":2}"#)
+        );
+        assert_eq!(
+            serde_json::from_str::<WorkoutSet>(&json).expect("round trip"),
+            tagged
+        );
+    }
+
+    #[test]
+    fn next_session_repeats_each_set_kind_but_not_effort_or_notes() {
+        let (routine, _) = Routine::from_draft(
+            None,
+            "Synthetic".into(),
+            vec![ExerciseDraft {
+                sets: 3,
+                ..draft(None, "Synthetic press")
+            }],
+            &[],
+        )
+        .expect("routine");
+        let catalog = vec![Exercise {
+            id: routine.exercises[0].exercise_id.clone(),
+            ..Exercise::user("Synthetic press").expect("exercise")
+        }];
+        let mut first = Workout::from_routine(&routine, &catalog, 1_000, None).expect("first");
+        assert!(
+            first.exercises[0]
+                .sets
+                .iter()
+                .all(|set| set.kind == SetKind::Working)
+        );
+        first.exercises[0].sets[0].kind = SetKind::Warmup;
+        first.exercises[0].sets[0].effort = Some(Effort::Rpe(6.0));
+        first.exercises[0].sets[0].note = Some("Synthetic".into());
+        first.exercises[0].sets[2].kind = SetKind::Drop;
+        let next = Workout::from_routine(&routine, &catalog, 2_000, Some(&first)).expect("next");
+        let kinds: Vec<_> = next.exercises[0].sets.iter().map(|set| set.kind).collect();
+        assert_eq!(kinds, [SetKind::Warmup, SetKind::Working, SetKind::Drop]);
+        assert!(
+            next.exercises[0]
+                .sets
+                .iter()
+                .all(|set| set.effort.is_none() && set.note.is_none())
+        );
     }
 
     #[test]

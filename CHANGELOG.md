@@ -33,6 +33,12 @@
   what moves and a prompt to back up first. Settings › Exercises lists your
   exercises with how often you've logged them and lets you select several
   to archive or merge at once. History keeps the names you logged.
+- Mark sets as warm-up, working, drop, or failure from the set number while
+  logging; warm-ups are left out of volume and Progress records. Optionally
+  record effort as RPE or reps in reserve (Settings › Effort), and add notes
+  to sets, exercises, and workouts. History shows them. Backups are now
+  archive version 4; older backups still restore, with existing sets as
+  working sets.
 
 ### Changed
 
