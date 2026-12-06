@@ -84,81 +84,7 @@ struct RoutineEditor: View {
                     .accessibilityIdentifier("routine-name")
             }.listRowBackground(RookColor.surface)
             ForEach($exercises) { $exercise in
-                Section {
-                    TextField("Exercise name", text: $exercise.name)
-                        .textInputAutocapitalization(.sentences)
-                        .accessibilityIdentifier("exercise-name")
-                    if let linked = linkedExercise(exercise), linked.archived {
-                        Label(
-                            linked.bundled
-                                ? "Retired from the library. It stays here; choose another exercise for new routines."
-                                : "Archived. Restore it in Settings › Exercises to choose it again.",
-                            systemImage: "archivebox"
-                        )
-                        .font(.footnote).foregroundStyle(RookColor.secondary)
-                    }
-                    Button("Choose from library", systemImage: "books.vertical") { picking = exercise.id }
-                        .accessibilityHint("Search the starter library and your exercises")
-                        .accessibilityIdentifier("choose-exercise")
-                    Stepper("Sets: \(exercise.sets)", value: $exercise.sets, in: 1...100)
-                    let measure = self.measure(of: exercise)
-                    if measure.usesReps {
-                        HStack {
-                            Text("Target reps")
-                            Spacer()
-                            TextField("Reps", text: $exercise.reps)
-                                .keyboardType(.numberPad).multilineTextAlignment(.trailing)
-                                .accessibilityLabel("Target repetitions for \(exercise.name)")
-                                .accessibilityIdentifier("target-reps")
-                        }
-                    }
-                    if measure.usesTime {
-                        HStack {
-                            Text("Target time")
-                            Spacer()
-                            TextField("m:ss", text: $exercise.time)
-                                .keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
-                                .accessibilityLabel("Target time for \(exercise.name), minutes and seconds")
-                                .accessibilityIdentifier("target-time")
-                        }
-                    }
-                    if measure.usesDistance {
-                        HStack {
-                            Text("Target distance")
-                            Spacer()
-                            TextField("Distance", text: $exercise.distance)
-                                .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-                                .accessibilityLabel("Target distance for \(exercise.name)")
-                            Picker("Unit", selection: $exercise.distanceUnit) {
-                                ForEach(DistanceUnit.all, id: \.self) { Text($0.symbol).tag($0) }
-                            }
-                            .labelsHidden()
-                            .accessibilityLabel("Distance unit for \(exercise.name)")
-                        }
-                    }
-                    if measure.usesLoad {
-                        HStack {
-                            Text(loadTitle(measure))
-                            Spacer()
-                            TextField(measure.loadIsOptional ? "None" : "Weight", text: $exercise.weight)
-                                .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-                                .accessibilityLabel("\(loadTitle(measure)) for \(exercise.name)")
-                        }
-                    }
-                    Stepper(
-                        "Rest: \(exercise.rest) sec", value: $exercise.rest, in: 0...3600, step: 15
-                    )
-                    if exercises.count > 1 {
-                        Button("Remove exercise", role: .destructive) {
-                            exercises.removeAll { $0.id == exercise.id }
-                        }
-                    }
-                } header: {
-                    Text(exercise.name.isEmpty ? "Exercise" : exercise.name)
-                } footer: {
-                    Text("Measured as \(measure(of: exercise).title.lowercased()). Your last completed sets prefill the next session.")
-                }
-                .listRowBackground(RookColor.surface)
+                exerciseSection($exercise)
             }
             Section {
                 Button("Add exercise", systemImage: "plus") { exercises.append(ExerciseForm()) }
@@ -202,6 +128,91 @@ struct RoutineEditor: View {
         .alert("Routine not saved", isPresented: Binding(
             get: { saveError != nil }, set: { if !$0 { saveError = nil } }
         )) { Button("OK") { saveError = nil } } message: { Text(saveError ?? "") }
+    }
+
+    private func exerciseSection(_ exercise: Binding<ExerciseForm>) -> some View {
+        Section {
+            TextField("Exercise name", text: exercise.name)
+                .textInputAutocapitalization(.sentences)
+                .accessibilityIdentifier("exercise-name")
+            if let linked = linkedExercise(exercise.wrappedValue), linked.archived {
+                Label(
+                    linked.bundled
+                        ? "Retired from the library. It stays here; choose another exercise for new routines."
+                        : "Archived. Restore it in Settings › Exercises to choose it again.",
+                    systemImage: "archivebox"
+                )
+                .font(.footnote).foregroundStyle(RookColor.secondary)
+            }
+            Button("Choose from library", systemImage: "books.vertical") { picking = exercise.wrappedValue.id }
+                .accessibilityHint("Search the starter library and your exercises")
+                .accessibilityIdentifier("choose-exercise")
+            Stepper("Sets: \(exercise.wrappedValue.sets)", value: exercise.sets, in: 1...100)
+            targetFields(exercise)
+            Stepper(
+                "Rest: \(exercise.wrappedValue.rest) sec", value: exercise.rest, in: 0...3600, step: 15
+            )
+            if exercises.count > 1 {
+                Button("Remove exercise", role: .destructive) {
+                    exercises.removeAll { $0.id == exercise.wrappedValue.id }
+                }
+            }
+        } header: {
+            Text(exercise.wrappedValue.name.isEmpty ? "Exercise" : exercise.wrappedValue.name)
+        } footer: {
+            Text("Measured as \(measure(of: exercise.wrappedValue).title.lowercased()). Your last completed sets prefill the next session.")
+        }
+        .listRowBackground(RookColor.surface)
+    }
+
+    /// Target fields for the measure the row shows; separate so the section's
+    /// view builder stays small enough for the type checker on CI's Xcode.
+    @ViewBuilder
+    private func targetFields(_ exercise: Binding<ExerciseForm>) -> some View {
+        let measure = self.measure(of: exercise.wrappedValue)
+        if measure.usesReps {
+            HStack {
+                Text("Target reps")
+                Spacer()
+                TextField("Reps", text: exercise.reps)
+                    .keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                    .accessibilityLabel("Target repetitions for \(exercise.wrappedValue.name)")
+                    .accessibilityIdentifier("target-reps")
+            }
+        }
+        if measure.usesTime {
+            HStack {
+                Text("Target time")
+                Spacer()
+                TextField("m:ss", text: exercise.time)
+                    .keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
+                    .accessibilityLabel("Target time for \(exercise.wrappedValue.name), minutes and seconds")
+                    .accessibilityIdentifier("target-time")
+            }
+        }
+        if measure.usesDistance {
+            HStack {
+                Text("Target distance")
+                Spacer()
+                TextField("Distance", text: exercise.distance)
+                    .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    .accessibilityLabel("Target distance for \(exercise.wrappedValue.name)")
+                Picker("Unit", selection: exercise.distanceUnit) {
+                    ForEach(DistanceUnit.all, id: \.self) { Text($0.symbol).tag($0) }
+                }
+                .labelsHidden()
+                .accessibilityLabel("Distance unit for \(exercise.wrappedValue.name)")
+            }
+        }
+        if measure.usesLoad {
+            HStack {
+                Text(loadTitle(measure))
+                Spacer()
+                TextField(measure.loadIsOptional ? "None" : "Weight", text: exercise.weight)
+                    .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    .accessibilityLabel("\(loadTitle(measure)) for \(exercise.wrappedValue.name)")
+            }
+        }
     }
 
     private var catalogNames: [String: String] {
