@@ -95,7 +95,7 @@ struct RookRoot: View {
                 NavigationStack { RestoreBackupView(url: url) }.rookPrivacyCover().rookIssueHost()
             }
         }
-        .rookIssueHost(active: !model.showsWorkout && !model.showsRestore && !model.hasRoutineEditor)
+        .rookIssueHost(active: !model.showsWorkout && !model.showsRestore && !model.hasRoutineEditor && model.issueLayers == 0)
     }
 }
 
@@ -197,7 +197,7 @@ struct RoutinesView: View {
         .disabled(model.busy)
         .sheet(item: $editor, onDismiss: { model.hasRoutineEditor = false }) { choice in
             NavigationStack { RoutineEditor(routine: choice.routine, unit: model.unit) }
-                .rookPrivacyCover().rookIssueHost()
+                .rookPrivacyCover().rookIssueHost(active: model.issueLayers == 0)
                 .onAppear { model.hasRoutineEditor = true }
         }
         .alert("Delete this routine?", isPresented: Binding(

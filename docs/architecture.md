@@ -50,6 +50,21 @@ save. A session epoch rejects stale commands before storage mutation; a monotoni
 sequence orders snapshots within that epoch. Restore quarantines edits until
 replacement or non-replacement is established.
 
+User exercises are managed in Rust (#18). Library entries are read-only.
+Creating, renaming, or restoring an exercise rejects a name another active
+user exercise already has (case- and whitespace-insensitive); stored
+archives may still contain equal names from before. Archiving hides an
+exercise from picker search and typed-name linking; routines that use it keep
+working, and a slot may keep an archived exercise but never newly choose one.
+Merging moves routine entries and logged exercise rows from one or more user
+exercises to a kept user or library exercise and deletes the merged records.
+Rows, template IDs, set IDs, and performed names are unchanged, so a workout
+can hold two rows for the kept exercise and Progress aggregates them. A merge
+preview carries a fingerprint of the affected records; the merge re-checks it
+inside its write transaction, and the app also binds it to the store session
+the preview came from. Previous-performance prefill still follows the routine
+slot; prefill keyed by exercise across routines belongs to #21.
+
 Schema 4 adds no tables: it marks stores whose routines and workouts may
 reference bundled `rook:` IDs, so older binaries refuse them as newer instead
 of failing validation. Archive version 3 does the same for backups; version 2

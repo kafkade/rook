@@ -54,7 +54,9 @@ must remain independent of later routine edits.
 - No silent plaintext or new-key fallback on storage errors.
 - A native macOS review and planning app is planned for 1.0 (ADR 0013).
 - A bundled starter exercise library with search and muscle/equipment
-  filters ships offline in the app. Apple Watch,
+  filters ships offline in the app. Your own exercises can be created,
+  renamed, archived, and merged, with a preview and a backup recommendation
+  before merging. Apple Watch,
   HealthKit, runs, races, sync, and web support are later roadmap stages
   (`docs/roadmap.md`), not current features.
 - Keep domain logic separate from platform I/O for future extensions.

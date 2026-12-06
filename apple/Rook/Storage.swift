@@ -130,6 +130,10 @@ enum EngineCommand: Sendable {
     case discard
     case deleteWorkout(String)
     case settings(WeightUnit, Bool)
+    case createExercise(ExerciseInput)
+    case updateExercise(String, ExerciseInput)
+    case setExerciseArchived(String, Bool)
+    case mergeExercises([String], String, String)
 }
 
 struct StoreUpdate: Sendable {
@@ -140,6 +144,7 @@ struct StoreUpdate: Sendable {
     var recovery: Recovery = .none
     var restoredOperationId: String?
     var warnings: [String] = []
+    var createdExerciseId: String?
 }
 
 enum RestoreOutcome: Sendable {
@@ -382,6 +387,7 @@ actor RookRepository {
             throw StorageFailure.message("rook is locked. Unlock the device and reopen the app.")
         }
         let snapshot: Snapshot
+        var createdExerciseId: String?
         switch command {
         case .saveRoutine(let id, let name, let exercises):
             snapshot = try engine.saveRoutine(id: id, name: name, exercises: exercises)
@@ -398,8 +404,28 @@ actor RookRepository {
         case .discard: snapshot = try engine.discardWorkout()
         case .deleteWorkout(let id): snapshot = try engine.deleteWorkout(id: id)
         case .settings(let unit, let alerts): snapshot = try engine.updateSettings(unit: unit, restAlerts: alerts)
+        case .createExercise(let input):
+            let created = try engine.createExercise(input: input)
+            snapshot = created.snapshot
+            createdExerciseId = created.exerciseId
+        case .updateExercise(let id, let input): snapshot = try engine.updateExercise(id: id, input: input)
+        case .setExerciseArchived(let id, let archived):
+            snapshot = try engine.setExerciseArchived(id: id, archived: archived)
+        case .mergeExercises(let sources, let target, let fingerprint):
+            snapshot = try engine.mergeExercises(sourceIds: sources, targetId: target, fingerprint: fingerprint)
         }
-        return update(snapshot)
+        var result = update(snapshot)
+        result.createdExerciseId = createdExerciseId
+        return result
+    }
+
+    func mergePreview(sources: [String], target: String, expectedEpoch: UInt64) throws -> MergePreview {
+        try checkEpoch(expectedEpoch)
+        guard !restoring, !mutationBlocked else { throw StorageFailure.stale }
+        guard let engine else {
+            throw StorageFailure.message("rook is locked. Unlock the device and reopen the app.")
+        }
+        return try engine.mergePreview(sourceIds: sources, targetId: target)
     }
 
     func export(passphrase: String, expectedEpoch: UInt64) throws -> Data {

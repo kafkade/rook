@@ -5,6 +5,8 @@ private struct ExerciseForm: Identifiable {
     let id = UUID()
     var storedID: String?
     var exerciseID: String?
+    /// The catalog name when this row was linked; an unchanged name follows renames and merges.
+    var boundName: String?
     var name = ""
     var sets = 3
     var reps = "8"
@@ -31,7 +33,8 @@ struct RoutineEditor: View {
         _exercises = State(initialValue: routine?.exercises.map { plan in
             let weight = RookNumber.weight(plan.weightKg, unit: unit)
             return ExerciseForm(
-                storedID: plan.id, exerciseID: plan.exerciseId, name: plan.name, sets: Int(plan.sets),
+                storedID: plan.id, exerciseID: plan.exerciseId, boundName: plan.name, name: plan.name,
+                sets: Int(plan.sets),
                 reps: String(plan.reps), weight: weight, rest: Int(plan.restSeconds),
                 originalWeightKg: plan.weightKg, initialWeight: weight
             )
@@ -50,6 +53,15 @@ struct RoutineEditor: View {
                     TextField("Exercise name", text: $exercise.name)
                         .textInputAutocapitalization(.sentences)
                         .accessibilityIdentifier("exercise-name")
+                    if let linked = linkedExercise(exercise), linked.archived {
+                        Label(
+                            linked.bundled
+                                ? "Retired from the library. It stays here; choose another exercise for new routines."
+                                : "Archived. Restore it in Settings › Exercises to choose it again.",
+                            systemImage: "archivebox"
+                        )
+                        .font(.footnote).foregroundStyle(RookColor.secondary)
+                    }
                     Button("Choose from library", systemImage: "books.vertical") { picking = exercise.id }
                         .accessibilityHint("Search the starter library and your exercises")
                         .accessibilityIdentifier("choose-exercise")
@@ -101,15 +113,43 @@ struct RoutineEditor: View {
         }
         .interactiveDismissDisabled(model.busy)
         .sheet(isPresented: Binding(get: { picking != nil }, set: { if !$0 { picking = nil } })) {
-            ExercisePicker(catalog: model.snapshot?.exercises ?? []) { selected in
+            ExercisePicker { selected in
                 guard let index = exercises.firstIndex(where: { $0.id == picking }) else { return }
                 exercises[index].exerciseID = selected.id
+                exercises[index].boundName = selected.name
                 exercises[index].name = selected.name
             }
+            .rookPrivacyCover()
         }
+        .onChange(of: catalogNames) { _, _ in reconcile() }
+        .onChange(of: model.mergeRedirects) { _, _ in reconcile() }
         .alert("Routine not saved", isPresented: Binding(
             get: { saveError != nil }, set: { if !$0 { saveError = nil } }
         )) { Button("OK") { saveError = nil } } message: { Text(saveError ?? "") }
+    }
+
+    private var catalogNames: [String: String] {
+        Dictionary((model.snapshot?.exercises ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func linkedExercise(_ form: ExerciseForm) -> Exercise? {
+        guard let id = form.exerciseID else { return nil }
+        return model.snapshot?.exercises.first { $0.id == id }
+    }
+
+    /// Keeps unsaved rows linked after exercises are renamed or merged elsewhere:
+    /// untouched rows follow the new name; edited text stays and relinks on save.
+    private func reconcile() {
+        let names = catalogNames
+        for index in exercises.indices {
+            guard let id = exercises[index].exerciseID else { continue }
+            let resolved = model.resolvedExerciseID(id)
+            guard let name = names[resolved] else { continue }
+            let untouched = exercises[index].name == exercises[index].boundName
+            exercises[index].exerciseID = resolved
+            if untouched { exercises[index].name = name }
+            exercises[index].boundName = name
+        }
     }
 
     private func save() async {

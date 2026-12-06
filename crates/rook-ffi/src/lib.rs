@@ -165,6 +165,72 @@ impl From<Exercise> for core::Exercise {
     }
 }
 
+/// Editable fields of a user exercise; measure stays weight × reps until #20.
+#[derive(uniffi::Record)]
+pub struct ExerciseInput {
+    pub name: String,
+    pub equipment: Option<Equipment>,
+    pub primary_muscles: Vec<Muscle>,
+    pub secondary_muscles: Vec<Muscle>,
+}
+
+impl From<ExerciseInput> for core::ExerciseInput {
+    fn from(value: ExerciseInput) -> Self {
+        Self {
+            name: value.name,
+            equipment: value.equipment.map(Into::into),
+            primary_muscles: value.primary_muscles.into_iter().map(Into::into).collect(),
+            secondary_muscles: value
+                .secondary_muscles
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+        }
+    }
+}
+
+/// Stored work that references one exercise.
+#[derive(uniffi::Record)]
+pub struct ExerciseUsage {
+    pub exercise_id: String,
+    pub routines: u32,
+    pub sessions: u32,
+    pub completed_sets: u32,
+    pub last_finished_ms: Option<i64>,
+    pub in_active_workout: bool,
+}
+
+impl From<core::ExerciseUsage> for ExerciseUsage {
+    fn from(value: core::ExerciseUsage) -> Self {
+        Self {
+            exercise_id: value.exercise_id,
+            routines: value.routines,
+            sessions: value.sessions,
+            completed_sets: value.completed_sets,
+            last_finished_ms: value.last_finished_ms,
+            in_active_workout: value.in_active_workout,
+        }
+    }
+}
+
+/// What a merge moves; pass `fingerprint` back to confirm this exact preview.
+#[derive(uniffi::Record)]
+pub struct MergePreview {
+    pub source_ids: Vec<String>,
+    pub source_names: Vec<String>,
+    pub target_id: String,
+    pub target_name: String,
+    /// Combined usage of every source; `exercise_id` is empty.
+    pub sources: ExerciseUsage,
+    pub fingerprint: String,
+}
+
+#[derive(uniffi::Record)]
+pub struct CreatedExercise {
+    pub exercise_id: String,
+    pub snapshot: Snapshot,
+}
+
 #[derive(uniffi::Record)]
 pub struct ExerciseDraft {
     pub id: Option<String>,
@@ -231,6 +297,8 @@ pub struct Snapshot {
     pub unit: WeightUnit,
     pub rest_alerts: bool,
     pub exercises: Vec<Exercise>,
+    /// Usage for exercises that routines or workouts reference.
+    pub usage: Vec<ExerciseUsage>,
     pub routines: Vec<Routine>,
     pub history: Vec<Workout>,
     pub active: Option<Workout>,
@@ -302,6 +370,10 @@ impl From<core::Workout> for Workout {
 
 fn snapshot(database: &Database) -> Result<Snapshot, RookError> {
     let archive = database.archive()?;
+    let usage = core::exercise_usage(&archive)
+        .into_iter()
+        .map(Into::into)
+        .collect();
     let mut history = Vec::new();
     let mut active = None;
     for workout in archive.workouts {
@@ -325,6 +397,7 @@ fn snapshot(database: &Database) -> Result<Snapshot, RookError> {
         unit: archive.settings.unit.into(),
         rest_alerts: archive.settings.rest_alerts,
         exercises,
+        usage,
         routines,
         history,
         active,
@@ -467,6 +540,60 @@ impl RookEngine {
                     })
                     .collect(),
             )?;
+            snapshot(database)
+        })
+    }
+
+    pub fn create_exercise(&self, input: ExerciseInput) -> Result<CreatedExercise, RookError> {
+        self.with_database(|database| {
+            let exercise_id = database.create_exercise(input.into())?;
+            Ok(CreatedExercise {
+                exercise_id,
+                snapshot: snapshot(database)?,
+            })
+        })
+    }
+
+    pub fn update_exercise(&self, id: String, input: ExerciseInput) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.update_exercise(&id, input.into())?;
+            snapshot(database)
+        })
+    }
+
+    pub fn set_exercise_archived(&self, id: String, archived: bool) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.set_exercise_archived(&id, archived)?;
+            snapshot(database)
+        })
+    }
+
+    pub fn merge_preview(
+        &self,
+        source_ids: Vec<String>,
+        target_id: String,
+    ) -> Result<MergePreview, RookError> {
+        self.with_database(|database| {
+            let preview = database.merge_preview(&source_ids, &target_id)?;
+            Ok(MergePreview {
+                source_ids: preview.source_ids,
+                source_names: preview.source_names,
+                target_id: preview.target_id,
+                target_name: preview.target_name,
+                sources: preview.sources.into(),
+                fingerprint: preview.fingerprint,
+            })
+        })
+    }
+
+    pub fn merge_exercises(
+        &self,
+        source_ids: Vec<String>,
+        target_id: String,
+        fingerprint: String,
+    ) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.merge_exercises(&source_ids, &target_id, &fingerprint)?;
             snapshot(database)
         })
     }

@@ -5,7 +5,9 @@ use thiserror::Error;
 use uuid::Uuid;
 
 mod library;
+mod manage;
 pub use library::*;
+pub use manage::*;
 
 pub const MAX_EXERCISES: usize = 50;
 pub const MAX_SETS: u32 = 100;

@@ -44,6 +44,13 @@ struct SettingsView: View {
             }
             .listRowBackground(RookColor.surface)
             Section {
+                NavigationLink("Exercises") { ExercisesView() }
+                    .accessibilityIdentifier("manage-exercises")
+            } footer: {
+                Text("Create, rename, archive, and merge your own exercises.")
+            }
+            .listRowBackground(RookColor.surface)
+            Section {
                 NavigationLink("Create encrypted backup") { ExportBackupView() }
                 Button("Restore encrypted backup") { model.showsImport = true }
             } header: {

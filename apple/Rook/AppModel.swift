@@ -10,6 +10,12 @@ struct RookIssue: Identifiable {
     let message: String
 }
 
+struct PreviewedMerge: Identifiable {
+    let preview: MergePreview
+    let epoch: UInt64
+    var id: String { preview.fingerprint }
+}
+
 struct SetEdit: Equatable {
     let id: String
     let weight: String
@@ -70,16 +76,23 @@ final class RookModel: ObservableObject {
     @Published private(set) var opening = false
     @Published private(set) var privacyCover = false
     @Published var issue: RookIssue?
+    /// Merged source exercise IDs mapped to their targets, so open drafts can rebind.
+    @Published private(set) var mergeRedirects: [String: String] = [:]
     @Published var startupError: String?
     @Published var showsWorkout = false
     @Published var showsImport = false
     @Published var restoreURL: URL?
     @Published var showsRestore = false
     @Published var hasRoutineEditor = false
+    /// Count of stacked sheets that host their own issue alerts.
+    @Published var issueLayers = 0
     private(set) var edits: [String: SetEdit] = [:]
     private let repository: RookRepository
     private let notifications: any RestNotifications
-    private var sessionEpoch: UInt64 = 0
+    private var sessionEpoch: UInt64 = 0 {
+        // Redirects describe merges in one store session; a restore starts a new one.
+        didSet { if sessionEpoch != oldValue { mergeRedirects = [:] } }
+    }
     private var editGeneration: UInt64 = 0
     private var restoring = false
     private var recoveryUncertain = false
@@ -110,6 +123,18 @@ final class RookModel: ObservableObject {
     }
 
     var unit: WeightUnit { snapshot?.unit ?? .kg }
+
+    func usage(of exerciseID: String) -> ExerciseUsage? {
+        snapshot?.usage.first { $0.exerciseId == exerciseID }
+    }
+
+    /// Follows merges so a stale exercise ID resolves to the exercise that absorbed it.
+    func resolvedExerciseID(_ id: String) -> String {
+        var current = id
+        var seen: Set<String> = []
+        while let next = mergeRedirects[current], seen.insert(current).inserted { current = next }
+        return current
+    }
     var unitLabel: String { unit == .kg ? "kg" : "lb" }
 
     private func apply(_ update: StoreUpdate) {
@@ -233,22 +258,51 @@ final class RookModel: ObservableObject {
 
     @discardableResult
     func perform(_ command: EngineCommand) async -> Bool {
-        guard !busy, !privacyCover, !restoring, !recoveryUncertain else { return false }
+        await performUpdate(command) != nil
+    }
+
+    /// Runs a command; `previewEpoch` binds it to the store session a preview came from.
+    private func performUpdate(_ command: EngineCommand, previewEpoch: UInt64? = nil) async -> StoreUpdate? {
+        guard !busy, !privacyCover, !restoring, !recoveryUncertain else { return nil }
         busy = true
         draftTask?.cancel()
         let expected = sessionEpoch
         do {
+            if let previewEpoch, previewEpoch != expected {
+                throw StorageFailure.message("Your data changed since the preview. Review the merge again.")
+            }
             try await flushEdits(expectedEpoch: expected)
             guard expected == sessionEpoch, !restoring, !privacyCover else { throw StorageFailure.stale }
-            apply(try await repository.perform(command, expectedEpoch: expected))
+            let update = try await repository.perform(command, expectedEpoch: expected)
+            apply(update)
             if let warning = await syncRestAlert() { report(StorageFailure.message(warning)) }
             busy = false
-            return true
+            return update
         } catch {
             busy = false
             report(error)
-            return false
+            return nil
         }
+    }
+
+    /// Creates a user exercise and returns its ID once the new snapshot is applied.
+    func createExercise(_ input: ExerciseInput) async -> String? {
+        await performUpdate(.createExercise(input))?.createdExerciseId
+    }
+
+    func mergePreview(sources: [String], target: String) async throws -> PreviewedMerge {
+        let epoch = sessionEpoch
+        try await flushEdits(expectedEpoch: epoch)
+        let preview = try await repository.mergePreview(sources: sources, target: target, expectedEpoch: epoch)
+        return PreviewedMerge(preview: preview, epoch: epoch)
+    }
+
+    func merge(_ previewed: PreviewedMerge) async -> Bool {
+        let preview = previewed.preview
+        let command = EngineCommand.mergeExercises(preview.sourceIds, preview.targetId, preview.fingerprint)
+        guard await performUpdate(command, previewEpoch: previewed.epoch) != nil else { return false }
+        for source in preview.sourceIds { mergeRedirects[source] = preview.targetId }
+        return true
     }
 
     func commitSet(id: String, completed: Bool) async {
