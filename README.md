@@ -152,7 +152,7 @@ memory. This implementation has not received an independent security audit.
 
 ## Incremental scope
 
-Apple Watch, HealthKit, an exercise library, run/race tracking, sync,
+Apple Watch, HealthKit, run/race tracking, sync,
 and web are not implemented yet; [docs/roadmap.md](docs/roadmap.md) orders
 them. Reuse the core for those features; do not assume Apple's storage or UI
 adapters will run in a browser.

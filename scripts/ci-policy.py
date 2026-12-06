@@ -15,6 +15,7 @@ REQUIRED_NATIVE_TESTS = {
     "RookUITests/testExampleWorkoutPersistsAndFinishesIntoHistory()",
     "RookUITests/testEmptyFirstRunHasNoFabricatedHistory()",
     "RookUITests/testInvalidRoutineShowsAnActionableErrorAboveTheEditor()",
+    "RookUITests/testLibraryPickerSearchesAliasesAndLinksAnExercise()",
     "RookUITests/testEditedSetValuesAutosaveBeforeCompletion()",
     "RookUITests/testCaptureRouteMarkersLightDarkAndLargeText()",
     "RookUITests/testInterruptedRestoreAfterMetadataWriteRequiresRetry()",

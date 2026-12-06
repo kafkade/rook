@@ -4,11 +4,14 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
+mod library;
+pub use library::*;
+
 pub const MAX_EXERCISES: usize = 50;
 pub const MAX_SETS: u32 = 100;
 pub const MAX_REST_SECONDS: u32 = 3_600;
 pub const KG_PER_POUND: f64 = 0.453_592_37;
-pub const ARCHIVE_VERSION: u32 = 2;
+pub const ARCHIVE_VERSION: u32 = 3;
 
 #[derive(Debug, Error)]
 #[error("{0}")]
@@ -125,9 +128,14 @@ impl Exercise {
         Ok(exercise)
     }
 
+    /// Validates a user exercise; bundled entries are never stored as records.
     pub fn validate(&self) -> Result<(), ValidationError> {
         validate_id(&self.id)?;
         validate_name(&self.name)?;
+        self.validate_muscles()
+    }
+
+    fn validate_muscles(&self) -> Result<(), ValidationError> {
         let mut muscles = HashSet::new();
         require(
             self.primary_muscles
@@ -214,6 +222,7 @@ pub struct Workout {
 pub struct Archive {
     pub version: u32,
     pub settings: Settings,
+    /// User exercises only; bundled entries resolve from the compiled library.
     pub exercises: Vec<Exercise>,
     pub routines: Vec<Routine>,
     pub workouts: Vec<Workout>,
@@ -285,12 +294,13 @@ fn resolve_exercise(
         }
     }
     // An edited or new name links to an existing active exercise with the same
-    // normalized name; it never renames the previously linked exercise.
+    // normalized name; it never renames the previously linked exercise. User
+    // exercises win over bundled entries so existing history keeps its series.
     let existing = catalog
         .iter()
         .chain(created.iter())
         .filter(|exercise| !exercise.archived && normalized_name(&exercise.name) == wanted)
-        .min_by(|left, right| left.id.cmp(&right.id));
+        .min_by_key(|exercise| (is_library_id(&exercise.id), exercise.id.as_str()));
     if let Some(exercise) = existing {
         return Ok(exercise.id.clone());
     }
@@ -345,7 +355,7 @@ impl Routine {
         let mut ids = HashSet::new();
         for exercise in &self.exercises {
             unique_id(&exercise.id, &mut ids)?;
-            validate_id(&exercise.exercise_id)?;
+            validate_exercise_id(&exercise.exercise_id)?;
             validate_values(exercise.weight_kg, exercise.reps)?;
             validate_rest(exercise.rest_seconds)?;
             require(
@@ -454,7 +464,7 @@ impl Workout {
         for exercise in &self.exercises {
             unique_id(&exercise.id, &mut ids)?;
             unique_id(&exercise.template_id, &mut templates)?;
-            validate_id(&exercise.exercise_id)?;
+            validate_exercise_id(&exercise.exercise_id)?;
             validate_name(&exercise.name)?;
             validate_rest(exercise.rest_seconds)?;
             require(
@@ -484,9 +494,10 @@ impl Archive {
             exercise.validate()?;
             unique_id(&exercise.id, &mut exercise_ids)?;
         }
+        let library = library()?;
         let known = |id: &str| -> Result<(), ValidationError> {
             require(
-                exercise_ids.contains(id),
+                exercise_ids.contains(id) || library.contains(id),
                 "A record refers to a missing exercise.",
             )
         };
@@ -790,6 +801,70 @@ mod tests {
         archive.exercises[0].secondary_muscles = vec![Muscle::Chest];
         assert!(archive.validate().is_err());
         archive.exercises.clear();
+        assert!(archive.validate().is_err());
+    }
+
+    #[test]
+    fn typed_names_link_library_names_but_prefer_user_exercises_and_ignore_aliases() {
+        let catalog = catalog(&[]).expect("catalog");
+        let (routine, created) = Routine::from_draft(
+            None,
+            "Synthetic".into(),
+            vec![
+                draft(None, "barbell BENCH press"),
+                draft(Some("rook:overhead-press"), "Overhead press"),
+                draft(None, "OHP"),
+            ],
+            &catalog,
+        )
+        .expect("routine");
+        assert_eq!(routine.exercises[0].exercise_id, "rook:barbell-bench-press");
+        assert_eq!(routine.exercises[1].exercise_id, "rook:overhead-press");
+        assert_eq!(created.len(), 1, "aliases never link typed names");
+        assert_eq!(routine.exercises[2].exercise_id, created[0].id);
+
+        let mine = Exercise::user("Overhead press").expect("exercise");
+        let with_user = super::catalog(std::slice::from_ref(&mine)).expect("catalog");
+        let (routine, created) = Routine::from_draft(
+            None,
+            "Synthetic".into(),
+            vec![draft(None, "overhead press")],
+            &with_user,
+        )
+        .expect("routine");
+        assert!(created.is_empty());
+        assert_eq!(
+            routine.exercises[0].exercise_id, mine.id,
+            "user exercise wins"
+        );
+    }
+
+    #[test]
+    fn archives_reference_library_exercises_without_storing_them() {
+        let (routine, created) = Routine::from_draft(
+            None,
+            "Synthetic".into(),
+            vec![draft(Some("rook:barbell-back-squat"), "Barbell back squat")],
+            &catalog(&[]).expect("catalog"),
+        )
+        .expect("routine");
+        assert!(created.is_empty());
+        let mut archive = Archive {
+            version: ARCHIVE_VERSION,
+            settings: Settings::default(),
+            exercises: Vec::new(),
+            routines: vec![routine],
+            workouts: Vec::new(),
+        };
+        assert!(archive.validate().is_ok());
+        let bundled = library().expect("library").exercises()[0].to_exercise();
+        archive.exercises.push(bundled);
+        assert!(
+            archive.validate().is_err(),
+            "bundled entries are not records"
+        );
+        archive.exercises.clear();
+        archive.routines[0].exercises[0].exercise_id = "rook:unknown-movement".into();
         assert!(archive.validate().is_err());
     }
 }

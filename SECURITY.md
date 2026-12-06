@@ -10,13 +10,15 @@ protections. This is not an independently audited implementation or a blanket
 `rook-db` uses bundled SQLCipher with vendored OpenSSL, through `rusqlite`.
 Opening requires a 32-byte raw key, verifies SQLCipher is present, and checks
 the existing schema before performing migrations. It never falls back to
-plaintext SQLite. Schema version 3 stores versioned model JSON, an exercise
-catalog, and a local restore-operation receipt inside encrypted pages; these
-are not separate plaintext workout JSON files. Versions 1 and 2 migrate
-transactionally without changing workout records: an interrupted migration
-leaves the earlier schema intact and retries on the next open. Portable
-archives are version 2; version 1 backups still restore and are converted on
-import.
+plaintext SQLite. Schema version 4 stores versioned model JSON, user
+exercises, and a local restore-operation receipt inside encrypted pages; these
+are not separate plaintext workout JSON files. The bundled starter exercise
+library is compiled into the app and is never written to the database or
+backups; records reference its entries by stable `rook:` IDs. Versions 1–3
+migrate transactionally without changing workout records: an interrupted
+migration leaves the earlier schema intact and retries on the next open.
+Portable archives are version 3; version 1 and 2 backups still restore and are
+converted on import.
 
 The iOS app generates the key using `SecRandomCopyBytes` and stores it as a
 Keychain generic password with
@@ -99,8 +101,8 @@ The original is retained until the selected replacement has reopened and its
 records are readable. Cleanup errors are surfaced separately from data success.
 Corrupt metadata and unknown artifacts are preserved, not interpreted as
 deletion authority. Existing-only opening never initializes a missing or empty
-selected store. Downgrading to a binary unaware of schema 3 and the selector
-is unsupported, and older binaries cannot read version 2 archives; keep
+selected store. Downgrading to a binary unaware of schema 4 and the selector
+is unsupported, and older binaries cannot read version 3 archives; keep
 portable backups.
 
 After interruption, rook opens only the selected usable store; it does not

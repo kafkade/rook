@@ -26,10 +26,22 @@ The engine allows one active workout. Completed history contains snapshots
 independent of later routine changes. Exercises form a catalog with one ID
 per movement (ADR 0004): routine entries reference an exercise ID, and workout
 snapshots keep the exercise ID plus the name as performed. Progress series key
-on exercise ID. Until an exercise picker exists, a typed name links to the
-first active exercise with the same case- and whitespace-insensitive name, or
-creates a user exercise; editing a name relinks the entry and never renames
-the exercise. Canonical weights are kilograms; display/edit conversion
+on exercise ID.
+
+The catalog has two sources. The bundled starter library is a versioned data
+file (`crates/rook-core/data/exercises.json`) compiled into `rook-core`, with
+stable `rook:` IDs, aliases, equipment, muscles, and measure type. Entries are
+never removed: a retired entry gains `replaced_by` and stays resolvable, and
+`data/exercise-ids.txt` freezes every shipped ID under test. User exercises
+have UUIDs and live in the encrypted database; backups contain only user
+exercises. Search and filtering run in Rust: every query word must appear in
+the name or one alias, and the muscle filter matches primary muscles.
+
+The routine editor's picker links an entry to a catalog ID. A typed name still
+links to the first active exercise with the same case- and
+whitespace-insensitive name, preferring user exercises over bundled ones, or
+creates a user exercise. Aliases never link typed names. Editing a name
+relinks the entry and never renames the exercise. Canonical weights are kilograms; display/edit conversion
 preserves values rather than resaving rounded display text on completion.
 
 Valid draft inputs debounce-save and explicit actions flush pending edits.
@@ -37,6 +49,11 @@ Incomplete invalid input remains a visible edit, not a fabricated successful
 save. A session epoch rejects stale commands before storage mutation; a monotonic
 sequence orders snapshots within that epoch. Restore quarantines edits until
 replacement or non-replacement is established.
+
+Schema 4 adds no tables: it marks stores whose routines and workouts may
+reference bundled `rook:` IDs, so older binaries refuse them as newer instead
+of failing validation. Archive version 3 does the same for backups; version 2
+archives parse unchanged.
 
 Schema 3 adds the exercise catalog. Its migration runs in one transaction
 through the same pure `migrate_v1` conversion used for version 1 backups: each

@@ -22,6 +22,11 @@
   tinted app icons, wordmark, lockups, and a GitHub social preview.
 - An unsigned native macOS app scaffold, built in CI, for the planned review
   and planning app.
+- A starter library of 166 common strength exercises, built into the app and
+  available offline. Choose from library in the routine editor searches
+  names and aliases and filters by muscle and equipment. The example routine
+  now uses library exercises. Backups are now archive version 3; older
+  backups still restore.
 
 ### Changed
 

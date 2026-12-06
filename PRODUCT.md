@@ -53,7 +53,8 @@ must remain independent of later routine edits.
   stale edits cannot target replacement records.
 - No silent plaintext or new-key fallback on storage errors.
 - A native macOS review and planning app is planned for 1.0 (ADR 0013).
-- A bundled starter exercise library is planned for Alpha. Apple Watch,
+- A bundled starter exercise library with search and muscle/equipment
+  filters ships offline in the app. Apple Watch,
   HealthKit, runs, races, sync, and web support are later roadmap stages
   (`docs/roadmap.md`), not current features.
 - Keep domain logic separate from platform I/O for future extensions.

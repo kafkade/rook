@@ -69,6 +69,14 @@ macro_rules! mirror_enum {
                 }
             }
         }
+
+        impl From<$name> for core::$name {
+            fn from(value: $name) -> Self {
+                match value {
+                    $($name::$variant => Self::$variant),+
+                }
+            }
+        }
     };
 }
 
@@ -116,10 +124,31 @@ pub struct Exercise {
     pub primary_muscles: Vec<Muscle>,
     pub secondary_muscles: Vec<Muscle>,
     pub archived: bool,
+    /// From the bundled starter library rather than created by the user.
+    pub bundled: bool,
 }
 
 impl From<core::Exercise> for Exercise {
     fn from(value: core::Exercise) -> Self {
+        Self {
+            bundled: core::is_library_id(&value.id),
+            id: value.id,
+            name: value.name,
+            measure: value.measure.into(),
+            equipment: value.equipment.map(Into::into),
+            primary_muscles: value.primary_muscles.into_iter().map(Into::into).collect(),
+            secondary_muscles: value
+                .secondary_muscles
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            archived: value.archived,
+        }
+    }
+}
+
+impl From<Exercise> for core::Exercise {
+    fn from(value: Exercise) -> Self {
         Self {
             id: value.id,
             name: value.name,
@@ -282,14 +311,15 @@ fn snapshot(database: &Database) -> Result<Snapshot, RookError> {
             active = Some(workout.into());
         }
     }
+    let catalog = core::catalog(&archive.exercises).map_err(DataError::from)?;
     // Archive validation guarantees every plan resolves to a catalog exercise.
     let mut routines: Vec<Routine> = archive
         .routines
         .into_iter()
-        .map(|routine| Routine::resolve(routine, &archive.exercises))
+        .map(|routine| Routine::resolve(routine, &catalog))
         .collect();
     routines.sort_by_key(|routine| routine.name.to_lowercase());
-    let mut exercises: Vec<Exercise> = archive.exercises.into_iter().map(Into::into).collect();
+    let mut exercises: Vec<Exercise> = catalog.into_iter().map(Into::into).collect();
     exercises.sort_by_key(|exercise| exercise.name.to_lowercase());
     Ok(Snapshot {
         unit: archive.settings.unit.into(),
@@ -565,6 +595,27 @@ impl RookEngine {
 pub fn validate_backup(ciphertext: Vec<u8>, passphrase: String) -> Result<(), RookError> {
     rook_db::decrypt_backup(&ciphertext, passphrase)?;
     Ok(())
+}
+
+/// Searches a snapshot catalog (user and bundled exercises) without storage access.
+#[uniffi::export]
+pub fn search_exercises(
+    exercises: Vec<Exercise>,
+    query: String,
+    muscle: Option<Muscle>,
+    equipment: Option<Equipment>,
+) -> Result<Vec<Exercise>, RookError> {
+    let catalog: Vec<core::Exercise> = exercises.into_iter().map(Into::into).collect();
+    let results = core::search_exercises(
+        &catalog,
+        &query,
+        muscle.map(Into::into),
+        equipment.map(Into::into),
+    )
+    .map_err(|error| RookError::Operation {
+        message: error.to_string(),
+    })?;
+    Ok(results.into_iter().cloned().map(Into::into).collect())
 }
 
 #[uniffi::export]

@@ -23,14 +23,34 @@ final class EngineTests: XCTestCase {
         let shared = try engine.saveRoutine(id: nil, name: "Synthetic second", exercises: [
             ExerciseDraft(id: nil, exerciseId: nil, name: " synthetic PRESS ", sets: 1, reps: 5, weightKg: 20, restSeconds: 0)
         ])
-        let exercise = try XCTUnwrap(shared.exercises.first)
-        XCTAssertEqual(shared.exercises.count, 1)
+        let userExercises = shared.exercises.filter { !$0.bundled }
+        let exercise = try XCTUnwrap(userExercises.first)
+        XCTAssertEqual(userExercises.count, 1)
         XCTAssertEqual(exercise.name, "Synthetic press")
         XCTAssertEqual(exercise.measure, .weightReps)
         XCTAssertNil(exercise.equipment)
         XCTAssertTrue(exercise.primaryMuscles.isEmpty)
         XCTAssertEqual(Set(shared.routines.map { $0.exercises[0].exerciseId }), [exercise.id])
         XCTAssertEqual(routine.exercises.first?.name, "Synthetic press")
+        XCTAssertGreaterThanOrEqual(shared.exercises.filter(\.bundled).count, 150)
+        let found = try searchExercises(
+            exercises: shared.exercises, query: "ohp", muscle: .frontDelts, equipment: .barbell
+        )
+        XCTAssertEqual(found.map(\.id), ["rook:overhead-press"])
+        XCTAssertTrue(try searchExercises(
+            exercises: shared.exercises, query: "synthetic", muscle: nil, equipment: nil
+        ).contains { $0.id == exercise.id && !$0.bundled })
+        let library = try engine.saveRoutine(id: nil, name: "Synthetic library", exercises: [
+            ExerciseDraft(
+                id: nil, exerciseId: "rook:overhead-press", name: "Overhead press",
+                sets: 1, reps: 5, weightKg: 40, restSeconds: 60
+            )
+        ])
+        XCTAssertEqual(library.exercises.filter { !$0.bundled }.count, 1)
+        XCTAssertEqual(
+            library.routines.first { $0.name == "Synthetic library" }?.exercises.first?.exerciseId,
+            "rook:overhead-press"
+        )
         let active = try XCTUnwrap(engine.startWorkout(routineId: routine.id).active)
         XCTAssertEqual(active.exercises.first?.exerciseId, exercise.id)
         let set = try XCTUnwrap(active.exercises.first?.sets.first)
