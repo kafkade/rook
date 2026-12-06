@@ -58,8 +58,10 @@ must remain independent of later routine edits.
   renamed, archived, and merged, with a preview and a backup recommendation
   before merging. Sets can be marked warm-up, working, drop, or failure, with
   optional RPE or RIR and notes on sets, exercises, and workouts; warm-ups
-  are left out of volume and records. Apple Watch,
-  HealthKit, runs, races, sync, and web support are later roadmap stages
+  are left out of volume and records. Exercises are measured as weight ×
+  reps, bodyweight reps with added or assisted load, reps, time, distance, or
+  distance and time, and values read back in the units entered. Apple Watch,
+  HealthKit, tracked runs, races, sync, and web support are later roadmap stages
   (`docs/roadmap.md`), not current features.
 - Keep domain logic separate from platform I/O for future extensions.
 - No telemetry, social feed, or server dependency.

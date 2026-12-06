@@ -7,9 +7,10 @@ use age::secrecy::SecretString;
 use rook_core::{
     ARCHIVE_VERSION, Archive, Effort, Exercise, ExerciseDraft, ExerciseInput,
     MAX_EXERCISE_NOTE_CHARS, MAX_SET_NOTE_CHARS, MAX_SETS, MAX_WORKOUT_NOTE_CHARS, MergePreview,
-    Routine, SetKind, Settings, ValidationError, Workout, WorkoutSet, catalog, clean_note,
-    create_user_exercise, edit_user_exercise, merge_exercises, merge_preview, migrate_v1, new_id,
-    set_user_exercise_archived, v1, validate_id, validate_values,
+    Routine, SetKind, SetPatch, Settings, ValidationError, Workout, WorkoutSet, apply_patch,
+    catalog, clean_note, copy_values, create_user_exercise, edit_user_exercise, fill_entered_units,
+    merge_exercises, merge_preview, migrate_v1, reset_targets_for, set_user_exercise_archived, v1,
+    validate_id,
 };
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -18,10 +19,11 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 pub const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
-/// Schemas 4 and 5 add no tables. Schema 4 records may reference bundled
-/// `rook:` exercise IDs; schema 5 records may carry set kinds, effort, and
-/// notes. Older binaries refuse them as newer instead of failing validation.
-pub const SCHEMA_VERSION: u32 = 5;
+/// Schemas 4–6 add no tables. Schema 4 records may reference bundled `rook:`
+/// exercise IDs; schema 5 records may carry set kinds, effort, and notes;
+/// schema 6 records carry measures and entered units. Older binaries refuse
+/// them as newer instead of failing validation.
+pub const SCHEMA_VERSION: u32 = 6;
 const EXERCISE_CATALOG_SCHEMA: u32 = 3;
 
 /// Wall-clock milliseconds since the Unix epoch, negative for pre-epoch clocks.
@@ -119,6 +121,7 @@ impl Database {
             ));
         }
         let mut database = Self { connection };
+        let mut before_migration_commit = Some(before_migration_commit);
         match schema {
             0 => database.connection.execute_batch(
                 "BEGIN IMMEDIATE;
@@ -138,7 +141,7 @@ impl Database {
                     id INTEGER PRIMARY KEY CHECK(id = 1), operation_id TEXT
                  );
                  INSERT INTO restore_metadata VALUES (1, NULL);
-                 PRAGMA user_version = 5;
+                 PRAGMA user_version = 6;
                  COMMIT;",
             )?,
             1 => {
@@ -151,20 +154,16 @@ impl Database {
                      PRAGMA user_version = 2;
                      COMMIT;",
                 )?;
-                database.migrate_exercise_catalog(before_migration_commit)?;
+                database.migrate_exercise_catalog(before_migration_commit.take())?;
             }
-            2 => database.migrate_exercise_catalog(before_migration_commit)?,
+            2 => database.migrate_exercise_catalog(before_migration_commit.take())?,
             _ => {}
         }
         let schema: u32 = database
             .connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        // Absent kinds read as working sets and absent effort/notes as none, so
-        // schemas 3 and 4 need only the version marker.
         if (EXERCISE_CATALOG_SCHEMA..SCHEMA_VERSION).contains(&schema) {
-            database
-                .connection
-                .pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            database.migrate_entered_units(before_migration_commit.take())?;
         }
         database.restore_receipt()?;
         Ok(database)
@@ -172,7 +171,10 @@ impl Database {
 
     /// Schema 2 to 3: one transaction converts embedded exercises into catalog
     /// records. Interruption before commit leaves the schema 2 store intact.
-    fn migrate_exercise_catalog(&mut self, before_commit: impl FnOnce()) -> Result<(), DataError> {
+    fn migrate_exercise_catalog(
+        &mut self,
+        before_commit: Option<impl FnOnce()>,
+    ) -> Result<(), DataError> {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -192,7 +194,45 @@ impl Database {
             .execute_batch("CREATE TABLE exercises (id TEXT PRIMARY KEY, body TEXT NOT NULL);")?;
         write_records(&transaction, &archive)?;
         transaction.pragma_update(None, "user_version", EXERCISE_CATALOG_SCHEMA)?;
-        before_commit();
+        if let Some(before_commit) = before_commit {
+            before_commit();
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Schemas 3–5 to 6: one transaction records the unit setting as the entered
+    /// unit of every existing weight × reps set (ADR 0005). Records are decoded
+    /// without validation first, since validation requires the units being
+    /// added. Interruption before commit leaves the earlier schema intact.
+    fn migrate_entered_units(
+        &mut self,
+        before_commit: Option<impl FnOnce()>,
+    ) -> Result<(), DataError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let settings_json: String =
+            transaction.query_row("SELECT body FROM settings WHERE id = 1", [], |row| {
+                row.get(0)
+            })?;
+        let mut archive = Archive {
+            version: ARCHIVE_VERSION,
+            settings: serde_json::from_str(&settings_json)?,
+            exercises: read_bodies(&transaction, "SELECT body FROM exercises ORDER BY id")?,
+            routines: read_bodies(&transaction, "SELECT body FROM routines ORDER BY id")?,
+            workouts: read_bodies(
+                &transaction,
+                "SELECT body FROM workouts ORDER BY started_ms DESC, id",
+            )?,
+        };
+        fill_entered_units(&mut archive);
+        archive.validate()?;
+        write_records(&transaction, &archive)?;
+        transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        if let Some(before_commit) = before_commit {
+            before_commit();
+        }
         transaction.commit()?;
         Ok(())
     }
@@ -219,6 +259,29 @@ impl Database {
         read_archive(&self.connection)
     }
 
+    #[cfg(test)]
+    fn archive_unvalidated(&self) -> Archive {
+        let settings: String = self
+            .connection
+            .query_row("SELECT body FROM settings WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .expect("settings");
+        Archive {
+            version: ARCHIVE_VERSION,
+            settings: serde_json::from_str(&settings).expect("settings json"),
+            exercises: read_bodies(&self.connection, "SELECT body FROM exercises ORDER BY id")
+                .expect("exercises"),
+            routines: read_bodies(&self.connection, "SELECT body FROM routines ORDER BY id")
+                .expect("routines"),
+            workouts: read_bodies(
+                &self.connection,
+                "SELECT body FROM workouts ORDER BY started_ms DESC, id",
+            )
+            .expect("workouts"),
+        }
+    }
+
     /// Writes one user exercise after `change` derives it from the stored state
     /// read inside the same write transaction.
     fn write_exercise(
@@ -232,12 +295,25 @@ impl Database {
         let exercise = change(&state)?;
         state.exercises.retain(|item| item.id != exercise.id);
         state.exercises.push(exercise.clone());
+        // A changed measure resets routine targets written for the old one.
+        let before = state.routines.clone();
+        reset_targets_for(&mut state, &exercise.id, exercise.measure);
         state.validate()?;
         transaction.execute(
             "INSERT INTO exercises (id, body) VALUES (?1, ?2)
              ON CONFLICT(id) DO UPDATE SET body = excluded.body",
             params![exercise.id, serde_json::to_string(&exercise)?],
         )?;
+        for routine in state
+            .routines
+            .iter()
+            .filter(|routine| !before.contains(routine))
+        {
+            transaction.execute(
+                "UPDATE routines SET body = ?2 WHERE id = ?1",
+                params![routine.id, serde_json::to_string(routine)?],
+            )?;
+        }
         transaction.commit()?;
         Ok(exercise.id)
     }
@@ -348,7 +424,8 @@ impl Database {
                 }
             }
         }
-        let (routine, created) = Routine::from_draft(id, name, exercises, &full_catalog)?;
+        let (routine, created) =
+            Routine::from_draft(id, name, exercises, &full_catalog, &state.settings)?;
         let transaction = self.connection.transaction()?;
         for exercise in &created {
             transaction.execute(
@@ -392,12 +469,13 @@ impl Database {
             .iter()
             .find(|routine| routine.id == routine_id)
             .ok_or_else(|| DataError::State("The routine no longer exists.".into()))?;
-        let previous = state
-            .workouts
-            .iter()
-            .find(|workout| workout.routine_id == routine_id);
-        let workout =
-            Workout::from_routine(routine, &catalog(&state.exercises)?, now_ms(), previous)?;
+        let workout = Workout::from_routine(
+            routine,
+            &catalog(&state.exercises)?,
+            &state.workouts,
+            &state.settings,
+            now_ms(),
+        )?;
         self.store_workout(&workout)
     }
 
@@ -424,20 +502,19 @@ impl Database {
         Ok(())
     }
 
+    /// Applies entered values (validated for the set's performed measure) and
+    /// optionally completion, which starts rest.
     pub fn update_set(
         &mut self,
         set_id: &str,
-        weight_kg: f64,
-        reps: u32,
+        patch: SetPatch,
         completed: Option<bool>,
     ) -> Result<(), DataError> {
-        validate_values(weight_kg, reps)?;
         let mut workout = self.active()?;
         let mut found = false;
         for exercise in &mut workout.exercises {
             if let Some(set) = exercise.sets.iter_mut().find(|set| set.id == set_id) {
-                set.weight_kg = weight_kg;
-                set.reps = reps;
+                apply_patch(exercise.measure, set, patch)?;
                 if let Some(value) = completed {
                     let newly_completed = value && !set.completed;
                     set.completed = value;
@@ -475,15 +552,9 @@ impl Database {
             .sets
             .last()
             .ok_or_else(|| DataError::State("The exercise has no valid sets.".into()))?;
-        exercise.sets.push(WorkoutSet {
-            id: new_id(),
-            weight_kg: previous.weight_kg,
-            reps: previous.reps,
-            completed: false,
-            kind: previous.kind,
-            effort: None,
-            note: None,
-        });
+        let mut set = WorkoutSet::new(previous.weight_kg, previous.reps, previous.kind);
+        copy_values(previous, &mut set);
+        exercise.sets.push(set);
         self.store_workout(&workout)
     }
 
@@ -547,14 +618,7 @@ impl Database {
     }
 
     pub fn set_completed(&mut self, set_id: &str, completed: bool) -> Result<(), DataError> {
-        let workout = self.active()?;
-        let set = workout
-            .exercises
-            .iter()
-            .flat_map(|exercise| &exercise.sets)
-            .find(|set| set.id == set_id)
-            .ok_or_else(|| DataError::State("The set no longer exists.".into()))?;
-        self.update_set(set_id, set.weight_kg, set.reps, Some(completed))
+        self.update_set(set_id, SetPatch::default(), Some(completed))
     }
 
     pub fn remove_set(&mut self, set_id: &str) -> Result<(), DataError> {
@@ -821,11 +885,13 @@ pub fn parse_archive(plaintext: &[u8]) -> Result<Archive, DataError> {
             migrate_v1(old)
                 .map_err(|_| DataError::Backup("The backup contains invalid records.".into()))?
         }
-        // Versions 3 and 4 only add bundled references and optional set fields,
-        // so versions 2 and 3 parse as is with working sets and no notes.
-        2 | 3 => {
+        // Versions 3–5 add bundled references, optional set fields, measures,
+        // and entered units; older versions read with weight × reps sets entered
+        // in the archive's unit setting (ADR 0005).
+        2..=4 => {
             let mut archive: Archive = serde_json::from_slice(plaintext).map_err(|_| invalid())?;
             archive.version = ARCHIVE_VERSION;
+            fill_entered_units(&mut archive);
             archive
         }
         ARCHIVE_VERSION => serde_json::from_slice(plaintext).map_err(|_| invalid())?,
@@ -884,12 +950,13 @@ pub fn decrypt_backup(ciphertext: &[u8], passphrase: String) -> Result<Archive, 
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
-    use rook_core::ExerciseInput;
+    use rook_core::{ExerciseInput, new_id};
     use std::process::{Command, Stdio};
     use std::time::Instant;
     use tempfile::TempDir;
 
     const KEY: [u8; 32] = [71; 32];
+
     const PHRASE: &str = "synthetic recovery fixture passphrase";
     const RECEIPT: &str = "079eb305-d7d6-4f46-b21d-9b1322b7281c";
 
@@ -907,6 +974,10 @@ mod recovery_tests {
                     reps: 8,
                     weight_kg: 42.5,
                     rest_seconds: 90,
+                    measure: Some(rook_core::MeasureType::WeightReps),
+                    target_seconds: None,
+                    target_distance: None,
+                    distance_unit: None,
                 }],
             )
             .expect("routine");
@@ -932,9 +1003,11 @@ mod recovery_tests {
     /// A synthetic version 1 archive: a routine with two plans, plus history
     /// from a deleted routine whose exercise was renamed between workouts.
     fn legacy_archive() -> v1::Archive {
-        let set = |weight_kg: f64, completed: bool| WorkoutSet {
+        let set = |weight_kg: f64, completed: bool| v1::WorkoutSet {
+            id: new_id(),
+            weight_kg,
+            reps: 8,
             completed,
-            ..WorkoutSet::new(weight_kg, 8, SetKind::Working)
         };
         let press = new_id();
         let row = new_id();
@@ -1117,9 +1190,26 @@ mod recovery_tests {
                 for (exercise, previous) in new.exercises.iter().zip(&old.exercises) {
                     assert_eq!(exercise.exercise_id, previous.template_id);
                     assert_eq!(
-                        (&exercise.id, &exercise.name, &exercise.sets),
-                        (&previous.id, &previous.name, &previous.sets)
+                        (&exercise.id, &exercise.name),
+                        (&previous.id, &previous.name)
                     );
+                    for (set, old) in exercise.sets.iter().zip(&previous.sets) {
+                        assert_eq!(
+                            (&set.id, set.weight_kg, set.reps, set.completed, set.kind),
+                            (
+                                &old.id,
+                                old.weight_kg,
+                                old.reps,
+                                old.completed,
+                                SetKind::Working
+                            )
+                        );
+                        assert_eq!(
+                            set.weight_unit,
+                            Some(legacy.settings.unit),
+                            "unit setting at migration"
+                        );
+                    }
                 }
             }
             migrated.close().map_err(|(_, e)| e).expect("close");
@@ -1237,6 +1327,10 @@ mod recovery_tests {
             reps: 5,
             weight_kg: 60.0,
             rest_seconds: 120,
+            measure: Some(rook_core::MeasureType::WeightReps),
+            target_seconds: None,
+            target_distance: None,
+            distance_unit: None,
         }
     }
 
@@ -1300,6 +1394,7 @@ mod recovery_tests {
     fn exercise_input(name: &str) -> ExerciseInput {
         ExerciseInput {
             name: name.into(),
+            measure: rook_core::MeasureType::WeightReps,
             equipment: None,
             primary_muscles: Vec::new(),
             secondary_muscles: Vec::new(),
@@ -1377,6 +1472,10 @@ mod recovery_tests {
             reps: 8,
             weight_kg: 42.5,
             rest_seconds: 90,
+            measure: Some(rook_core::MeasureType::WeightReps),
+            target_seconds: None,
+            target_distance: None,
+            distance_unit: None,
         };
         store
             .save_routine(
@@ -1553,6 +1652,371 @@ mod recovery_tests {
         assert_eq!(
             parse_archive(&serde_json::to_vec(&json).expect("v3")).expect("v3 parse"),
             expected
+        );
+    }
+
+    /// 0.02 lb in kg; the default serde_json parser reads it one ULP off.
+    const ROUNDING_SENSITIVE_KG: f64 = 0.009_071_847_400_000_001;
+
+    /// A schema 5 store as #19 wrote it: sets without entered units, lb setting.
+    fn schema_five_store(path: &Path) -> Archive {
+        let mut store = fixture(path, "Synthetic schema five");
+        let id = store.archive().expect("archive").workouts[0].exercises[0].sets[0]
+            .id
+            .clone();
+        store.set_completed(&id, true).expect("complete");
+        let bodies: Vec<(String, String)> = {
+            let mut statement = store
+                .connection
+                .prepare("SELECT id, body FROM workouts")
+                .expect("select");
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .expect("rows")
+                .map(|row| row.expect("row"))
+                .collect()
+        };
+        for (id, body) in bodies {
+            let mut json: serde_json::Value = serde_json::from_str(&body).expect("json");
+            for exercise in json["exercises"].as_array_mut().expect("exercises") {
+                for set in exercise["sets"].as_array_mut().expect("sets") {
+                    set.as_object_mut().expect("set").remove("weight_unit");
+                    set["weight_kg"] = serde_json::json!(ROUNDING_SENSITIVE_KG);
+                }
+            }
+            store
+                .connection
+                .execute(
+                    "UPDATE workouts SET body = ?2 WHERE id = ?1",
+                    params![id, json.to_string()],
+                )
+                .expect("strip units");
+        }
+        store
+            .connection
+            .execute(
+                "UPDATE settings SET body = '{\"unit\":\"Lb\",\"rest_alerts\":false}' WHERE id = 1",
+                [],
+            )
+            .expect("lb setting");
+        store
+            .connection
+            .pragma_update(None, "user_version", 5)
+            .expect("schema 5");
+        let expected = {
+            let mut archive = store.archive_unvalidated();
+            fill_entered_units(&mut archive);
+            archive
+        };
+        store.close().map_err(|(_, e)| e).expect("close");
+        expected
+    }
+
+    #[test]
+    fn schema_five_stores_record_the_unit_setting_as_entered_units() {
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("schema5.sqlite");
+        let expected = schema_five_store(&path);
+        let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
+        assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
+        let archive = upgraded.archive().expect("archive");
+        assert_eq!(archive, expected);
+        assert!(
+            archive
+                .workouts
+                .iter()
+                .flat_map(|workout| &workout.exercises)
+                .flat_map(|exercise| &exercise.sets)
+                .all(|set| set.weight_kg.to_bits() == ROUNDING_SENSITIVE_KG.to_bits()),
+            "migration preserves stored values bit for bit"
+        );
+        assert!(
+            archive
+                .workouts
+                .iter()
+                .flat_map(|workout| &workout.exercises)
+                .flat_map(|exercise| &exercise.sets)
+                .all(|set| set.weight_unit == Some(rook_core::WeightUnit::Lb))
+        );
+        assert_eq!(upgraded.restore_receipt().expect("receipt"), None);
+        assert!(
+            archive
+                .workouts
+                .iter()
+                .any(|workout| workout.finished_ms.is_none()),
+            "active kept"
+        );
+    }
+
+    #[test]
+    fn interrupted_unit_migration_leaves_schema_five_readable_and_retries() {
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("legacy.sqlite");
+        let expected = schema_five_store(&path);
+        let mut child = Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", "recovery_tests::migration_worker", "--nocapture"])
+            .env("ROOK_DB_MIGRATION_ROOT", directory.path())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("worker");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !directory.path().join("boundary").exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        child.kill().expect("terminate specific worker");
+        child.wait().expect("reap");
+        assert!(
+            directory.path().join("boundary").exists(),
+            "worker did not reach boundary"
+        );
+        let original = Connection::open(&path).expect("raw reopen");
+        original
+            .pragma_update(None, "key", format!("x'{}'", "47".repeat(32)))
+            .expect("key");
+        assert_eq!(schema_version(&original), 5);
+        let raw: String = original
+            .query_row("SELECT body FROM workouts LIMIT 1", [], |row| row.get(0))
+            .expect("body");
+        assert!(!raw.contains("weight_unit"), "nothing was committed");
+        drop(original);
+        let retried = Database::open_existing(&path, KEY.to_vec()).expect("retry");
+        assert_eq!(retried.archive().expect("archive"), expected);
+    }
+
+    fn draft_for(exercise_id: &str, name: &str, measure: rook_core::MeasureType) -> ExerciseDraft {
+        ExerciseDraft {
+            id: None,
+            exercise_id: Some(exercise_id.into()),
+            name: name.into(),
+            sets: 2,
+            reps: 0,
+            weight_kg: 0.0,
+            rest_seconds: 60,
+            measure: Some(measure),
+            target_seconds: None,
+            target_distance: None,
+            distance_unit: None,
+        }
+    }
+
+    #[test]
+    fn measures_log_tailored_values_and_round_trip_exactly_through_backups() {
+        use rook_core::{DistancePatch, DistanceUnit, LoadPatch, MeasureType, WeightUnit};
+        let directory = TempDir::new().expect("fixture");
+        let mut store =
+            Database::open(&directory.path().join("store.sqlite"), KEY.to_vec()).expect("store");
+        store
+            .save_routine(
+                None,
+                "Synthetic mixed".into(),
+                vec![
+                    ExerciseDraft {
+                        target_seconds: Some(45),
+                        ..draft_for("rook:plank", "Plank", MeasureType::Duration)
+                    },
+                    ExerciseDraft {
+                        reps: 8,
+                        ..draft_for("rook:pull-up", "Pull-up", MeasureType::BodyweightReps)
+                    },
+                    ExerciseDraft {
+                        target_seconds: Some(1_500),
+                        target_distance: Some(3.1),
+                        distance_unit: Some(DistanceUnit::Mi),
+                        ..draft_for("rook:running", "Running", MeasureType::DistanceDuration)
+                    },
+                    // Typed for the wrong measure: replaced by the exercise's defaults.
+                    ExerciseDraft {
+                        reps: 5,
+                        weight_kg: 40.0,
+                        ..draft_for(
+                            "rook:farmers-carry",
+                            "Farmer's carry",
+                            MeasureType::WeightReps,
+                        )
+                    },
+                ],
+            )
+            .expect("routine");
+        let routine = store.archive().expect("archive").routines.remove(0);
+        let carry = &routine.exercises[3];
+        assert_eq!(
+            (carry.measure, carry.reps, carry.distance_unit),
+            (MeasureType::Distance, 0, Some(DistanceUnit::M))
+        );
+        assert!(
+            store
+                .save_routine(
+                    None,
+                    "Synthetic invalid".into(),
+                    vec![ExerciseDraft {
+                        reps: 5,
+                        ..draft_for("rook:plank", "Plank", MeasureType::Duration)
+                    }],
+                )
+                .is_err(),
+            "reps are not a duration target"
+        );
+
+        store.start_workout(&routine.id).expect("start");
+        let workout = store.archive().expect("archive").workouts.remove(0);
+        let (plank, pull, run) = (
+            &workout.exercises[0],
+            &workout.exercises[1],
+            &workout.exercises[2],
+        );
+        assert_eq!(
+            (plank.measure, plank.sets[0].seconds),
+            (MeasureType::Duration, Some(45))
+        );
+        assert_eq!(run.sets[0].distance_unit, Some(DistanceUnit::Mi));
+        assert_eq!(
+            rook_core::display_distance(run.sets[0].distance_m.expect("m"), DistanceUnit::Mi),
+            3.1
+        );
+        let patch = |load, reps| SetPatch {
+            load,
+            reps,
+            ..SetPatch::default()
+        };
+        assert!(
+            store
+                .update_set(&plank.sets[0].id, patch(None, Some(5)), None)
+                .is_err(),
+            "duration rejects reps"
+        );
+        store
+            .update_set(
+                &pull.sets[0].id,
+                patch(
+                    Some(LoadPatch::Set {
+                        value: -20.0,
+                        unit: WeightUnit::Lb,
+                    }),
+                    Some(6),
+                ),
+                Some(true),
+            )
+            .expect("assisted");
+        store
+            .update_set(
+                &run.sets[1].id,
+                SetPatch {
+                    distance: Some(DistancePatch {
+                        value: 5.0,
+                        unit: DistanceUnit::Km,
+                    }),
+                    seconds: Some(1_490),
+                    ..SetPatch::default()
+                },
+                Some(true),
+            )
+            .expect("run");
+        store.add_set(&run.id).expect("add");
+        let logged = store.archive().expect("archive").workouts.remove(0);
+        let pull_set = &logged.exercises[1].sets[0];
+        assert_eq!(
+            (
+                rook_core::display_load(pull_set.weight_kg, WeightUnit::Lb),
+                pull_set.weight_unit
+            ),
+            (-20.0, Some(WeightUnit::Lb))
+        );
+        let added = logged.exercises[2].sets.last().expect("added");
+        assert_eq!(
+            (added.distance_m, added.distance_unit, added.seconds),
+            (Some(5_000.0), Some(DistanceUnit::Km), Some(1_490))
+        );
+        assert_eq!(logged.volume_kg(), 0.0, "no weight × reps work");
+
+        let exported = store.export_backup(PHRASE.into()).expect("export");
+        let restored = Database::create_restored(
+            &directory.path().join("restored.sqlite"),
+            vec![99; 32],
+            exported,
+            PHRASE.into(),
+        )
+        .expect("restore");
+        assert_eq!(
+            restored.archive().expect("archive"),
+            store.archive().expect("archive")
+        );
+    }
+
+    #[test]
+    fn changing_an_exercise_measure_resets_its_routine_targets_and_keeps_history() {
+        use rook_core::MeasureType;
+        let directory = TempDir::new().expect("fixture");
+        let mut store = fixture(&directory.path().join("store.sqlite"), "Synthetic");
+        let id = store.archive().expect("archive").workouts[0].exercises[0].sets[0]
+            .id
+            .clone();
+        store.set_completed(&id, true).expect("complete");
+        store.finish_workout().expect("finish");
+        let before = store.archive().expect("archive");
+        let exercise = before.exercises[0].clone();
+        store
+            .update_exercise(
+                &exercise.id,
+                ExerciseInput {
+                    measure: MeasureType::Duration,
+                    ..exercise_input(&exercise.name)
+                },
+            )
+            .expect("measure change");
+        let after = store.archive().expect("archive");
+        let plan = &after.routines[0].exercises[0];
+        assert_eq!(
+            (
+                plan.measure,
+                plan.reps,
+                plan.weight_kg,
+                plan.target_seconds,
+                plan.sets,
+                plan.rest_seconds
+            ),
+            (MeasureType::Duration, 0, 0.0, Some(60), 2, 90)
+        );
+        assert_eq!(
+            after.workouts, before.workouts,
+            "history keeps its performed measure"
+        );
+        store
+            .start_workout(&after.routines[0].id)
+            .expect("start with new measure");
+        let active = store.archive().expect("archive").workouts.remove(0);
+        assert_eq!(
+            (
+                active.exercises[0].measure,
+                active.exercises[0].sets[0].seconds,
+                active.exercises[0].sets[0].reps
+            ),
+            (MeasureType::Duration, Some(60), 0),
+            "weight × reps history does not prefill a duration set"
+        );
+    }
+
+    #[test]
+    fn version_four_backups_take_entered_units_from_their_own_settings() {
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("schema5.sqlite");
+        let expected = schema_five_store(&path);
+        let mut json = serde_json::to_value(&expected).expect("json");
+        json["version"] = 4.into();
+        for workout in json["workouts"].as_array_mut().expect("workouts") {
+            for exercise in workout["exercises"].as_array_mut().expect("exercises") {
+                for set in exercise["sets"].as_array_mut().expect("sets") {
+                    set.as_object_mut().expect("set").remove("weight_unit");
+                }
+            }
+        }
+        let parsed = parse_archive(&serde_json::to_vec(&json).expect("v4")).expect("v4 parse");
+        assert_eq!(parsed, expected, "lb backup keeps lb on any device");
+        let mut v5 = json.clone();
+        v5["version"] = ARCHIVE_VERSION.into();
+        assert!(
+            parse_archive(&serde_json::to_vec(&v5).expect("v5")).is_err(),
+            "current archives must carry entered units"
         );
     }
 

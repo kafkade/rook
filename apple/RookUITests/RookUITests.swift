@@ -360,6 +360,105 @@ final class RookUITests: XCTestCase {
     }
 
     @MainActor
+    func testTimedAndAssistedSetsUseTailoredRowsAndReadBackAsEntered() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.buttons["create-first-routine"].waitForExistence(timeout: 20))
+        app.buttons["create-first-routine"].tap()
+        let routineName = app.textFields["routine-name"]
+        XCTAssertTrue(routineName.waitForExistence(timeout: 10))
+        routineName.tap()
+        routineName.typeText("Synthetic measures")
+        choose("Plank", id: "rook:plank", row: 0, in: app)
+        app.buttons["Add exercise"].firstMatch.tap()
+        choose("Pull-up", id: "rook:pull-up", row: 1, in: app)
+        app.buttons["save-routine"].tap()
+
+        XCTAssertTrue(app.buttons["start-workout"].waitForExistence(timeout: 10))
+        app.buttons["start-workout"].tap()
+        let time = app.textFields["time-0-0"]
+        XCTAssertTrue(time.waitForExistence(timeout: 10), "Duration sets show a time field")
+        XCTAssertFalse(app.textFields["reps-0-0"].exists, "Duration sets have no reps field")
+        replace(time, with: "1:15")
+        app.toolbars.buttons["Done"].tap()
+        app.buttons["complete-0-0"].tap()
+
+        let sign = app.buttons["load-sign-1-0"]
+        reveal(sign, in: app)
+        XCTAssertTrue(sign.waitForExistence(timeout: 10), "Bodyweight sets offer added or assisted load")
+        sign.tap()
+        replace(app.textFields["weight-1-0"], with: "20")
+        app.toolbars.buttons["Done"].tap()
+        reveal(app.buttons["complete-1-0"], in: app)
+        app.buttons["complete-1-0"].tap()
+        app.buttons["finish-workout"].tap()
+
+        XCTAssertTrue(app.tabBars.buttons["History"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["History"].tap()
+        XCTAssertTrue(app.staticTexts["Synthetic measures"].waitForExistence(timeout: 10))
+        app.staticTexts["Synthetic measures"].tap()
+        let shown = { (text: String) in
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        }
+        XCTAssertTrue(shown("1:15").waitForExistence(timeout: 10), "The time reads back as entered")
+        XCTAssertTrue(shown("−20 kg × 8").exists, "Assisted load reads back as entered")
+    }
+
+    @MainActor
+    func testRenamingATimedRowKeepsTheNewRepTargets() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.buttons["create-first-routine"].waitForExistence(timeout: 20))
+        app.buttons["create-first-routine"].tap()
+        let routineName = app.textFields["routine-name"]
+        XCTAssertTrue(routineName.waitForExistence(timeout: 10))
+        routineName.tap()
+        routineName.typeText("Synthetic rename")
+        choose("Plank", id: "rook:plank", row: 0, in: app)
+        let time = app.textFields["target-time"]
+        replace(time, with: "1:30")
+        let exerciseName = app.textFields["exercise-name"]
+        exerciseName.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -1, dy: 0)).tap()
+        exerciseName.typeText("x" + XCUIKeyboardKey.delete.rawValue)
+        XCTAssertEqual(time.value as? String, "1:30", "Reverting a name edit keeps the targets")
+        replace(exerciseName, with: "Synthetic hold row")
+        let reps = app.textFields["target-reps"]
+        XCTAssertTrue(reps.waitForExistence(timeout: 10), "A typed name is weight × reps")
+        replace(reps, with: "12")
+        app.buttons["save-routine"].tap()
+
+        XCTAssertTrue(app.buttons["start-workout"].waitForExistence(timeout: 10))
+        app.buttons["start-workout"].tap()
+        let logged = app.textFields["reps-0-0"]
+        XCTAssertTrue(logged.waitForExistence(timeout: 10))
+        XCTAssertEqual(logged.value as? String, "12", "The entered target is kept")
+    }
+
+    @MainActor
+    private func choose(_ query: String, id: String, row: Int, in app: XCUIApplication) {
+        // Form rows load lazily; a new row is the last one after scrolling down.
+        if row > 0 { app.swipeUp() }
+        let buttons = app.buttons.matching(identifier: "choose-exercise").allElementsBoundByIndex
+        let button = row > 0 ? buttons.last ?? buttons[0] : buttons[0]
+        reveal(button, in: app)
+        button.tap()
+        searchPicker(app, for: query)
+        let option = app.buttons["exercise-option-\(id)"]
+        XCTAssertTrue(option.waitForExistence(timeout: 10))
+        option.tap()
+    }
+
+    @MainActor
+    private func replace(_ field: XCUIElement, with text: String) {
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        // Narrow trailing-aligned fields put the cursor mid-text unless tapped at the edge.
+        field.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -1, dy: 0)).tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 10) + text)
+    }
+
+    @MainActor
     func testEditedSetValuesAutosaveBeforeCompletion() throws {
         let app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString

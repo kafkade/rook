@@ -50,7 +50,7 @@ ADR 0004):
   bodyweight, band, other. Muscle groups: chest, upper back, lats, lower back,
   traps, front/side/rear delts, biceps, triceps, forearms, abs, obliques,
   glutes, quads, hamstrings, adductors, abductors, calves, neck.
-- Measure type is weight × reps only until #20 adds the other ADR 0005 types.
+- Measure types follow ADR 0005 (#20).
 - Progress series key on exercise ID across routines.
 - Migration never merges equal names automatically; merging is an explicit
   user action (#18).
@@ -92,6 +92,20 @@ On 2026-12-05 the maintainer approved these set-model choices (#19):
   the previous set's kind. Effort and notes are never copied.
 - Notes are limited to 500 (set), 1,000 (exercise), and 2,000 (workout)
   characters, enforced in Rust.
+
+On 2026-12-06 the maintainer approved these measure-type choices (#20):
+
+- Each set stores its entered distance unit (m, km, mi, yd) and weight unit,
+  and reads back as entered.
+- Library bodyweight movements become bodyweight reps (added or assisted
+  load), floor core moves become reps only, and 12 timed and distance
+  entries are added.
+- User exercises may change measure; this resets their routine targets and
+  never rewrites history.
+- Duration and distance sets accept optional added load.
+- Progress charts the natural metric for each measure.
+- The tailored set rows follow the approved sketch, with a smaller completion
+  mark inside the unchanged 44 pt target.
 
 ## Architecture and privacy decisions
 

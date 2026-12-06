@@ -25,6 +25,7 @@ struct UsageMarkers: View {
 extension Exercise {
     var summary: String {
         var parts: [String] = []
+        if measure != .weightReps { parts.append(measure.title) }
         if let equipment { parts.append(equipment.title) }
         if !primaryMuscles.isEmpty { parts.append(primaryMuscles.map(\.title).formatted(.list(type: .and))) }
         return parts.isEmpty ? String(localized: "No details") : parts.joined(separator: " · ")
@@ -288,6 +289,7 @@ struct ExerciseEditor: View {
     var onCreated: (String) -> Void = { _ in }
     @State private var name: String
     @State private var equipment: Equipment?
+    @State private var measure: MeasureType
     @State private var primary: Set<Muscle>
     @State private var secondary: Set<Muscle>
     @State private var merging = false
@@ -298,6 +300,7 @@ struct ExerciseEditor: View {
         self.onCreated = onCreated
         _name = State(initialValue: exercise?.name ?? initialName)
         _equipment = State(initialValue: exercise?.equipment)
+        _measure = State(initialValue: exercise?.measure ?? .weightReps)
         _primary = State(initialValue: Set(exercise?.primaryMuscles ?? []))
         _secondary = State(initialValue: Set(exercise?.secondaryMuscles ?? []))
     }
@@ -318,6 +321,10 @@ struct ExerciseEditor: View {
                     TextField("Exercise name", text: $name)
                         .textInputAutocapitalization(.sentences)
                         .accessibilityIdentifier("exercise-editor-name")
+                    Picker("Measure", selection: $measure) {
+                        ForEach(MeasureType.all, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .accessibilityIdentifier("exercise-measure")
                     Picker("Equipment", selection: $equipment) {
                         Text("None").tag(Equipment?.none)
                         ForEach(Equipment.all, id: \.self) { Text($0.title).tag(Equipment?.some($0)) }
@@ -333,7 +340,7 @@ struct ExerciseEditor: View {
                         LabeledContent("Secondary muscles", value: list(secondary))
                     }
                 } footer: {
-                    Text("Measured as weight × reps. Renaming keeps your history attached; logged sets keep the name you used at the time.")
+                    Text(measureFooter)
                 }
                 .listRowBackground(RookColor.surface)
                 if let current {
@@ -380,9 +387,15 @@ struct ExerciseEditor: View {
         .rookIssueLayer()
     }
 
+    private var measureFooter: String {
+        let base = String(localized: "Renaming keeps your history attached; logged sets keep the name you used at the time.")
+        guard let exercise, measure != exercise.measure else { return base }
+        return String(localized: "Changing the measure resets this exercise's routine targets. Logged sets keep the measure they were recorded with.") + " " + base
+    }
+
     private var input: ExerciseInput {
         ExerciseInput(
-            name: name, equipment: equipment,
+            name: name, measure: measure, equipment: equipment,
             primaryMuscles: Muscle.all.filter(primary.contains),
             secondaryMuscles: Muscle.all.filter(secondary.contains)
         )

@@ -66,20 +66,17 @@ struct ActiveWorkoutView: View {
                                 }
                             }
                             if !typeSize.isAccessibilitySize {
-                                HStack {
+                                HStack(spacing: 8) {
                                     Text("Set").frame(width: 26, alignment: .leading)
                                     Text("Previous").frame(maxWidth: .infinity, alignment: .leading)
-                                    Text(model.unitLabel).frame(width: 68)
-                                    Text("Reps").frame(width: 58)
-                                    Spacer().frame(width: 46)
+                                    ForEach(SetColumns(measure: exercise.measure).fields, id: \.self) { column in
+                                        Text(column.title(unit: model.unitLabel)).frame(width: column.width)
+                                    }
+                                    Spacer().frame(width: 44)
                                 }.font(.caption).foregroundStyle(RookColor.secondary)
                             }
                             ForEach(Array(exercise.sets.enumerated()), id: \.element.id) { index, set in
-                                SetRow(
-                                    set: set, exercise: exercise, index: index,
-                                    previous: previous(for: exercise, index: index),
-                                    position: position
-                                ) { noteTarget = $0 }
+                                SetRow(set: set, exercise: exercise, index: index, position: position) { noteTarget = $0 }
                             }
                             .onDelete { indices in
                                 Task {
@@ -162,16 +159,6 @@ struct ActiveWorkoutView: View {
                 .buttonStyle(.bordered).frame(minHeight: 44)
         }
     }
-
-    private func previous(for exercise: WorkoutExercise, index: Int) -> WorkoutSet? {
-        for workout in model.snapshot?.history ?? [] {
-            if let earlier = workout.exercises.first(where: { $0.templateId == exercise.templateId }),
-               earlier.sets.indices.contains(index), earlier.sets[index].completed {
-                return earlier.sets[index]
-            }
-        }
-        return nil
-    }
 }
 
 private struct NoteLine: View {
@@ -190,20 +177,71 @@ private struct NoteLine: View {
     }
 }
 
+/// The editable columns of a set row for each measure (ADR 0005).
+private struct SetColumns {
+    enum Column: Hashable {
+        case load, signedLoad, optionalLoad, reps, wideReps, time, distance
+
+        var width: CGFloat {
+            switch self {
+            case .load: 68
+            case .signedLoad: 86
+            case .optionalLoad: 60
+            case .reps: 52
+            case .wideReps: 96
+            case .time: 74
+            case .distance: 96
+            }
+        }
+
+        func title(unit: String) -> String {
+            switch self {
+            case .load: unit
+            case .signedLoad: "± \(unit)"
+            case .optionalLoad: "+\(unit)"
+            case .reps, .wideReps: String(localized: "Reps")
+            case .time: String(localized: "Time")
+            case .distance: String(localized: "Distance")
+            }
+        }
+    }
+
+    let fields: [Column]
+
+    init(measure: MeasureType) {
+        fields = switch measure {
+        case .weightReps: [.load, .reps]
+        case .bodyweightReps: [.signedLoad, .reps]
+        case .reps: [.wideReps]
+        case .duration: [.optionalLoad, .time]
+        case .distance: [.optionalLoad, .distance]
+        case .distanceDuration: [.distance, .time]
+        }
+    }
+}
+
 private struct SetRow: View {
     @EnvironmentObject private var model: RookModel
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var scaledMark: CGFloat = 30
     let set: WorkoutSet
     let exercise: WorkoutExercise
     let index: Int
-    let previous: WorkoutSet?
     let position: Int
     let editNote: (NoteTarget) -> Void
-    @State private var weight = ""
-    @State private var reps = ""
+    @State private var fields = SetFields()
     @State private var initialized = false
-    @FocusState private var focused: Field?
-    private enum Field { case weight, reps }
+    @FocusState private var focused: SetColumns.Column?
+
+    private var measure: MeasureType { exercise.measure }
+
+    private var defaultDistanceUnit: DistanceUnit {
+        model.snapshot?.exercises.first { $0.id == exercise.exerciseId }?.defaultDistanceUnit ?? .km
+    }
+
+    private var stored: SetFields {
+        SetFields(set: set, measure: measure, settingsUnit: model.unit, defaultDistanceUnit: defaultDistanceUnit)
+    }
 
     var body: some View {
         Group {
@@ -212,8 +250,12 @@ private struct SetRow: View {
                     HStack { kindMenu; Spacer(); completeButton }
                     if let details = set.details(includingKind: false) { Text(details).foregroundStyle(RookColor.secondary) }
                     Text("Previous: \(previousLabel)").foregroundStyle(RookColor.secondary)
-                    HStack { Text("Weight (\(model.unitLabel))"); weightField }
-                    HStack { Text("Reps"); repsField }
+                    ForEach(SetColumns(measure: measure).fields, id: \.self) { column in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(accessibleTitle(column))
+                            field(column)
+                        }
+                    }
                 }.padding(.vertical, 5)
             } else {
                 HStack(spacing: 8) {
@@ -223,23 +265,22 @@ private struct SetRow: View {
                         if let details = set.details(includingKind: false) { Text(details).font(.caption) }
                     }
                     .foregroundStyle(RookColor.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                    weightField.frame(width: 68)
-                    repsField.frame(width: 58)
+                    ForEach(SetColumns(measure: measure).fields, id: \.self) { column in
+                        field(column).frame(width: column.width)
+                    }
                     completeButton.frame(width: 44)
                 }.padding(.vertical, 3)
             }
         }
         .onAppear {
-            let text = model.text(for: set)
-            weight = text.weight
-            reps = text.reps
+            fields = model.fields(for: set, measure: measure, defaultDistanceUnit: defaultDistanceUnit)
             initialized = true
         }
         .onChange(of: focused) { old, new in
             if old != nil, new == nil { Task { do { try await model.flushEdits() } catch { model.report(error) } } }
         }
-        .onChange(of: set.weightKg) { _, _ in
-            if focused == nil, model.edits[set.id] == nil { weight = RookNumber.editWeight(set.weightKg, unit: model.unit) }
+        .onChange(of: stored) { _, latest in
+            if focused == nil, model.edits[set.id] == nil { fields = latest }
         }
     }
 
@@ -292,33 +333,95 @@ private struct SetRow: View {
     }
 
     private var previousLabel: String {
-        guard let previous else { return "—" }
-        return "\(RookNumber.weight(previous.weightKg, unit: model.unit)) × \(previous.reps)"
+        self.set.previous?.summary(measure, fallbackUnit: model.unit) ?? "—"
     }
 
-    private var weightField: some View {
-        TextField(model.unitLabel, text: Binding(
-            get: { weight },
-            set: { weight = $0; queue() }
-        ))
-            .keyboardType(.decimalPad).focused($focused, equals: .weight)
-            .textFieldStyle(.roundedBorder).multilineTextAlignment(.center)
-            .font(.body.monospacedDigit()).frame(minHeight: 44)
-            .accessibilityLabel("Weight in \(model.unitLabel), \(exercise.name), set \(index + 1)")
-            .accessibilityIdentifier("weight-\(position)-\(index)")
+    private var loadUnitLabel: String { fields.loadUnit.symbol }
+
+    private func accessibleTitle(_ column: SetColumns.Column) -> String {
+        switch column {
+        case .load: String(localized: "Weight (\(loadUnitLabel))")
+        case .signedLoad: String(localized: "Added or assisted load (\(loadUnitLabel))")
+        case .optionalLoad: String(localized: "Added load (\(loadUnitLabel), optional)")
+        case .reps, .wideReps: String(localized: "Reps")
+        case .time: String(localized: "Time (m:ss)")
+        case .distance: String(localized: "Distance (\(fields.distanceUnit.symbol))")
+        }
     }
 
-    private var repsField: some View {
-        TextField("Reps", text: Binding(
-            get: { reps },
-            set: { reps = $0; queue() }
-        ))
-            .keyboardType(.numberPad).focused($focused, equals: .reps)
+    @ViewBuilder
+    private func field(_ column: SetColumns.Column) -> some View {
+        switch column {
+        case .load, .optionalLoad:
+            numberField(
+                column, text: \.load, placeholder: column == .optionalLoad ? "—" : loadUnitLabel,
+                keyboard: .decimalPad, identifier: "weight", suffix: unitSuffix
+            )
+        case .signedLoad:
+            HStack(spacing: 4) {
+                Button(fields.assisted ? "−" : "+") {
+                    fields.assisted.toggle()
+                    queue()
+                }
+                .font(.body.bold().monospacedDigit())
+                .frame(minWidth: 22, minHeight: 44)
+                .accessibilityLabel(fields.assisted ? "Assisted load" : "Added load")
+                .accessibilityHint("Switches between added and assisted load")
+                .accessibilityIdentifier("load-sign-\(position)-\(index)")
+                numberField(column, text: \.load, placeholder: "0", keyboard: .decimalPad, identifier: "weight", suffix: unitSuffix)
+            }
+        case .reps, .wideReps:
+            numberField(column, text: \.reps, placeholder: String(localized: "Reps"), keyboard: .numberPad, identifier: "reps", suffix: nil)
+        case .time:
+            numberField(column, text: \.time, placeholder: "0:00", keyboard: .numbersAndPunctuation, identifier: "time", suffix: nil)
+        case .distance:
+            HStack(spacing: 4) {
+                numberField(column, text: \.distance, placeholder: "0", keyboard: .decimalPad, identifier: "distance", suffix: nil)
+                Menu {
+                    Picker("Distance unit", selection: Binding(
+                        get: { fields.distanceUnit },
+                        set: { fields.distanceUnit = $0; queue() }
+                    )) {
+                        ForEach(DistanceUnit.all, id: \.self) { Text($0.symbol).tag($0) }
+                    }
+                } label: {
+                    Text(fields.distanceUnit.symbol).font(.caption.bold())
+                        .frame(minWidth: 26, minHeight: 44)
+                }
+                .accessibilityLabel("Distance unit, \(fields.distanceUnit.symbol)")
+                .accessibilityIdentifier("distance-unit-\(position)-\(index)")
+            }
+        }
+    }
+
+    /// The entered unit, shown only when it differs from the unit setting.
+    private var unitSuffix: String? {
+        fields.loadUnit == model.unit ? nil : fields.loadUnit.symbol
+    }
+
+    private func numberField(
+        _ column: SetColumns.Column, text: WritableKeyPath<SetFields, String>, placeholder: String,
+        keyboard: UIKeyboardType, identifier: String, suffix: String?
+    ) -> some View {
+        HStack(spacing: 2) {
+            TextField(placeholder, text: Binding(
+                get: { fields[keyPath: text] },
+                set: { fields[keyPath: text] = $0; queue() }
+            ))
+            .keyboardType(keyboard).focused($focused, equals: column)
             .textFieldStyle(.roundedBorder).multilineTextAlignment(.center)
             .font(.body.monospacedDigit()).frame(minHeight: 44)
-            .accessibilityLabel("Repetitions, \(exercise.name), set \(index + 1)")
-            .accessibilityIdentifier("reps-\(position)-\(index)")
+            .accessibilityLabel("\(accessibleTitle(column)), \(exercise.name), set \(index + 1)")
+            .accessibilityIdentifier("\(identifier)-\(position)-\(index)")
+            if let suffix {
+                Text(suffix).font(.caption2).foregroundStyle(RookColor.secondary)
+            }
+        }
     }
+
+    /// A smaller visible mark inside the 44 pt hit target; it grows with
+    /// Dynamic Type up to the target size.
+    private var markSize: CGFloat { min(scaledMark, 44) }
 
     private var completeButton: some View {
         Button {
@@ -327,13 +430,19 @@ private struct SetRow: View {
                 await model.commitSet(id: set.id, completed: !set.completed)
             }
         } label: {
-            Image(systemName: set.completed ? "checkmark" : "circle")
-                .frame(minWidth: 24, minHeight: 28)
+            ZStack {
+                Circle().fill(set.completed ? RookColor.accent : RookColor.track)
+                if set.completed {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: markSize * 0.45, weight: .bold))
+                        .foregroundStyle(RookColor.onAccent)
+                }
+            }
+            .frame(width: markSize, height: markSize)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.borderedProminent)
-        .tint(set.completed ? RookColor.accent : RookColor.track)
-        .foregroundStyle(set.completed ? RookColor.onAccent : Color.primary)
-        .frame(minWidth: 44, minHeight: 44)
+        .buttonStyle(.plain)
         .accessibilityLabel("\(set.completed ? "Unmark" : "Complete") \(exercise.name), set \(index + 1)")
         .accessibilityValue(set.completed ? "Completed" : "Not completed")
         .accessibilityIdentifier("complete-\(position)-\(index)")
@@ -341,6 +450,6 @@ private struct SetRow: View {
 
     private func queue() {
         guard initialized else { return }
-        model.queueEdit(SetEdit(id: set.id, weight: weight, reps: reps, unit: model.unit))
+        model.queueEdit(SetEdit(id: set.id, measure: measure, fields: fields, baseline: stored))
     }
 }

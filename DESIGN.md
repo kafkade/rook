@@ -144,7 +144,7 @@ Depth comes from canvas/surface contrast, native list grouping, and system prese
 
 ## Shapes
 
-SwiftUI owns button corners, rounded-border text fields, list rows, segmented pickers, steppers, menus, and alerts. There is no app-defined radius scale. Completion uses SF Symbols `circle` and `checkmark`; per-exercise completion uses native linear `ProgressView`. Keep these recognizable native forms rather than replacing them with decorative rings or bespoke control silhouettes.
+SwiftUI owns button corners, rounded-border text fields, list rows, segmented pickers, steppers, menus, and alerts. There is no app-defined radius scale. Completion uses a filled circle and the SF Symbol `checkmark`; per-exercise completion uses native linear `ProgressView`. Keep these recognizable native forms rather than replacing them with decorative rings or bespoke control silhouettes.
 
 ## Components
 
@@ -168,13 +168,15 @@ Four native tabs—Routines, History, Progress, Settings—each contain a `Navig
 
 ### Route progress and completion
 
-The active-workout summary shows elapsed time, completed/total sets, and one native progress indicator per exercise, with exercise/count accessibility labels. A set's incomplete button uses track tint and system primary foreground; completion switches to accent/on-accent and a checkmark. Labels and accessibility values identify the state without relying on color alone. Completion commits the set and starts rest; the rest block offers +30 sec and Skip.
+The active-workout summary shows elapsed time, completed/total sets, and one native progress indicator per exercise, with exercise/count accessibility labels. A set's completion mark is a 30 pt circle that scales with Dynamic Type up to 44 pt, inside an unchanged 44 pt hit target: incomplete is a plain track-tinted circle; complete fills accent with an on-accent checkmark sized to the circle. Labels and accessibility values identify the state without relying on color alone. Completion commits the set and starts rest; the rest block offers +30 sec and Skip.
 
-The inline active-workout chart is deferred. Separate Progress remains a native Swift Charts view with a native exercise picker, segmented measure picker, accent-colored line/circle marks for top weight or bars for repetitions, and recorded-value rows. History, empty states, and charts use stored completed work, not fabricated history.
+The inline active-workout chart is deferred. Separate Progress remains a native Swift Charts view with a native exercise picker, segmented measure picker, accent-colored line/circle marks for the measure's natural metrics (top weight or total reps; best set or added load; best set or total reps; longest time; distance; distance or the longest effort's time) or bars for totals, and recorded-value rows. History, empty states, and charts use stored completed work, not fabricated history.
 
 ### Set markers, effort, and notes
 
 In the active workout the set number is a menu: one tap opens the native choices for set type (Warm-up, Working, Drop set, Failure), effort when the Effort setting is RPE or RIR (or a value was already recorded), and the set note. Working sets keep their ordinal among working sets; other kinds show W, D, or F in the accent color, with the kind spelled out for VoiceOver and at accessibility sizes. Effort and a "Note" marker sit under the previous value in caption secondary text. Workout and exercise notes open the same sheet editor, which shows a character count against the Rust limit; exercise notes use a 44 pt header button and appear as a footnote row when present. History shows kind, effort, and notes under each completed set.
+
+Set rows are tailored to the exercise's measure, keeping the Set and Previous columns and the completion mark: weight × reps shows unit and Reps; bodyweight reps shows a ± toggle for added or assisted load beside the load field; reps only shows one Reps field; duration shows optional +load and a Time field (m:ss); distance shows optional +load and a distance field with a unit menu (m, km, mi, yd); distance × time shows distance and Time. Column headers name the unit when it is fixed. Previous values and History read back in the entered units.
 
 ### Exercise management and usage markers
 

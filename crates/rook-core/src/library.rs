@@ -12,8 +12,8 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 use crate::{
-    Equipment, Exercise, MeasureType, Muscle, ValidationError, normalized_name, require,
-    validate_id, validate_name,
+    DistanceUnit, Equipment, Exercise, MeasureType, Muscle, ValidationError, normalized_name,
+    require, validate_id, validate_name,
 };
 
 pub const LIBRARY_VERSION: u32 = 1;
@@ -34,6 +34,9 @@ pub struct LibraryExercise {
     pub secondary_muscles: Vec<Muscle>,
     #[serde(default)]
     pub replaced_by: Option<String>,
+    /// The distance unit new sets start in when nothing was logged yet.
+    #[serde(default)]
+    pub distance_unit: Option<DistanceUnit>,
 }
 
 impl LibraryExercise {
@@ -85,6 +88,14 @@ pub fn library() -> Result<&'static Library, ValidationError> {
         .get_or_init(|| parse_library(LIBRARY_JSON).map_err(|error| error.0))
         .as_ref()
         .map_err(|message| ValidationError(message.clone()))
+}
+
+/// The library's default distance unit for an exercise, if it has one.
+pub fn distance_hint(id: &str) -> Option<DistanceUnit> {
+    library()
+        .ok()
+        .and_then(|library| library.get(id))
+        .and_then(|exercise| exercise.distance_unit)
 }
 
 pub fn is_library_id(id: &str) -> bool {

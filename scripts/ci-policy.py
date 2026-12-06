@@ -19,6 +19,8 @@ REQUIRED_NATIVE_TESTS = {
     "RookUITests/testCustomExercisesAreCreatedMergedAndArchivedWithHistoryKept()",
     "RookUITests/testMergingFromAnOpenRoutineEditorKeepsItsEntryLinked()",
     "RookUITests/testSetKindEffortAndNotesAreRecordedWhileLogging()",
+    "RookUITests/testTimedAndAssistedSetsUseTailoredRowsAndReadBackAsEntered()",
+    "RookUITests/testRenamingATimedRowKeepsTheNewRepTargets()",
     "RookUITests/testEditedSetValuesAutosaveBeforeCompletion()",
     "RookUITests/testCaptureRouteMarkersLightDarkAndLargeText()",
     "RookUITests/testInterruptedRestoreAfterMetadataWriteRequiresRetry()",
@@ -43,6 +45,7 @@ REQUIRED_NATIVE_TESTS = {
     "RecoveryTests/testStaleEpochCannotMutateRestoredSameIDSet()",
     "RecoveryTests/testCorruptMetadataRecoveryPreservesUnknownArtifacts()",
     "RecoveryTests/testCoveredCompletionClearsEditsButDefersSuccess()",
+    "RecoveryTests/testRevertTypedDuringInFlightWriteStillSaves()",
 }
 
 

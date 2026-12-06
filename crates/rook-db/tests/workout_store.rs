@@ -5,6 +5,17 @@ use std::path::Path;
 use age::secrecy::SecretString;
 use rook_core::{Archive, ExerciseDraft, Settings, WeightUnit};
 use rook_db::Database;
+
+fn kg(value: f64, reps: u32) -> rook_core::SetPatch {
+    rook_core::SetPatch {
+        reps: Some(reps),
+        load: Some(rook_core::LoadPatch::Set {
+            value,
+            unit: WeightUnit::Kg,
+        }),
+        ..Default::default()
+    }
+}
 use tempfile::TempDir;
 
 const PASSPHRASE: &str = "synthetic backup phrase for tests";
@@ -27,6 +38,10 @@ fn routine(database: &mut Database) -> String {
                 reps: 8,
                 weight_kg: 60.0,
                 rest_seconds: 90,
+                measure: Some(rook_core::MeasureType::WeightReps),
+                target_seconds: None,
+                target_distance: None,
+                distance_unit: None,
             }],
         )
         .expect("synthetic routine must save");
@@ -88,9 +103,9 @@ fn invalid_key_length_and_values_do_not_create_successful_records() {
     store.start_workout(&routine_id).expect("start workout");
     let before = store.archive().expect("archive");
     let id = before.workouts[0].exercises[0].sets[0].id.clone();
-    assert!(store.update_set(&id, f64::NAN, 8, Some(true)).is_err());
-    assert!(store.update_set(&id, -1.0, 8, Some(true)).is_err());
-    assert!(store.update_set(&id, 60.0, 0, Some(true)).is_err());
+    assert!(store.update_set(&id, kg(f64::NAN, 8), Some(true)).is_err());
+    assert!(store.update_set(&id, kg(-1.0, 8), Some(true)).is_err());
+    assert!(store.update_set(&id, kg(60.0, 0), Some(true)).is_err());
     assert_eq!(store.archive().expect("archive"), before);
 }
 
@@ -106,7 +121,7 @@ fn full_workout_loop_preserves_drafts_rest_deadlines_and_historical_snapshots() 
     let original = store.archive().expect("archive");
     let first = original.workouts[0].exercises[0].sets[0].id.clone();
     store
-        .update_set(&first, 62.5, 9, Some(true))
+        .update_set(&first, kg(62.5, 9), Some(true))
         .expect("complete set");
     let after_set = store.archive().expect("archive");
     assert!(after_set.workouts[0].rest_end_ms.is_some());
@@ -140,6 +155,10 @@ fn full_workout_loop_preserves_drafts_rest_deadlines_and_historical_snapshots() 
                 reps: 12,
                 weight_kg: 30.0,
                 rest_seconds: 0,
+                measure: Some(rook_core::MeasureType::WeightReps),
+                target_seconds: None,
+                target_distance: None,
+                distance_unit: None,
             }],
         )
         .expect("edit routine");
@@ -152,8 +171,10 @@ fn full_workout_loop_preserves_drafts_rest_deadlines_and_historical_snapshots() 
         .into_iter()
         .find(|workout| workout.finished_ms.is_none())
         .expect("active workout");
-    assert_eq!(active.exercises[0].sets[0].weight_kg, 62.5);
-    assert_eq!(active.exercises[0].sets[0].reps, 9);
+    // The renamed entry links a different exercise in the same slot, so the
+    // old exercise's sets do not prefill it; the plan's targets do.
+    assert_eq!(active.exercises[0].sets[0].weight_kg, 30.0);
+    assert_eq!(active.exercises[0].sets[0].reps, 12);
     store.delete_routine(&routine_id).expect("delete template");
     assert_eq!(store.archive().expect("archive").workouts.len(), 2);
 }
@@ -167,7 +188,9 @@ fn encrypted_backup_restores_on_a_replacement_device_with_a_different_database_k
     let set = original.archive().expect("archive").workouts[0].exercises[0].sets[0]
         .id
         .clone();
-    original.update_set(&set, 60.0, 8, Some(true)).expect("set");
+    original
+        .update_set(&set, kg(60.0, 8), Some(true))
+        .expect("set");
     original
         .update_settings(Settings {
             unit: WeightUnit::Lb,
@@ -284,6 +307,10 @@ fn routines_share_exercises_by_name_and_history_keeps_performed_names() {
         reps: 5,
         weight_kg: 20.0,
         rest_seconds: 0,
+        measure: Some(rook_core::MeasureType::WeightReps),
+        target_seconds: None,
+        target_distance: None,
+        distance_unit: None,
     };
     store
         .save_routine(
@@ -306,7 +333,9 @@ fn routines_share_exercises_by_name_and_history_keeps_performed_names() {
     let set = store.archive().expect("archive").workouts[0].exercises[0].sets[0]
         .id
         .clone();
-    store.update_set(&set, 60.0, 8, Some(true)).expect("set");
+    store
+        .update_set(&set, kg(60.0, 8), Some(true))
+        .expect("set");
     store.finish_workout().expect("finish");
     let plan = store
         .archive()

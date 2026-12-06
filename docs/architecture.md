@@ -77,6 +77,21 @@ notes are not copied), and Add set copies the previous set's kind. Schema 5
 and archive version 4 add no tables: absent fields read as working sets
 without effort or notes, and default values are not written.
 
+Exercises have one measure type (ADR 0005): weight × reps, bodyweight reps
+(signed added or assisted load), reps only, duration, distance, or distance ×
+time. Duration and distance accept optional added load. `rook-core/src/measure.rs`
+owns the validation matrix, set patches, rounding, and duration parsing; Swift
+only formats and sends changed fields. Values are canonical (kg, m, s) with
+the entered weight or distance unit per set (m, km, mi, yd), so sets read back
+as entered. Each routine entry records the measure its targets were written
+for; when an exercise's measure changes (an edit or a merge), its routine
+targets reset to that measure's defaults while sets and rest are kept. History
+is never rewritten. Volume counts only weight × reps; Progress charts the
+natural metric per measure, keyed by exercise and measure. Prefill and the
+Previous column use the last finished workout's completed set at the same
+slot, exercise, measure, and index. Schema 6 and archive version 5 add the
+entered units; earlier stores and archives fill them from their settings.
+
 Schema 4 adds no tables: it marks stores whose routines and workouts may
 reference bundled `rook:` IDs, so older binaries refuse them as newer instead
 of failing validation. Archive version 3 does the same for backups; version 2

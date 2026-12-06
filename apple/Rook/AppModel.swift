@@ -16,20 +16,13 @@ struct PreviewedMerge: Identifiable {
     var id: String { preview.fingerprint }
 }
 
-struct SetEdit: Equatable {
-    let id: String
-    let weight: String
-    let reps: String
-    let unit: WeightUnit
-}
-
 enum RookNumber {
     static func parse(_ text: String) throws -> Double {
         let decimal = Locale.current.decimalSeparator ?? "."
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: decimal, with: ".")
         guard let value = Double(cleaned), value.isFinite else {
-            throw StorageFailure.message("Enter a valid weight.")
+            throw StorageFailure.message("Enter a valid number.")
         }
         return value
     }
@@ -45,15 +38,6 @@ enum RookNumber {
         do {
             return try displayWeight(weightKg: kg, unit: unit)
                 .formatted(.number.grouping(.never).precision(.fractionLength(0...2)))
-        } catch {
-            return "Invalid weight"
-        }
-    }
-
-    static func editWeight(_ kg: Double, unit: WeightUnit) -> String {
-        do {
-            return String(try displayWeight(weightKg: kg, unit: unit))
-                .replacingOccurrences(of: ".", with: Locale.current.decimalSeparator ?? ".")
         } catch {
             return "Invalid weight"
         }
@@ -99,6 +83,7 @@ final class RookModel: ObservableObject {
     private var pendingCompletion: StoreUpdate?
     private var latestSequence: UInt64 = 0
     private var draftTask: Task<Void, Never>?
+    private var flushTail: Task<Void, Never>?
     private var scheduledRest: Int64?
     private var scheduledAlerts = false
     private var restTask: Task<String?, Never>?
@@ -221,37 +206,63 @@ final class RookModel: ObservableObject {
             report(StorageFailure.stale)
             return
         }
-        edits[edit.id] = edit
+        // A pending draft's baseline is the last saved state; the row's may predate a write in flight.
+        let baseline = edits[edit.id]?.baseline ?? edit.baseline
+        edits[edit.id] = SetEdit(id: edit.id, measure: edit.measure, fields: edit.fields, baseline: baseline)
         draftTask?.cancel()
         draftTask = Task {
             do { try await Task.sleep(for: .milliseconds(350)) }
             catch is CancellationError { return }
             catch { report(error) ; return }
-            // Partial keyboard input stays visible until it is a valid committed value.
-            guard (try? RookNumber.parse(edit.weight)) != nil,
-                  (try? RookNumber.reps(edit.reps)) != nil else { return }
-            do { try await flushEdits() }
+            // Partial keyboard input stays visible as a draft; valid rows still save.
+            do { try await flushEdits(validOnly: true) }
             catch { report(error) }
         }
     }
 
-    func text(for set: WorkoutSet) -> (weight: String, reps: String) {
-        if let edit = edits[set.id] { return (edit.weight, edit.reps) }
-        return (RookNumber.editWeight(set.weightKg, unit: unit), String(set.reps))
+    /// The text a set row edits: a pending draft, or the stored values as entered.
+    func fields(for set: WorkoutSet, measure: MeasureType, defaultDistanceUnit: DistanceUnit) -> SetFields {
+        edits[set.id]?.fields
+            ?? SetFields(set: set, measure: measure, settingsUnit: unit, defaultDistanceUnit: defaultDistanceUnit)
     }
 
-    func flushEdits(expectedEpoch: UInt64? = nil) async throws {
+    /// Saves pending drafts. Explicit flushes surface invalid drafts as errors;
+    /// debounced autosave (`validOnly`) leaves them in place. Flushes run one at
+    /// a time so a draft is never patched against a value still being written.
+    func flushEdits(expectedEpoch: UInt64? = nil, validOnly: Bool = false) async throws {
+        let previous = flushTail
+        let flush = Task { @MainActor in
+            await previous?.value
+            try await self.flushPending(expectedEpoch: expectedEpoch, validOnly: validOnly)
+        }
+        flushTail = Task { _ = await flush.result }
+        try await flush.value
+    }
+
+    private func flushPending(expectedEpoch: UInt64?, validOnly: Bool) async throws {
         let expected = expectedEpoch ?? sessionEpoch
         let generation = editGeneration
         guard !restoring, !recoveryUncertain, expected == sessionEpoch else { throw StorageFailure.stale }
-        let pending = Array(edits.values)
-        for edit in pending {
+        for id in Array(edits.keys) {
             guard generation == editGeneration, expected == sessionEpoch, !restoring else { throw StorageFailure.stale }
-            let weight = try RookNumber.parse(edit.weight)
-            let reps = try RookNumber.reps(edit.reps)
-            let update = try await repository.perform(.updateSet(edit.id, weight, edit.unit, reps, nil), expectedEpoch: expected)
+            guard let edit = edits[id] else { continue }
+            if validOnly, !edit.isValid { continue }
+            let patch = try edit.patch()
+            let update: StoreUpdate
+            do {
+                update = try await repository.perform(.updateSet(id, patch, nil), expectedEpoch: expected)
+            } catch RookError.Operation where validOnly {
+                // Rust rejected the values (for example a zero distance); keep the draft.
+                continue
+            }
             guard generation == editGeneration, expected == sessionEpoch, !restoring else { throw StorageFailure.stale }
-            if edits[edit.id] == edit { edits.removeValue(forKey: edit.id) }
+            if let newer = edits[id], newer != edit {
+                // Typed while this write was in flight: compare later changes with
+                // what was just saved, so returning to an earlier value still saves.
+                edits[id] = SetEdit(id: id, measure: newer.measure, fields: newer.fields, baseline: edit.fields)
+            } else {
+                edits.removeValue(forKey: id)
+            }
             apply(update)
         }
     }
