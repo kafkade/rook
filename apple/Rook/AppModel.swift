@@ -262,9 +262,18 @@ final class RookModel: ObservableObject {
 
     func addExample() async {
         let exercises = [
-            ExerciseDraft(id: nil, exerciseId: nil, name: "Bench press", sets: 3, reps: 8, weightKg: 0, restSeconds: 90),
-            ExerciseDraft(id: nil, exerciseId: nil, name: "Seated row", sets: 3, reps: 10, weightKg: 0, restSeconds: 90),
-            ExerciseDraft(id: nil, exerciseId: nil, name: "Overhead press", sets: 3, reps: 8, weightKg: 0, restSeconds: 90)
+            ExerciseDraft(
+                id: nil, exerciseId: "rook:barbell-bench-press", name: "Barbell bench press",
+                sets: 3, reps: 8, weightKg: 0, restSeconds: 90
+            ),
+            ExerciseDraft(
+                id: nil, exerciseId: "rook:seated-cable-row", name: "Seated cable row",
+                sets: 3, reps: 10, weightKg: 0, restSeconds: 90
+            ),
+            ExerciseDraft(
+                id: nil, exerciseId: "rook:overhead-press", name: "Overhead press",
+                sets: 3, reps: 8, weightKg: 0, restSeconds: 90
+            )
         ]
         _ = await perform(.saveRoutine(nil, "Upper body", exercises))
     }

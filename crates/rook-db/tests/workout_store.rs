@@ -228,7 +228,7 @@ fn unsupported_or_invalid_backup_is_rejected_before_replacement_or_file_creation
     store.start_workout(&id).expect("start");
     let before = store.archive().expect("archive");
     let mut invalid = before.clone();
-    invalid.version = 3;
+    invalid.version = rook_core::ARCHIVE_VERSION + 1;
     let ciphertext = encrypted_archive(&invalid);
     assert!(
         store
@@ -238,7 +238,7 @@ fn unsupported_or_invalid_backup_is_rejected_before_replacement_or_file_creation
     let path = directory.path().join("should-not-exist.sqlite");
     assert!(Database::create_restored(&path, vec![1; 32], ciphertext, PASSPHRASE.into()).is_err());
     assert!(!path.exists());
-    invalid.version = 2;
+    invalid.version = rook_core::ARCHIVE_VERSION;
     invalid.workouts.push(invalid.workouts[0].clone());
     assert!(
         store

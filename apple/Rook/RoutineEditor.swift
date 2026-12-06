@@ -22,6 +22,7 @@ struct RoutineEditor: View {
     @State private var name: String
     @State private var exercises: [ExerciseForm]
     @State private var saveError: String?
+    @State private var picking: ExerciseForm.ID?
 
     init(routine: Routine?, unit: WeightUnit) {
         self.routine = routine
@@ -48,6 +49,10 @@ struct RoutineEditor: View {
                 Section {
                     TextField("Exercise name", text: $exercise.name)
                         .textInputAutocapitalization(.sentences)
+                        .accessibilityIdentifier("exercise-name")
+                    Button("Choose from library", systemImage: "books.vertical") { picking = exercise.id }
+                        .accessibilityHint("Search the starter library and your exercises")
+                        .accessibilityIdentifier("choose-exercise")
                     Stepper("Sets: \(exercise.sets)", value: $exercise.sets, in: 1...100)
                     HStack {
                         Text("Target reps")
@@ -95,6 +100,13 @@ struct RoutineEditor: View {
             }
         }
         .interactiveDismissDisabled(model.busy)
+        .sheet(isPresented: Binding(get: { picking != nil }, set: { if !$0 { picking = nil } })) {
+            ExercisePicker(catalog: model.snapshot?.exercises ?? []) { selected in
+                guard let index = exercises.firstIndex(where: { $0.id == picking }) else { return }
+                exercises[index].exerciseID = selected.id
+                exercises[index].name = selected.name
+            }
+        }
         .alert("Routine not saved", isPresented: Binding(
             get: { saveError != nil }, set: { if !$0 { saveError = nil } }
         )) { Button("OK") { saveError = nil } } message: { Text(saveError ?? "") }

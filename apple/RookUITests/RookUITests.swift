@@ -119,6 +119,32 @@ final class RookUITests: XCTestCase {
     }
 
     @MainActor
+    func testLibraryPickerSearchesAliasesAndLinksAnExercise() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.buttons["create-first-routine"].waitForExistence(timeout: 20))
+        app.buttons["create-first-routine"].tap()
+        let name = app.textFields["routine-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        name.tap()
+        name.typeText("Synthetic library")
+        app.buttons["choose-exercise"].firstMatch.tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText("OHP")
+        let option = app.buttons["exercise-option-rook:overhead-press"]
+        XCTAssertTrue(option.waitForExistence(timeout: 10))
+        option.tap()
+        let exercise = app.textFields["exercise-name"].firstMatch
+        XCTAssertTrue(exercise.waitForExistence(timeout: 10))
+        XCTAssertEqual(exercise.value as? String, "Overhead press")
+        app.buttons["save-routine"].tap()
+        XCTAssertTrue(app.staticTexts["Synthetic library"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
     func testEditedSetValuesAutosaveBeforeCompletion() throws {
         let app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString

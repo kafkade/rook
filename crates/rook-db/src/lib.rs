@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use age::secrecy::SecretString;
 use rook_core::{
     ARCHIVE_VERSION, Archive, ExerciseDraft, MAX_SETS, Routine, Settings, ValidationError, Workout,
-    WorkoutSet, migrate_v1, new_id, v1, validate_id, validate_values,
+    WorkoutSet, catalog, migrate_v1, new_id, v1, validate_id, validate_values,
 };
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -15,7 +15,10 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 pub const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
-pub const SCHEMA_VERSION: u32 = 3;
+/// Schema 4 adds no tables: routines and workouts may reference bundled
+/// `rook:` exercise IDs, which schema 3 binaries cannot resolve.
+pub const SCHEMA_VERSION: u32 = 4;
+const EXERCISE_CATALOG_SCHEMA: u32 = 3;
 
 /// Wall-clock milliseconds since the Unix epoch, negative for pre-epoch clocks.
 fn now_ms() -> i64 {
@@ -131,7 +134,7 @@ impl Database {
                     id INTEGER PRIMARY KEY CHECK(id = 1), operation_id TEXT
                  );
                  INSERT INTO restore_metadata VALUES (1, NULL);
-                 PRAGMA user_version = 3;
+                 PRAGMA user_version = 4;
                  COMMIT;",
             )?,
             1 => {
@@ -148,6 +151,14 @@ impl Database {
             }
             2 => database.migrate_exercise_catalog(before_migration_commit)?,
             _ => {}
+        }
+        let schema: u32 = database
+            .connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if schema == EXERCISE_CATALOG_SCHEMA {
+            database
+                .connection
+                .pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         database.restore_receipt()?;
         Ok(database)
@@ -174,7 +185,7 @@ impl Database {
         transaction
             .execute_batch("CREATE TABLE exercises (id TEXT PRIMARY KEY, body TEXT NOT NULL);")?;
         write_records(&transaction, &archive)?;
-        transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        transaction.pragma_update(None, "user_version", EXERCISE_CATALOG_SCHEMA)?;
         before_commit();
         transaction.commit()?;
         Ok(())
@@ -248,7 +259,8 @@ impl Database {
                 "New routines must use new exercise identifiers.".into(),
             ));
         }
-        let (routine, created) = Routine::from_draft(id, name, exercises, &state.exercises)?;
+        let (routine, created) =
+            Routine::from_draft(id, name, exercises, &catalog(&state.exercises)?)?;
         let transaction = self.connection.transaction()?;
         for exercise in &created {
             transaction.execute(
@@ -296,7 +308,8 @@ impl Database {
             .workouts
             .iter()
             .find(|workout| workout.routine_id == routine_id);
-        let workout = Workout::from_routine(routine, &state.exercises, now_ms(), previous)?;
+        let workout =
+            Workout::from_routine(routine, &catalog(&state.exercises)?, now_ms(), previous)?;
         self.store_workout(&workout)
     }
 
@@ -638,6 +651,12 @@ pub fn parse_archive(plaintext: &[u8]) -> Result<Archive, DataError> {
             let old: v1::Archive = serde_json::from_slice(plaintext).map_err(|_| invalid())?;
             migrate_v1(old)
                 .map_err(|_| DataError::Backup("The backup contains invalid records.".into()))?
+        }
+        // Version 3 only adds bundled `rook:` references, so version 2 parses as is.
+        2 => {
+            let mut archive: Archive = serde_json::from_slice(plaintext).map_err(|_| invalid())?;
+            archive.version = ARCHIVE_VERSION;
+            archive
         }
         ARCHIVE_VERSION => serde_json::from_slice(plaintext).map_err(|_| invalid())?,
         _ => {
@@ -1003,7 +1022,7 @@ mod recovery_tests {
     }
 
     #[test]
-    fn version_one_backups_restore_deterministically_and_version_two_round_trips() {
+    fn version_one_backups_restore_deterministically_and_current_version_round_trips() {
         let directory = TempDir::new().expect("fixture");
         let legacy = legacy_archive();
         let encryptor = age::Encryptor::with_user_passphrase(SecretString::from(PHRASE.to_owned()));
@@ -1025,8 +1044,8 @@ mod recovery_tests {
             expected
         );
 
-        let exported = store.export_backup(PHRASE.into()).expect("v2 export");
-        let decrypted = decrypt_backup(&exported, PHRASE.into()).expect("v2 decrypt");
+        let exported = store.export_backup(PHRASE.into()).expect("export");
+        let decrypted = decrypt_backup(&exported, PHRASE.into()).expect("decrypt");
         assert_eq!(decrypted.version, ARCHIVE_VERSION);
         assert_eq!(decrypted, expected);
         let replacement = Database::create_restored(
@@ -1035,8 +1054,113 @@ mod recovery_tests {
             exported,
             PHRASE.into(),
         )
-        .expect("v2 restore");
+        .expect("current restore");
         assert_eq!(replacement.archive().expect("archive"), expected);
+    }
+
+    fn library_draft(exercise_id: Option<&str>, name: &str) -> ExerciseDraft {
+        ExerciseDraft {
+            id: None,
+            exercise_id: exercise_id.map(str::to_owned),
+            name: name.into(),
+            sets: 2,
+            reps: 5,
+            weight_kg: 60.0,
+            rest_seconds: 120,
+        }
+    }
+
+    #[test]
+    fn library_references_persist_without_storing_bundled_records_and_round_trip() {
+        let directory = TempDir::new().expect("fixture");
+        let mut store =
+            Database::open(&directory.path().join("store.sqlite"), KEY.to_vec()).expect("store");
+        store
+            .save_routine(
+                None,
+                "Synthetic library".into(),
+                vec![
+                    library_draft(Some("rook:barbell-bench-press"), "Barbell bench press"),
+                    library_draft(None, "front SQUAT"),
+                    library_draft(None, "Synthetic sled"),
+                ],
+            )
+            .expect("routine");
+        let archive = store.archive().expect("archive");
+        assert_eq!(archive.exercises.len(), 1, "only user exercises are stored");
+        assert_eq!(archive.exercises[0].name, "Synthetic sled");
+        let ids: Vec<_> = archive.routines[0]
+            .exercises
+            .iter()
+            .map(|plan| plan.exercise_id.as_str())
+            .collect();
+        assert_eq!(ids[..2], ["rook:barbell-bench-press", "rook:front-squat"]);
+        store
+            .start_workout(&archive.routines[0].id)
+            .expect("workout");
+        let workout = store.archive().expect("archive").workouts.remove(0);
+        assert_eq!(
+            (
+                workout.exercises[0].exercise_id.as_str(),
+                workout.exercises[0].name.as_str()
+            ),
+            ("rook:barbell-bench-press", "Barbell bench press")
+        );
+        let unknown = store.save_routine(
+            None,
+            "Synthetic unknown".into(),
+            vec![library_draft(Some("rook:not-a-movement"), "Not a movement")],
+        );
+        assert!(unknown.is_err());
+
+        let exported = store.export_backup(PHRASE.into()).expect("export");
+        let replacement = Database::create_restored(
+            &directory.path().join("replacement.sqlite"),
+            vec![99; 32],
+            exported,
+            PHRASE.into(),
+        )
+        .expect("restore");
+        assert_eq!(
+            replacement.archive().expect("archive"),
+            store.archive().expect("archive")
+        );
+    }
+
+    #[test]
+    fn schema_three_stores_and_version_two_archives_upgrade_while_newer_ones_are_refused() {
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("schema3.sqlite");
+        let store = fixture(&path, "Synthetic schema three");
+        let expected = store.archive().expect("archive");
+        store
+            .connection
+            .pragma_update(None, "user_version", 3)
+            .expect("schema 3");
+        store.close().map_err(|(_, e)| e).expect("close");
+        let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
+        assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
+        assert_eq!(upgraded.archive().expect("archive"), expected);
+
+        let mut json = serde_json::to_value(&expected).expect("json");
+        json["version"] = 2.into();
+        let parsed = parse_archive(&serde_json::to_vec(&json).expect("v2")).expect("v2 parse");
+        assert_eq!(parsed, expected);
+        json["version"] = (ARCHIVE_VERSION + 1).into();
+        assert!(matches!(
+            parse_archive(&serde_json::to_vec(&json).expect("newer")),
+            Err(DataError::Backup(_))
+        ));
+
+        upgraded
+            .connection
+            .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .expect("newer schema");
+        upgraded.close().map_err(|(_, e)| e).expect("close");
+        assert!(matches!(
+            Database::open_existing(&path, KEY.to_vec()),
+            Err(DataError::ExistingStore(_))
+        ));
     }
 
     #[test]

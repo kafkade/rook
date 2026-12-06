@@ -17,8 +17,9 @@ account, server, telemetry, or sync prerequisite.
 Current slice: manually defined routines; kg/lb set/repetition logging; rest
 deadlines; resumable active workouts; immutable historical snapshots; basic
 separate Progress; encrypted backup and confirmed replacement restore; the
-lowercase rook brand and app icons; and an exercise catalog that gives each
-movement one identity across routines and history.
+lowercase rook brand and app icons; an exercise catalog that gives each
+movement one identity across routines and history; and a bundled starter
+library of 166 exercises with a searchable, filterable picker.
 The first run is empty, with an optional structure-only example routine.
 
 Route markers is the approved native direction: adaptive navy/slate and amber,
@@ -53,6 +54,17 @@ ADR 0004):
 - Progress series key on exercise ID across routines.
 - Migration never merges equal names automatically; merging is an explicit
   user action (#18).
+
+On 2026-12-05 the maintainer approved these starter-library choices (#17):
+
+- Store schema 4 and archive version 3 mark records that may reference bundled
+  `rook:` IDs, so older binaries refuse them as newer.
+- Typed names link by exact normalized name only, preferring user exercises
+  over bundled ones; aliases serve picker search and later import.
+- Bodyweight-rep movements ship as weight × reps (weight is added load) until
+  #20 moves them to bodyweight reps; timed and distance movements ship with
+  #20.
+- The picker lives in the routine editor; there is no separate library screen.
 
 ## Architecture and privacy decisions
 
