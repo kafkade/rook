@@ -32,6 +32,28 @@ private actor TestRestNotifications: RestNotifications {
     func release() { continuation?.resume(); continuation = nil }
 }
 
+/// Holds one repository write until released, so a test can type while it is in flight.
+private final class WriteGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private let held = DispatchSemaphore(value: 0)
+    private var armed = false
+    private var reached = false
+
+    var entered: Bool { lock.withLock { reached } }
+    func arm() { lock.withLock { armed = true } }
+    func release() { held.signal() }
+
+    func pass() {
+        let wait = lock.withLock { () -> Bool in
+            guard armed else { return false }
+            armed = false
+            reached = true
+            return true
+        }
+        if wait { held.wait() }
+    }
+}
+
 @MainActor
 final class RecoveryTests: XCTestCase {
     private let phrase = "synthetic native recovery passphrase"
@@ -70,7 +92,7 @@ final class RecoveryTests: XCTestCase {
         ]).routines.first)
         let active = try XCTUnwrap(engine.startWorkout(routineId: routine.id).active)
         let set = try XCTUnwrap(active.exercises.first?.sets.first)
-        _ = try engine.updateSet(setId: set.id, weight: 25, unit: .kg, reps: 9, completed: true)
+        _ = try engine.updateSet(setId: set.id, patch: .weight(25, unit: .kg, reps: 9), completed: true)
         _ = try engine.finishWorkout()
         let resumed = try XCTUnwrap(engine.startWorkout(routineId: routine.id).active)
         let resumedSet = try XCTUnwrap(resumed.exercises.first?.sets.first)
@@ -295,7 +317,7 @@ final class RecoveryTests: XCTestCase {
         let outcome = try await fixture.repository.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch)
         guard case .restored = outcome else { return XCTFail("Restore failed") }
         do {
-            _ = try await fixture.repository.perform(.updateSet(set.id, 999, .kg, 99, nil), expectedEpoch: 0)
+            _ = try await fixture.repository.perform(.updateSet(set.id, .weight(999, unit: .kg, reps: 99), nil), expectedEpoch: 0)
             XCTFail("Stale command wrote to a restored set")
         } catch StorageFailure.stale {}
         try assertMatches(fixture, data)
@@ -319,6 +341,37 @@ final class RecoveryTests: XCTestCase {
         try assertMatches(fixture, data)
     }
 
+    func testRevertTypedDuringInFlightWriteStillSaves() async throws {
+        let gate = WriteGate()
+        let fixture = try await fixture { name in
+            if name == "perform.beforeWrite" { gate.pass() }
+        }
+        let model = RookModel(repository: fixture.repository)
+        await model.open()
+        await model.addExample()
+        let routine = try XCTUnwrap(model.snapshot?.routines.first)
+        let started = await model.perform(.startWorkout(routine.id))
+        XCTAssertTrue(started)
+        let set = try XCTUnwrap(model.snapshot?.active?.exercises.first?.sets.first)
+        let stored = SetFields(set: set, measure: .weightReps, settingsUnit: .kg, defaultDistanceUnit: .km)
+        var raised = stored
+        raised.reps = String(set.reps + 2)
+
+        gate.arm()
+        model.queueEdit(SetEdit(id: set.id, measure: .weightReps, fields: raised, baseline: stored))
+        let first = Task { try await model.flushEdits() }
+        for _ in 0..<250 where !gate.entered { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(gate.entered, "The first write is in flight")
+        // Back to the original value while the first write is still being saved.
+        model.queueEdit(SetEdit(id: set.id, measure: .weightReps, fields: stored, baseline: stored))
+        gate.release()
+        try await first.value
+        try await model.flushEdits()
+
+        XCTAssertTrue(model.edits.isEmpty)
+        XCTAssertEqual(model.snapshot?.active?.exercises.first?.sets.first?.reps, set.reps)
+    }
+
     func testCoveredCompletionClearsEditsButDefersSuccess() async throws {
         let fixture = try await fixture()
         let model = RookModel(repository: fixture.repository)
@@ -328,7 +381,7 @@ final class RecoveryTests: XCTestCase {
         let started = await model.perform(.startWorkout(routine.id))
         XCTAssertTrue(started)
         let set = try XCTUnwrap(model.snapshot?.active?.exercises.first?.sets.first)
-        model.queueEdit(SetEdit(id: set.id, weight: "-", reps: "8", unit: .kg))
+        model.queueEdit(SetEdit.weight(id: set.id, weight: "-", reps: "8", unit: .kg))
         let data = try backup(fixture)
         let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
         let outcome = try await fixture.repository.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch)

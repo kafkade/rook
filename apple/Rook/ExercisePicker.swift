@@ -199,6 +199,7 @@ struct ExercisePicker: View {
 
     private func detail(_ exercise: Exercise) -> String {
         var parts: [String] = []
+        if exercise.measure != .weightReps { parts.append(exercise.measure.title) }
         if let equipment = exercise.equipment { parts.append(equipment.title) }
         if !exercise.primaryMuscles.isEmpty {
             parts.append(exercise.primaryMuscles.map(\.title).formatted(.list(type: .and)))

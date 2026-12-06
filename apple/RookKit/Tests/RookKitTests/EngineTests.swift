@@ -17,11 +17,11 @@ final class EngineTests: XCTestCase {
         )
         let plan = ExerciseDraft(
             id: nil, exerciseId: nil, name: "Synthetic press", sets: 3, reps: 8,
-            weightKg: 60, restSeconds: 90
+            weightKg: 60, restSeconds: 90, measure: .weightReps, targetSeconds: nil, targetDistance: nil, distanceUnit: nil
         )
         let routine = try XCTUnwrap(engine.saveRoutine(id: nil, name: "Synthetic routine", exercises: [plan]).routines.first)
         let shared = try engine.saveRoutine(id: nil, name: "Synthetic second", exercises: [
-            ExerciseDraft(id: nil, exerciseId: nil, name: " synthetic PRESS ", sets: 1, reps: 5, weightKg: 20, restSeconds: 0)
+            ExerciseDraft(id: nil, exerciseId: nil, name: " synthetic PRESS ", sets: 1, reps: 5, weightKg: 20, restSeconds: 0, measure: .weightReps, targetSeconds: nil, targetDistance: nil, distanceUnit: nil)
         ])
         let userExercises = shared.exercises.filter { !$0.bundled }
         let exercise = try XCTUnwrap(userExercises.first)
@@ -37,13 +37,17 @@ final class EngineTests: XCTestCase {
             exercises: shared.exercises, query: "ohp", muscle: .frontDelts, equipment: .barbell
         )
         XCTAssertEqual(found.map(\.id), ["rook:overhead-press"])
+        let carry = try searchExercises(
+            exercises: shared.exercises, query: "farmer's carry", muscle: nil, equipment: nil
+        ).first { $0.id == "rook:farmers-carry" }
+        XCTAssertEqual(carry?.defaultDistanceUnit, .m, "Search keeps the library's distance unit")
         XCTAssertTrue(try searchExercises(
             exercises: shared.exercises, query: "synthetic", muscle: nil, equipment: nil
         ).contains { $0.id == exercise.id && !$0.bundled })
         let library = try engine.saveRoutine(id: nil, name: "Synthetic library", exercises: [
             ExerciseDraft(
                 id: nil, exerciseId: "rook:overhead-press", name: "Overhead press",
-                sets: 1, reps: 5, weightKg: 40, restSeconds: 60
+                sets: 1, reps: 5, weightKg: 40, restSeconds: 60, measure: .weightReps, targetSeconds: nil, targetDistance: nil, distanceUnit: nil
             )
         ])
         XCTAssertEqual(library.exercises.filter { !$0.bundled }.count, 1)
@@ -52,14 +56,14 @@ final class EngineTests: XCTestCase {
             "rook:overhead-press"
         )
         let created = try engine.createExercise(input: ExerciseInput(
-            name: "Synthetic sled", equipment: .other, primaryMuscles: [.quads], secondaryMuscles: [.glutes]
+            name: "Synthetic sled", measure: .weightReps, equipment: .other, primaryMuscles: [.quads], secondaryMuscles: [.glutes]
         ))
         XCTAssertEqual(created.snapshot.exercises.first { $0.id == created.exerciseId }?.equipment, .other)
         XCTAssertThrowsError(try engine.createExercise(input: ExerciseInput(
-            name: " synthetic SLED ", equipment: nil, primaryMuscles: [], secondaryMuscles: []
+            name: " synthetic SLED ", measure: .weightReps, equipment: nil, primaryMuscles: [], secondaryMuscles: []
         )))
         XCTAssertThrowsError(try engine.updateExercise(id: "rook:overhead-press", input: ExerciseInput(
-            name: "Mine", equipment: nil, primaryMuscles: [], secondaryMuscles: []
+            name: "Mine", measure: .weightReps, equipment: nil, primaryMuscles: [], secondaryMuscles: []
         )))
         let archived = try engine.setExerciseArchived(id: created.exerciseId, archived: true)
         XCTAssertEqual(archived.exercises.first { $0.id == created.exerciseId }?.archived, true)
@@ -89,8 +93,17 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(noted.active?.exercises.first?.note, "Synthetic cue")
         XCTAssertEqual(noted.active?.note, "Synthetic session")
         _ = try engine.setSetKind(setId: set.id, kind: .working)
-        let logged = try engine.updateSet(setId: set.id, weight: 135, unit: .lb, reps: 8, completed: true)
+        let logged = try engine.updateSet(setId: set.id, patch: SetPatch(reps: 8, seconds: nil, load: .set(value: 135, unit: .lb), distance: nil), completed: true)
         XCTAssertEqual(logged.active?.completedSets, 1)
+        let loggedSet = try XCTUnwrap(logged.active?.exercises.first?.sets.first)
+        XCTAssertEqual(loggedSet.weightUnit, .lb)
+        XCTAssertEqual(displayLoad(weightKg: loggedSet.weightKg, unit: .lb), 135, "entered units read back exactly")
+        XCTAssertEqual(try parseDuration(text: "1:30"), 90)
+        XCTAssertEqual(formatDuration(seconds: 3900), "1:05:00")
+        XCTAssertThrowsError(try parseDuration(text: "1:75"))
+        XCTAssertThrowsError(try engine.updateSet(
+            setId: set.id, patch: SetPatch(reps: nil, seconds: 60, load: nil, distance: nil), completed: nil
+        ), "weight × reps sets reject time")
         XCTAssertEqual(logged.usage.first { $0.exerciseId == exercise.id }?.inActiveWorkout, true)
         XCTAssertNotNil(logged.active?.restEndMs)
         let backup = try engine.exportBackup(passphrase: "synthetic binding backup phrase")

@@ -120,7 +120,7 @@ enum EngineCommand: Sendable {
     case saveRoutine(String?, String, [ExerciseDraft])
     case deleteRoutine(String)
     case startWorkout(String)
-    case updateSet(String, Double, WeightUnit, UInt32, Bool?)
+    case updateSet(String, SetPatch, Bool?)
     case addSet(String)
     case setCompleted(String, Bool)
     case removeSet(String)
@@ -391,6 +391,7 @@ actor RookRepository {
         guard let engine else {
             throw StorageFailure.message("rook is locked. Unlock the device and reopen the app.")
         }
+        try checkpoint("perform.beforeWrite")
         let snapshot: Snapshot
         var createdExerciseId: String?
         switch command {
@@ -398,8 +399,8 @@ actor RookRepository {
             snapshot = try engine.saveRoutine(id: id, name: name, exercises: exercises)
         case .deleteRoutine(let id): snapshot = try engine.deleteRoutine(id: id)
         case .startWorkout(let id): snapshot = try engine.startWorkout(routineId: id)
-        case .updateSet(let id, let weight, let unit, let reps, let completed):
-            snapshot = try engine.updateSet(setId: id, weight: weight, unit: unit, reps: reps, completed: completed)
+        case .updateSet(let id, let patch, let completed):
+            snapshot = try engine.updateSet(setId: id, patch: patch, completed: completed)
         case .addSet(let id): snapshot = try engine.addSet(exerciseId: id)
         case .setCompleted(let id, let completed): snapshot = try engine.setCompleted(setId: id, completed: completed)
         case .removeSet(let id): snapshot = try engine.removeSet(setId: id)
