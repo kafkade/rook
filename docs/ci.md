@@ -145,8 +145,10 @@ bash scripts/build-apple.sh simulator
 ```
 
 `check-apple.sh` copies the brand app icons, regenerates bindings/project, runs the host Swift
-transport test, compiles the unsigned iPhone and macOS (`RookMac`) targets, and runs the entire native
-UI and app-hosted recovery suite. It checks both a no-skips result summary and
+transport test, compiles the unsigned iPhone (Release) and macOS (`RookMac`) targets, and runs the entire native
+UI and app-hosted recovery suite. It fails if the Release iPhone binary contains
+the debug-only `ROOK_TEST`, `ROOK_FIXTURE`, or `ROOK_RESTORE_TEST` controls or
+the `RookRecoveryTestBoundary` notification. It checks both a no-skips result summary and
 the exact required workout/recovery test identities, so additional old UI
 tests cannot conceal a missing recovery target. It also checks the host archive/dylib deployment metadata against
 RookKit's macOS 14 floor. It selects exactly one available simulator before doing the work.
@@ -176,6 +178,32 @@ report finalization; ordinary results and screenshot attachments remain.
 The known keyboard-edit invalid-frame warning is not fixed or suppressed by
 this CI work. UI tests use isolated UUID-scoped stores. Compilation/test passes
 do not establish hardware, VoiceOver, or independently audited security.
+
+### Differences between local and hosted runs
+
+A local pass on a newer Xcode does not guarantee one on CI's pinned Xcode 26.6:
+
+- **Type-check time.** Xcode 26.6 rejected a large SwiftUI view builder ("unable
+  to type-check this expression in reasonable time", PR #117) that Xcode 27
+  compiled quickly. Before pushing SwiftUI changes, build with
+  `OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -warn-long-expression-type-checking=150'`
+  and split any view builder it reports into smaller functions.
+- **Per-test allowance.** Hosted runners are slower, and every failed XCTest wait
+  triggers debug capture, which cost about 13 seconds on CI. A UI test that took
+  112 seconds on one run exceeded the 120-second allowance on the next (PR #118).
+  Wait for any of several expected states with one predicate rather than
+  looping over failing waits; keep setup off the path under test. Don't raise
+  the allowance.
+- **Seeded fixtures.** A UI test that only needs data present launches with
+  `ROOK_FIXTURE=<name>` beside its `ROOK_TEST_ID`. A new isolated store is then
+  seeded through the Rust engine before the UI appears; the synthetic fixtures
+  are in `apple/Rook/TestFixtures.swift` and are compiled into Debug only. Tests
+  that cover a setup flow (creating routines or exercises) keep using the UI.
+  UI tests wait with `appears(within:)` and `disappears(within:)`, which poll
+  every 0.2 seconds; `waitForExistence` first checks after a full second even
+  when the element is already present.
+- **Shared simulator.** Other projects' UI tests on the same simulator cause
+  unrelated failures; pass a dedicated simulator with `SIMULATOR_UDID`.
 
 ## Required check and skips
 

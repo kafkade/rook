@@ -299,6 +299,11 @@ actor RookRepository {
             try DeviceKey.save(key, account: context.account)
             opened = try RookEngine(path: path.path, key: key)
             try files.protect(path)
+            #if DEBUG
+            if testID != nil, let fixture = ProcessInfo.processInfo.environment["ROOK_FIXTURE"] {
+                try TestFixture.seed(named: fixture, into: opened)
+            }
+            #endif
         } else {
             opened = try openSelected(reference)
         }

@@ -20,9 +20,17 @@ xcrun vtool -show-build target/release/librook_ffi.dylib \
 swift test --package-path apple/RookKit \
   --scratch-path "$ROOT/target/ci-swift" \
   -Xlinker -L -Xlinker "$ROOT/target/apple-ffi/macos" --quiet
-xcodebuild -project apple/Rook.xcodeproj -scheme Rook \
+xcodebuild -project apple/Rook.xcodeproj -scheme Rook -configuration Release \
   -destination 'generic/platform=iOS' -derivedDataPath target/ci-device \
   build CODE_SIGNING_ALLOWED=NO -quiet
+# Debug-only test controls (isolated stores, fixtures, restore boundaries) must
+# not be compiled into Release.
+RELEASE_BINARY=target/ci-device/Build/Products/Release-iphoneos/Rook.app/Rook
+[[ -s "$RELEASE_BINARY" ]] || { printf 'Missing Release binary %s\n' "$RELEASE_BINARY" >&2; exit 1; }
+if grep -a -q -E 'ROOK_(TEST|FIXTURE|RESTORE_TEST)|RookRecoveryTestBoundary' "$RELEASE_BINARY"; then
+  printf 'The Release binary contains debug-only test controls.\n' >&2
+  exit 1
+fi
 xcodebuild -project apple/Rook.xcodeproj -scheme RookMac \
   -destination 'generic/platform=macOS' -derivedDataPath target/ci-mac \
   build CODE_SIGNING_ALLOWED=NO -quiet

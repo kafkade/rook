@@ -51,15 +51,15 @@ final class RookUITests: XCTestCase {
         app.launchEnvironment["ROOK_RESTORE_TEST_BOUNDARY"] = boundary
         app.launchEnvironment["ROOK_RESTORE_TEST_MODE"] = transaction ? "transaction" : "generation"
         app.launch()
-        XCTAssertTrue(app.staticTexts["recovery-test-boundary"].waitForExistence(timeout: 20), "Boundary was not reached: \(boundary)")
+        XCTAssertTrue(app.staticTexts["recovery-test-boundary"].appears(within: 20), "Boundary was not reached: \(boundary)")
         app.terminate()
         app.launchEnvironment.removeValue(forKey: "ROOK_RESTORE_TEST_RUN")
         app.launchEnvironment.removeValue(forKey: "ROOK_RESTORE_TEST_BOUNDARY")
         app.launch()
         if committed {
-            XCTAssertTrue(app.staticTexts["Synthetic restored"].waitForExistence(timeout: 20), "Committed store did not reopen at \(boundary)")
+            XCTAssertTrue(app.staticTexts["Synthetic restored"].appears(within: 20), "Committed store did not reopen at \(boundary)")
         } else {
-            XCTAssertTrue(app.buttons["Restore a backup"].waitForExistence(timeout: 20), "Interrupted recovery did not require retry at \(boundary)")
+            XCTAssertTrue(app.buttons["Restore a backup"].appears(within: 20), "Interrupted recovery did not require retry at \(boundary)")
             XCTAssertFalse(app.buttons["add-example"].exists, "Recovery silently initialized an empty store")
         }
         app.terminate()
@@ -71,26 +71,26 @@ final class RookUITests: XCTestCase {
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
         app.launch()
         let example = app.buttons["add-example"]
-        XCTAssertTrue(example.waitForExistence(timeout: 20))
+        XCTAssertTrue(example.appears(within: 20))
         example.tap()
         let start = app.buttons["start-workout"]
-        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        XCTAssertTrue(start.appears(within: 10))
         start.tap()
         let complete = app.buttons["complete-0-0"]
-        XCTAssertTrue(complete.waitForExistence(timeout: 10))
+        XCTAssertTrue(complete.appears(within: 10))
         complete.tap()
-        XCTAssertTrue(app.staticTexts["rest-clock"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["rest-clock"].appears(within: 10))
         app.terminate()
         app.launch()
         let resume = app.buttons["resume-workout"]
-        XCTAssertTrue(resume.waitForExistence(timeout: 20))
+        XCTAssertTrue(resume.appears(within: 20))
         resume.tap()
-        XCTAssertTrue(app.buttons["complete-0-0"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["complete-0-0"].appears(within: 10))
         XCTAssertEqual(app.buttons["complete-0-0"].value as? String, "Completed")
         app.buttons["finish-workout"].tap()
-        XCTAssertTrue(app.tabBars.buttons["History"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.tabBars.buttons["History"].appears(within: 10))
         app.tabBars.buttons["History"].tap()
-        XCTAssertTrue(app.staticTexts["Upper body"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Upper body"].appears(within: 10))
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "1 sets")).firstMatch.exists)
     }
 
@@ -99,7 +99,7 @@ final class RookUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
         app.launch()
-        XCTAssertTrue(app.buttons["add-example"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["add-example"].appears(within: 20))
         app.tabBars.buttons["History"].tap()
         XCTAssertTrue(app.staticTexts["Your story starts with a session"].exists)
         app.tabBars.buttons["Progress"].tap()
@@ -111,11 +111,11 @@ final class RookUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
         app.launch()
-        XCTAssertTrue(app.buttons["create-first-routine"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["create-first-routine"].appears(within: 20))
         app.buttons["create-first-routine"].tap()
-        XCTAssertTrue(app.buttons["save-routine"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["save-routine"].appears(within: 10))
         app.buttons["save-routine"].tap()
-        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.alerts.firstMatch.appears(within: 10))
     }
 
     @MainActor
@@ -123,148 +123,118 @@ final class RookUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
         app.launch()
-        XCTAssertTrue(app.buttons["create-first-routine"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["create-first-routine"].appears(within: 20))
         app.buttons["create-first-routine"].tap()
         let name = app.textFields["routine-name"]
-        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        XCTAssertTrue(name.appears(within: 10))
         name.tap()
         name.typeText("Synthetic library")
         app.buttons["choose-exercise"].firstMatch.tap()
         let search = app.searchFields.firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        XCTAssertTrue(search.appears(within: 10))
         search.tap()
         search.typeText("OHP")
         let option = app.buttons["exercise-option-rook:overhead-press"]
-        XCTAssertTrue(option.waitForExistence(timeout: 10))
+        XCTAssertTrue(option.appears(within: 10))
         option.tap()
-        let exercise = app.textFields["exercise-name"].firstMatch
-        XCTAssertTrue(exercise.waitForExistence(timeout: 10))
-        XCTAssertEqual(exercise.value as? String, "Overhead press")
+        XCTAssertTrue(exerciseName("Overhead press", in: app).appears(within: 10))
         app.buttons["save-routine"].tap()
-        XCTAssertTrue(app.staticTexts["Synthetic library"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Synthetic library"].appears(within: 10))
     }
 
     @MainActor
     func testCustomExercisesAreCreatedMergedAndArchivedWithHistoryKept() throws {
-        let app = XCUIApplication()
-        app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
-        app.launch()
-        XCTAssertTrue(app.buttons["create-first-routine"].waitForExistence(timeout: 20))
-        app.buttons["create-first-routine"].tap()
-        let routineName = app.textFields["routine-name"]
-        XCTAssertTrue(routineName.waitForExistence(timeout: 10))
-        routineName.tap()
-        routineName.typeText("Synthetic tidy")
-        app.buttons["choose-exercise"].firstMatch.tap()
-        let search = app.searchFields.firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 10))
-        search.tap()
-        search.typeText("Synthetic sled")
-        app.buttons["create-exercise"].tap()
-        XCTAssertTrue(app.buttons["save-exercise"].waitForExistence(timeout: 10))
-        app.buttons["save-exercise"].tap()
-        XCTAssertTrue(app.textFields["exercise-name"].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertEqual(app.textFields["exercise-name"].firstMatch.value as? String, "Synthetic sled")
-        app.buttons["save-routine"].tap()
-
-        XCTAssertTrue(app.buttons["start-workout"].waitForExistence(timeout: 10))
-        app.buttons["start-workout"].tap()
-        XCTAssertTrue(app.buttons["complete-0-0"].waitForExistence(timeout: 10))
-        app.buttons["complete-0-0"].tap()
-        app.buttons["finish-workout"].tap()
-
-        XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 10))
+        // Seeds "Synthetic sled" with a finished workout; picker creation is covered by
+        // testMergingFromAnOpenRoutineEditorKeepsItsEntryLinked.
+        let app = launch(fixture: "custom-exercise-history")
+        XCTAssertTrue(app.tabBars.buttons["Settings"].appears(within: 20))
         app.tabBars.buttons["Settings"].tap()
         reveal(app.buttons["manage-exercises"], in: app)
         app.buttons["manage-exercises"].tap()
-        XCTAssertTrue(app.buttons["new-exercise"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["new-exercise"].appears(within: 10))
         app.buttons["new-exercise"].tap()
         let editorName = app.textFields["exercise-editor-name"]
-        XCTAssertTrue(editorName.waitForExistence(timeout: 10))
+        XCTAssertTrue(editorName.appears(within: 10))
         editorName.tap()
         editorName.typeText("Synthetic sled push")
         app.buttons["save-exercise"].tap()
 
         let sled = app.descendants(matching: .any)["exercise-row-Synthetic sled"].firstMatch
         let push = app.descendants(matching: .any)["exercise-row-Synthetic sled push"].firstMatch
-        XCTAssertTrue(push.waitForExistence(timeout: 10))
+        XCTAssertTrue(push.appears(within: 10))
         app.buttons["edit-exercises"].tap()
         sled.tap()
         push.tap()
         XCTAssertEqual(app.buttons["merge-selected"].label, "Merge 2…")
         app.buttons["merge-selected"].tap()
         let keep = app.buttons["merge-keep-Synthetic sled push"]
-        XCTAssertTrue(keep.waitForExistence(timeout: 10))
+        XCTAssertTrue(keep.appears(within: 10))
         keep.tap()
-        XCTAssertTrue(app.staticTexts["What moves"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["What moves"].appears(within: 10))
         XCTAssertTrue(app.buttons["merge-backup"].exists, "A backup is recommended before merging")
         reveal(app.buttons["confirm-merge"], in: app)
         app.buttons["confirm-merge"].tap()
         let confirm = app.sheets.buttons["Merge"].exists ? app.sheets.buttons["Merge"] : app.buttons["Merge"].firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        XCTAssertTrue(confirm.appears(within: 10))
         confirm.tap()
-        XCTAssertTrue(push.waitForExistence(timeout: 10))
-        XCTAssertFalse(sled.exists, "The merged exercise is removed")
+        XCTAssertTrue(sled.disappears(within: 10), "The merged exercise is removed")
+        XCTAssertTrue(push.exists)
 
         app.buttons["edit-exercises"].tap()
         push.tap()
         XCTAssertTrue(app.buttons["archive-selected"].isEnabled)
         app.buttons["archive-selected"].tap()
-        XCTAssertTrue(app.buttons["Restore Synthetic sled push"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Restore Synthetic sled push"].appears(within: 10))
 
         app.tabBars.buttons["History"].tap()
-        XCTAssertTrue(app.staticTexts["Synthetic tidy"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Synthetic tidy"].appears(within: 10))
         app.staticTexts["Synthetic tidy"].tap()
-        XCTAssertTrue(app.staticTexts["Synthetic sled"].waitForExistence(timeout: 10), "History keeps the performed name")
+        XCTAssertTrue(app.staticTexts["Synthetic sled"].appears(within: 10), "History keeps the performed name")
     }
 
     @MainActor
     func testMergingFromAnOpenRoutineEditorKeepsItsEntryLinked() throws {
-        let app = XCUIApplication()
-        app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
-        app.launch()
-        XCTAssertTrue(app.buttons["create-first-routine"].waitForExistence(timeout: 20))
+        // Seeds "Synthetic curl new"; Settings creation is covered by
+        // testCustomExercisesAreCreatedMergedAndArchivedWithHistoryKept.
+        let app = launch(fixture: "custom-exercise")
+        XCTAssertTrue(app.buttons["create-first-routine"].appears(within: 20))
         app.buttons["create-first-routine"].tap()
         let routineName = app.textFields["routine-name"]
-        XCTAssertTrue(routineName.waitForExistence(timeout: 10))
+        XCTAssertTrue(routineName.appears(within: 10))
         routineName.tap()
         routineName.typeText("Synthetic open")
-        // Create both exercises from the editor's picker; the last one created stays linked.
-        // (Settings creation is covered by testCustomExercisesAreCreatedMergedAndArchivedWithHistoryKept.)
-        for name in ["Synthetic curl new", "Synthetic curl old"] {
-            app.buttons["choose-exercise"].firstMatch.tap()
-            searchPicker(app, for: name)
-            app.buttons["create-exercise"].tap()
-            XCTAssertTrue(app.buttons["save-exercise"].waitForExistence(timeout: 10))
-            app.buttons["save-exercise"].tap()
-        }
+        // An exercise created from the editor's picker stays linked to the entry.
+        app.buttons["choose-exercise"].firstMatch.tap()
+        searchPicker(app, for: "Synthetic curl old")
+        app.buttons["create-exercise"].tap()
+        XCTAssertTrue(app.buttons["save-exercise"].appears(within: 10))
+        app.buttons["save-exercise"].tap()
         let old = NSPredicate(format: "label BEGINSWITH %@", "Synthetic curl old")
-        XCTAssertTrue(app.textFields["exercise-name"].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertEqual(app.textFields["exercise-name"].firstMatch.value as? String, "Synthetic curl old")
+        XCTAssertTrue(exerciseName("Synthetic curl old", in: app).appears(within: 10))
 
         app.buttons["choose-exercise"].firstMatch.tap()
         searchPicker(app, for: "Synthetic curl old")
         let row = app.buttons.matching(old).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(row.appears(within: 10))
         row.swipeLeft()
         app.buttons["Edit"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["merge-into"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["merge-into"].appears(within: 10))
         app.buttons["merge-into"].tap()
         app.buttons["choose-merge-target"].tap()
         // The routine editor's picker stays beneath; type into the newest search field.
         let fields = app.searchFields.matching(NSPredicate(format: "value != %@", "Synthetic curl old"))
         let search = fields.element(boundBy: max(fields.count - 1, 0))
-        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        XCTAssertTrue(search.appears(within: 10))
         search.tap()
         search.typeText("Synthetic curl new")
         let target = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Synthetic curl new")).firstMatch
-        XCTAssertTrue(target.waitForExistence(timeout: 10))
+        XCTAssertTrue(target.appears(within: 10))
         target.tap()
-        XCTAssertTrue(app.staticTexts["What moves"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["What moves"].appears(within: 10))
         reveal(app.buttons["confirm-merge"], in: app)
         app.buttons["confirm-merge"].tap()
         let confirm = app.sheets.buttons["Merge"].exists ? app.sheets.buttons["Merge"] : app.buttons["Merge"].firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        XCTAssertTrue(confirm.appears(within: 10))
         confirm.tap()
 
         let cancel = app.navigationBars["Choose exercise"].buttons["Cancel"]
@@ -282,18 +252,16 @@ final class RookUITests: XCTestCase {
             closes.firstMatch.tap()
             until { cancel.exists || closes.count < before }
         }
-        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCTAssertTrue(cancel.appears(within: 5))
         cancel.tap()
-        let entry = app.textFields["exercise-name"].firstMatch
-        XCTAssertTrue(entry.waitForExistence(timeout: 10))
-        XCTAssertEqual(entry.value as? String, "Synthetic curl new", "The open draft follows the merge")
+        XCTAssertTrue(exerciseName("Synthetic curl new", in: app).appears(within: 10), "The open draft follows the merge")
         app.buttons["save-routine"].tap()
-        XCTAssertTrue(app.staticTexts["Synthetic open"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Synthetic open"].appears(within: 10))
 
         app.tabBars.buttons["Settings"].tap()
         reveal(app.buttons["manage-exercises"], in: app)
         app.buttons["manage-exercises"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["exercise-row-Synthetic curl new"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["exercise-row-Synthetic curl new"].firstMatch.appears(within: 10))
         XCTAssertFalse(
             app.descendants(matching: .any)["exercise-row-Synthetic curl old"].firstMatch.exists,
             "Saving the open routine must not recreate the merged exercise"
@@ -302,28 +270,18 @@ final class RookUITests: XCTestCase {
 
     @MainActor
     func testSetKindEffortAndNotesAreRecordedWhileLogging() throws {
-        let app = XCUIApplication()
-        app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
-        app.launch()
-        XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 20))
-        app.tabBars.buttons["Settings"].tap()
-        let scale = app.buttons["effort-scale"].firstMatch
-        XCTAssertTrue(scale.waitForExistence(timeout: 20))
-        scale.tap()
-        tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "RPE")), "The effort choices open")
-        app.tabBars.buttons["Routines"].tap()
-        XCTAssertTrue(app.buttons["add-example"].waitForExistence(timeout: 10))
-        app.buttons["add-example"].tap()
-        XCTAssertTrue(app.buttons["start-workout"].waitForExistence(timeout: 10))
+        // Seeds the example routine with RPE tracking on.
+        let app = launch(fixture: "example-rpe")
+        XCTAssertTrue(app.buttons["start-workout"].appears(within: 20))
         app.buttons["start-workout"].tap()
 
         let marker = app.buttons["set-kind-0-0"]
-        XCTAssertTrue(marker.waitForExistence(timeout: 10))
+        XCTAssertTrue(marker.appears(within: 10))
         marker.tap()
         let warmup = app.buttons["Warm-up"].firstMatch
-        XCTAssertTrue(warmup.waitForExistence(timeout: 10), "One tap opens the set type choices")
+        XCTAssertTrue(warmup.appears(within: 10), "One tap opens the set type choices")
         warmup.tap()
-        XCTAssertTrue(app.staticTexts["W"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["W"].appears(within: 10))
 
         marker.tap()
         tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "RPE")), "The effort submenu is offered")
@@ -331,54 +289,42 @@ final class RookUITests: XCTestCase {
 
         marker.tap()
         let addNote = app.buttons["Add note…"].firstMatch
-        XCTAssertTrue(addNote.waitForExistence(timeout: 10))
+        XCTAssertTrue(addNote.appears(within: 10))
         addNote.tap()
         let editor = app.textViews["note-editor"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        XCTAssertTrue(editor.appears(within: 10))
         editor.typeText("Synthetic grip")
         app.buttons["save-note"].tap()
         XCTAssertTrue(
-            app.staticTexts["RPE 8 · Note"].waitForExistence(timeout: 10),
+            app.staticTexts["RPE 8 · Note"].appears(within: 10),
             "The row shows the effort and note beside the W marker"
         )
 
         app.buttons["workout-note"].tap()
-        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        XCTAssertTrue(editor.appears(within: 10))
         editor.typeText("Synthetic session")
         app.buttons["save-note"].tap()
-        XCTAssertTrue(app.staticTexts["Synthetic session"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Synthetic session"].appears(within: 10))
 
         app.buttons["complete-0-0"].tap()
         app.buttons["complete-0-1"].tap()
         app.buttons["finish-workout"].tap()
-        XCTAssertTrue(app.tabBars.buttons["History"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.tabBars.buttons["History"].appears(within: 10))
         app.tabBars.buttons["History"].tap()
-        XCTAssertTrue(app.staticTexts["Upper body"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Upper body"].appears(within: 10))
         app.staticTexts["Upper body"].tap()
-        XCTAssertTrue(app.staticTexts["Synthetic session"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Synthetic session"].appears(within: 10))
         XCTAssertTrue(app.staticTexts["Synthetic grip"].exists, "History keeps the set note")
     }
 
     @MainActor
     func testTimedAndAssistedSetsUseTailoredRowsAndReadBackAsEntered() throws {
-        let app = XCUIApplication()
-        app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
-        app.launch()
-        XCTAssertTrue(app.buttons["create-first-routine"].waitForExistence(timeout: 20))
-        app.buttons["create-first-routine"].tap()
-        let routineName = app.textFields["routine-name"]
-        XCTAssertTrue(routineName.waitForExistence(timeout: 10))
-        routineName.tap()
-        routineName.typeText("Synthetic measures")
-        choose("Plank", id: "rook:plank", row: 0, in: app)
-        app.buttons["Add exercise"].firstMatch.tap()
-        choose("Pull-up", id: "rook:pull-up", row: 1, in: app)
-        app.buttons["save-routine"].tap()
-
-        XCTAssertTrue(app.buttons["start-workout"].waitForExistence(timeout: 10))
+        // Seeds a Plank + Pull-up routine; editor linking is covered by the library and rename tests.
+        let app = launch(fixture: "measures-routine")
+        XCTAssertTrue(app.buttons["start-workout"].appears(within: 20))
         app.buttons["start-workout"].tap()
         let time = app.textFields["time-0-0"]
-        XCTAssertTrue(time.waitForExistence(timeout: 10), "Duration sets show a time field")
+        XCTAssertTrue(time.appears(within: 10), "Duration sets show a time field")
         XCTAssertFalse(app.textFields["reps-0-0"].exists, "Duration sets have no reps field")
         replace(time, with: "1:15")
         app.toolbars.buttons["Done"].tap()
@@ -386,7 +332,7 @@ final class RookUITests: XCTestCase {
 
         let sign = app.buttons["load-sign-1-0"]
         reveal(sign, in: app)
-        XCTAssertTrue(sign.waitForExistence(timeout: 10), "Bodyweight sets offer added or assisted load")
+        XCTAssertTrue(sign.appears(within: 10), "Bodyweight sets offer added or assisted load")
         sign.tap()
         replace(app.textFields["weight-1-0"], with: "20")
         app.toolbars.buttons["Done"].tap()
@@ -394,14 +340,14 @@ final class RookUITests: XCTestCase {
         app.buttons["complete-1-0"].tap()
         app.buttons["finish-workout"].tap()
 
-        XCTAssertTrue(app.tabBars.buttons["History"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.tabBars.buttons["History"].appears(within: 10))
         app.tabBars.buttons["History"].tap()
-        XCTAssertTrue(app.staticTexts["Synthetic measures"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Synthetic measures"].appears(within: 10))
         app.staticTexts["Synthetic measures"].tap()
         let shown = { (text: String) in
             app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
         }
-        XCTAssertTrue(shown("1:15").waitForExistence(timeout: 10), "The time reads back as entered")
+        XCTAssertTrue(shown("1:15").appears(within: 10), "The time reads back as entered")
         XCTAssertTrue(shown("−20 kg × 8").exists, "Assisted load reads back as entered")
     }
 
@@ -410,10 +356,10 @@ final class RookUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
         app.launch()
-        XCTAssertTrue(app.buttons["create-first-routine"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["create-first-routine"].appears(within: 20))
         app.buttons["create-first-routine"].tap()
         let routineName = app.textFields["routine-name"]
-        XCTAssertTrue(routineName.waitForExistence(timeout: 10))
+        XCTAssertTrue(routineName.appears(within: 10))
         routineName.tap()
         routineName.typeText("Synthetic rename")
         choose("Plank", id: "rook:plank", row: 0, in: app)
@@ -425,14 +371,14 @@ final class RookUITests: XCTestCase {
         XCTAssertEqual(time.value as? String, "1:30", "Reverting a name edit keeps the targets")
         replace(exerciseName, with: "Synthetic hold row")
         let reps = app.textFields["target-reps"]
-        XCTAssertTrue(reps.waitForExistence(timeout: 10), "A typed name is weight × reps")
+        XCTAssertTrue(reps.appears(within: 10), "A typed name is weight × reps")
         replace(reps, with: "12")
         app.buttons["save-routine"].tap()
 
-        XCTAssertTrue(app.buttons["start-workout"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["start-workout"].appears(within: 10))
         app.buttons["start-workout"].tap()
         let logged = app.textFields["reps-0-0"]
-        XCTAssertTrue(logged.waitForExistence(timeout: 10))
+        XCTAssertTrue(logged.appears(within: 10))
         XCTAssertEqual(logged.value as? String, "12", "The entered target is kept")
     }
 
@@ -446,13 +392,13 @@ final class RookUITests: XCTestCase {
         button.tap()
         searchPicker(app, for: query)
         let option = app.buttons["exercise-option-\(id)"]
-        XCTAssertTrue(option.waitForExistence(timeout: 10))
+        XCTAssertTrue(option.appears(within: 10))
         option.tap()
     }
 
     @MainActor
     private func replace(_ field: XCUIElement, with text: String) {
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(field.appears(within: 10))
         // Narrow trailing-aligned fields put the cursor mid-text unless tapped at the edge.
         field.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -1, dy: 0)).tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 10) + text)
@@ -463,12 +409,12 @@ final class RookUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
         app.launch()
-        XCTAssertTrue(app.buttons["add-example"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["add-example"].appears(within: 20))
         app.buttons["add-example"].tap()
-        XCTAssertTrue(app.buttons["start-workout"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["start-workout"].appears(within: 10))
         app.buttons["start-workout"].tap()
         let weight = app.textFields["weight-0-0"]
-        XCTAssertTrue(weight.waitForExistence(timeout: 10))
+        XCTAssertTrue(weight.appears(within: 10))
         // Tap beyond the centered value so deletion starts after its last digit.
         weight.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         weight.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "62.5")
@@ -477,9 +423,9 @@ final class RookUITests: XCTestCase {
         sleep(1)
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.buttons["resume-workout"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
         app.buttons["resume-workout"].tap()
-        XCTAssertTrue(app.textFields["weight-0-0"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.textFields["weight-0-0"].appears(within: 10))
         XCTAssertEqual(app.textFields["weight-0-0"].value as? String, "62.5")
     }
 
@@ -489,37 +435,53 @@ final class RookUITests: XCTestCase {
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
         app.launchEnvironment["ROOK_TEST_APPEARANCE"] = "light"
         app.launch()
-        XCTAssertTrue(app.buttons["add-example"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["add-example"].appears(within: 20))
         capture(app, name: "phone-empty")
         app.buttons["add-example"].tap()
-        XCTAssertTrue(app.buttons["start-workout"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["start-workout"].appears(within: 10))
         app.buttons["start-workout"].tap()
-        XCTAssertTrue(app.buttons["complete-0-0"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["complete-0-0"].appears(within: 10))
         app.buttons["complete-0-0"].tap()
-        XCTAssertTrue(app.staticTexts["rest-clock"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["rest-clock"].appears(within: 10))
         capture(app, name: "phone-light")
         app.terminate()
         app.launchEnvironment["ROOK_TEST_APPEARANCE"] = "dark"
         app.launch()
-        XCTAssertTrue(app.buttons["resume-workout"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
         app.buttons["resume-workout"].tap()
-        XCTAssertTrue(app.staticTexts["rest-clock"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["rest-clock"].appears(within: 10))
         capture(app, name: "phone-dark")
         app.terminate()
         app.launchArguments = [
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
         ]
         app.launch()
-        XCTAssertTrue(app.buttons["resume-workout"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
         app.buttons["resume-workout"].tap()
-        XCTAssertTrue(app.staticTexts["rest-clock"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["rest-clock"].appears(within: 10))
         capture(app, name: "phone-large")
+    }
+
+    /// Launches an isolated store seeded with a named synthetic fixture (see TestFixtures.swift).
+    @MainActor
+    private func launch(fixture: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
+        app.launchEnvironment["ROOK_FIXTURE"] = fixture
+        app.launch()
+        return app
+    }
+
+    /// A routine entry showing `name`; the field may exist before it shows the value.
+    @MainActor
+    private func exerciseName(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        app.textFields.matching(NSPredicate(format: "identifier == %@ AND value == %@", "exercise-name", name)).firstMatch
     }
 
     @MainActor
     private func searchPicker(_ app: XCUIApplication, for text: String) {
         let search = app.searchFields.firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        XCTAssertTrue(search.appears(within: 10))
         search.tap()
         search.typeText(text)
     }
@@ -553,5 +515,30 @@ final class RookUITests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+}
+
+extension XCUIElement {
+    /// Polls every 0.2 s. `waitForExistence` first checks after a full second even
+    /// when the element is already present, which added up across each test, and a
+    /// failed XCTest wait triggers seconds of debug capture on CI.
+    @MainActor
+    func appears(within timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            if exists { return true }
+            if Date() >= deadline { return false }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+    }
+
+    @MainActor
+    func disappears(within timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            if !exists { return true }
+            if Date() >= deadline { return false }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
     }
 }

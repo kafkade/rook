@@ -180,18 +180,31 @@ final class RecoveryTests: XCTestCase {
         }
     }
 
-    func testReportedRestoreFailuresRemainRetryable() async throws {
-        for point in [
+    // Split by phase and sharing one backup: each boundary costs several scrypt
+    // passes, and one test over every boundary neared the per-test allowance on CI.
+    func testReportedPreparationRestoreFailuresRemainRetryable() async throws {
+        try await assertReportedRestoreFailuresRemainRetryable(at: [
             "metadata.beforeWrite", "metadata.afterWrite", "metadata.afterSync",
-            "restore.beforePrepare", "restore.afterPrepare", "key.beforeSave",
-            "key.afterSave", "selector.beforeActivate", "selector.afterRename",
-            "restore.afterActivate"
-        ] {
+            "restore.beforePrepare", "restore.afterPrepare"
+        ])
+    }
+
+    func testReportedActivationRestoreFailuresRemainRetryable() async throws {
+        try await assertReportedRestoreFailuresRemainRetryable(at: [
+            "key.beforeSave", "key.afterSave", "selector.beforeActivate",
+            "selector.afterRename", "restore.afterActivate"
+        ])
+    }
+
+    private func assertReportedRestoreFailuresRemainRetryable(at points: [String]) async throws {
+        var shared: Data?
+        for point in points {
             let fixture = try await fixture(checkpoint: { name in
                 if name == point { throw StorageFailure.message("Synthetic restore failure") }
             })
             _ = try await seedOriginal(fixture)
-            let data = try backup(fixture)
+            let data = try shared ?? backup(fixture)
+            shared = data
             try await fixture.repository.close()
             try DeviceKey.remove(account: fixture.account)
             let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)

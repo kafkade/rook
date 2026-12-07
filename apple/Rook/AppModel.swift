@@ -326,7 +326,14 @@ final class RookModel: ObservableObject {
     }
 
     func addExample() async {
-        let exercises = [
+        _ = await perform(.saveRoutine(nil, Self.exampleName, Self.exampleExercises))
+    }
+
+    nonisolated static let exampleName = "Upper body"
+
+    /// The optional example routine; UI-test fixtures reuse it.
+    nonisolated static var exampleExercises: [ExerciseDraft] {
+        [
             ExerciseDraft(
                 id: nil, exerciseId: "rook:barbell-bench-press", name: "Barbell bench press",
                 sets: 3, reps: 8, weightKg: 0, restSeconds: 90
@@ -340,7 +347,6 @@ final class RookModel: ObservableObject {
                 sets: 3, reps: 8, weightKg: 0, restSeconds: 90
             )
         ]
-        _ = await perform(.saveRoutine(nil, "Upper body", exercises))
     }
 
     func changeAlerts(_ enabled: Bool) async {
