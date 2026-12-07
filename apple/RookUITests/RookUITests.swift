@@ -223,33 +223,23 @@ final class RookUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
         app.launch()
-        XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 20))
-        app.tabBars.buttons["Settings"].tap()
-        reveal(app.buttons["manage-exercises"], in: app)
-        app.buttons["manage-exercises"].tap()
-        for name in ["Synthetic curl old", "Synthetic curl new"] {
-            XCTAssertTrue(app.buttons["new-exercise"].waitForExistence(timeout: 10))
-            app.buttons["new-exercise"].tap()
-            let field = app.textFields["exercise-editor-name"]
-            XCTAssertTrue(field.waitForExistence(timeout: 10))
-            field.tap()
-            field.typeText(name)
-            app.buttons["save-exercise"].tap()
-        }
-        XCTAssertTrue(app.descendants(matching: .any)["exercise-row-Synthetic curl new"].firstMatch.waitForExistence(timeout: 10))
-
-        app.tabBars.buttons["Routines"].tap()
-        XCTAssertTrue(app.buttons["create-first-routine"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["create-first-routine"].waitForExistence(timeout: 20))
         app.buttons["create-first-routine"].tap()
         let routineName = app.textFields["routine-name"]
         XCTAssertTrue(routineName.waitForExistence(timeout: 10))
         routineName.tap()
         routineName.typeText("Synthetic open")
+        // Create both exercises from the editor's picker; the last one created stays linked.
+        // (Settings creation is covered by testCustomExercisesAreCreatedMergedAndArchivedWithHistoryKept.)
+        for name in ["Synthetic curl new", "Synthetic curl old"] {
+            app.buttons["choose-exercise"].firstMatch.tap()
+            searchPicker(app, for: name)
+            app.buttons["create-exercise"].tap()
+            XCTAssertTrue(app.buttons["save-exercise"].waitForExistence(timeout: 10))
+            app.buttons["save-exercise"].tap()
+        }
         let old = NSPredicate(format: "label BEGINSWITH %@", "Synthetic curl old")
-        app.buttons["choose-exercise"].firstMatch.tap()
-        searchPicker(app, for: "Synthetic curl old")
-        XCTAssertTrue(app.buttons.matching(old).firstMatch.waitForExistence(timeout: 10))
-        app.buttons.matching(old).firstMatch.tap()
+        XCTAssertTrue(app.textFields["exercise-name"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertEqual(app.textFields["exercise-name"].firstMatch.value as? String, "Synthetic curl old")
 
         app.buttons["choose-exercise"].firstMatch.tap()
@@ -278,11 +268,19 @@ final class RookUITests: XCTestCase {
         confirm.tap()
 
         let cancel = app.navigationBars["Choose exercise"].buttons["Cancel"]
-        var closes = 0
-        while !cancel.waitForExistence(timeout: 2) && closes < 3 {
-            // Leave search mode so the sheet's Cancel button returns.
-            if app.buttons["Close"].exists { app.buttons["Close"].firstMatch.tap() }
-            closes += 1
+        let closes = app.buttons.matching(identifier: "Close")
+        // The pickers beneath may still be searching, which shows Close instead of
+        // Cancel. Poll without failing waits: each failed wait costs seconds of
+        // debug capture, which pushed this test past its time allowance.
+        func until(_ condition: @escaping () -> Bool) {
+            let met = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
+            XCTAssertEqual(XCTWaiter().wait(for: [met], timeout: 10), .completed)
+        }
+        until { cancel.exists || closes.count > 0 }
+        for _ in 0..<3 where !cancel.exists {
+            let before = closes.count
+            closes.firstMatch.tap()
+            until { cancel.exists || closes.count < before }
         }
         XCTAssertTrue(cancel.waitForExistence(timeout: 5))
         cancel.tap()
@@ -293,6 +291,8 @@ final class RookUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Synthetic open"].waitForExistence(timeout: 10))
 
         app.tabBars.buttons["Settings"].tap()
+        reveal(app.buttons["manage-exercises"], in: app)
+        app.buttons["manage-exercises"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["exercise-row-Synthetic curl new"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(
             app.descendants(matching: .any)["exercise-row-Synthetic curl old"].firstMatch.exists,
