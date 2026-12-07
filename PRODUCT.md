@@ -77,7 +77,7 @@ and we'll never sell it." Only claim end-to-end encryption once sync ships
 (ADR 0011); name the actual protections (SQLCipher AES-256, device Keychain
 key, age passphrase backups) rather than "industry-standard".
 The user approved the Route markers direction from the visual mockups:
-adaptive navy/slate and amber, clear completion markers, and native controls.
+adaptive navy/slate with the brand-blue tint (ADR 0014), clear completion markers, and native controls.
 
 ## Evidence on Hand
 

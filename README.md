@@ -1,4 +1,5 @@
-# rook
+<!-- markdownlint-disable-next-line MD033 MD041 -->
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="brand/assets/rook-lockup-horizontal-night.svg"><img src="brand/assets/rook-lockup-horizontal-paper.svg" alt="rook by kafkade" width="300"></picture></h1>
 
 A local-first iPhone training journal. Always learning. Always your record.
 

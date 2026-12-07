@@ -142,6 +142,7 @@ Recovery insights, optional end-to-end encrypted sync, web viewer, and sharing.
 | [0011](adr/0011-sync-and-multi-platform-principles.md) | Principles for sync and additional platforms |
 | [0012](adr/0012-permanent-bundle-identifier.md) | Permanent bundle identifier |
 | [0013](adr/0013-native-macos-app.md) | Native macOS review and planning app |
+| [0014](adr/0014-brand-blue-interaction-tint.md) | Brand-blue interaction tint |
 
 ## Deliberately excluded
 

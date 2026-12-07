@@ -22,7 +22,7 @@ movement one identity across routines and history; and a bundled starter
 library of 166 exercises with a searchable, filterable picker.
 The first run is empty, with an optional structure-only example routine.
 
-Route markers is the approved native direction: adaptive navy/slate and amber,
+Route markers is the approved native direction: adaptive navy/slate and brand blue,
 system SF/Dynamic Type, completion markers, and native controls. Inline workout
 comparison charts are deferred, not the separate basic Progress view.
 

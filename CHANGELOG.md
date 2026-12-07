@@ -42,6 +42,8 @@
 
 ### Changed
 
+- Buttons, links, progress, and completed sets use rook's brand blue instead
+  of amber, matching the app icon in light and dark mode.
 - The iPhone app uses the rook brand: light, dark, and tinted app icons from
   the brand kit, and the lowercase name `rook` on the Home Screen and in app
   copy. The default backup filename now starts with `rook-`.

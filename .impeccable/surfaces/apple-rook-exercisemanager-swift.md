@@ -19,7 +19,7 @@ Evidence: the user's own exercises and stored usage; the bundled library is read
 THESIS: Tidy like a native list: select rows, then act from the bottom toolbar.
 Refuses card grids, dashboards, and per-row button clutter.
 
-OWN-WORLD: Route markers. Adaptive navy/slate canvas and surface rows, amber
+OWN-WORLD: Route markers. Adaptive navy/slate canvas and surface rows, brand-blue
 tint, system SF text with tabular counts. Signature move: each exercise row
 ends with three small usage route markers that fill at 1, 5, and 10 logged
 sessions, beside the session count.

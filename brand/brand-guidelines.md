@@ -119,10 +119,10 @@ iOS applies the mask:
 
 In the app: the light, dark, and tinted app icons and the lowercase display name and
 copy are applied; `bash scripts/app-icon.sh` copies the icons into the asset catalog
-and `--check` verifies they match. Still to do in this repository: the accent colour
-(the app keeps the approved Route markers tint for now) and the README lockup; and elsewhere:
-the website in [kafkade/app-sites](https://github.com/kafkade/app-sites) and the
-`app/rook` label in kafkade/github-infra. Rules shared by every kafkade app live in
+and `--check` verifies they match. The interaction tint is the brand blue (blue-600 in
+light, blue-200 in dark; ADR 0014), and the README opens with the horizontal lockup,
+paper or night to match the reader's theme. Still to do elsewhere: the website in
+[kafkade/app-sites](https://github.com/kafkade/app-sites). Rules shared by every kafkade app live in
 [kafkade/brand](https://github.com/kafkade/brand).
 
 ## Regenerating

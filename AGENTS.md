@@ -27,7 +27,7 @@ choices that materially affect scope, architecture, security, or recovery.
 - The encrypted full-loop iPhone slice is implemented. Build instructions and
   recovery boundaries are in `README.md` and `SECURITY.md`.
 - Approved visual direction: Route markers. Preserve native controls,
-  adaptive navy/slate and amber, SF/Dynamic Type, and completion markers.
+  adaptive navy/slate and brand blue (ADR 0014), SF/Dynamic Type, and completion markers.
   The inline workout chart is deferred; separate basic Progress is implemented.
   Read `DESIGN.md` for the built tokens and `.impeccable/surfaces/active-workout.md`
   for the active-workout contract; sidecar previews are illustrative only.
