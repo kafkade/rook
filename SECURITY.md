@@ -10,16 +10,24 @@ protections. This is not an independently audited implementation or a blanket
 `rook-db` uses bundled SQLCipher with vendored OpenSSL, through `rusqlite`.
 Opening requires a 32-byte raw key, verifies SQLCipher is present, and checks
 the existing schema before performing migrations. It never falls back to
-plaintext SQLite. Schema version 5 stores versioned model JSON, user
+plaintext SQLite. Schema version 6 stores versioned model JSON, user
 exercises, and a local restore-operation receipt inside encrypted pages; these
 are not separate plaintext workout JSON files. The bundled starter exercise
 library is compiled into the app and is never written to the database or
-backups; records reference its entries by stable `rook:` IDs. Versions 1–4
-migrate transactionally without changing workout records: an interrupted
+backups; records reference its entries by stable `rook:` IDs. Versions 1–5
+migrate transactionally without changing recorded values: an interrupted
 migration leaves the earlier schema intact and retries on the next open.
 Sets recorded before schema 5 read as working sets without effort or notes.
-Portable archives are version 4; version 1–3 backups still restore and are
-converted on import.
+Schema 6 records each set's entered weight and distance unit; the migration
+fills units on existing sets from the store's weight setting, validates every
+record, and commits only if all succeed. Portable archives are version 5;
+version 1–4 backups still restore and are converted on import, taking units
+from the backup's own settings. A version 5 archive with a loaded set but no
+entered unit is rejected rather than guessed.
+
+Values are stored canonically (kilograms, metres, seconds) alongside the
+entered unit. New input is limited to two decimal places and displays round to
+two, so a value reads back exactly as entered.
 
 Set, exercise, and workout notes are workout content. rook never logs them;
 they are stored only inside the encrypted database and leave the device only
@@ -114,8 +122,8 @@ The original is retained until the selected replacement has reopened and its
 records are readable. Cleanup errors are surfaced separately from data success.
 Corrupt metadata and unknown artifacts are preserved, not interpreted as
 deletion authority. Existing-only opening never initializes a missing or empty
-selected store. Downgrading to a binary unaware of schema 5 and the selector
-is unsupported, and older binaries cannot read version 4 archives; keep
+selected store. Downgrading to a binary unaware of schema 6 and the selector
+is unsupported, and older binaries cannot read version 5 archives; keep
 portable backups.
 
 After interruption, rook opens only the selected usable store; it does not

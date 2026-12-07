@@ -9,13 +9,15 @@ use std::collections::{BTreeSet, HashSet};
 use std::hash::{Hash, Hasher};
 
 use crate::{
-    Archive, Equipment, Exercise, MeasureType, Muscle, ValidationError, is_library_id, library,
-    new_id, normalized_name, require, validate_name,
+    Archive, Equipment, Exercise, MeasureType, Muscle, ValidationError, catalog,
+    default_distance_unit, distance_hint, is_library_id, last_distance_unit, library, new_id,
+    normalized_name, require, reset_plan_targets, validate_name,
 };
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExerciseInput {
     pub name: String,
+    pub measure: MeasureType,
     pub equipment: Option<Equipment>,
     pub primary_muscles: Vec<Muscle>,
     pub secondary_muscles: Vec<Muscle>,
@@ -79,6 +81,7 @@ fn reject_collision(
 fn apply_input(exercise: &mut Exercise, input: ExerciseInput) -> Result<(), ValidationError> {
     validate_name(&input.name)?;
     exercise.name = input.name.trim().to_owned();
+    exercise.measure = input.measure;
     exercise.equipment = input.equipment;
     exercise.primary_muscles = input.primary_muscles;
     exercise.secondary_muscles = input.secondary_muscles;
@@ -361,6 +364,11 @@ pub fn merge_exercises(
     {
         plan.exercise_id = target.to_owned();
     }
+    let target_measure = catalog(&merged.exercises)?
+        .into_iter()
+        .find(|exercise| exercise.id == target)
+        .map_or(MeasureType::WeightReps, |exercise| exercise.measure);
+    reset_targets_for(&mut merged, target, target_measure);
     for exercise in merged
         .workouts
         .iter_mut()
@@ -373,6 +381,24 @@ pub fn merge_exercises(
     Ok(merged)
 }
 
+/// Resets routine targets written for another measure than `measure` for
+/// one exercise, keeping each slot's ID, set count, and rest. Used when an
+/// exercise's measure changes or a merge relinks plans to another measure.
+pub fn reset_targets_for(archive: &mut Archive, exercise_id: &str, measure: MeasureType) {
+    let unit = default_distance_unit(
+        last_distance_unit(&archive.workouts, exercise_id).or(distance_hint(exercise_id)),
+        &archive.settings,
+    );
+    for plan in archive
+        .routines
+        .iter_mut()
+        .flat_map(|routine| routine.exercises.iter_mut())
+        .filter(|plan| plan.exercise_id == exercise_id && plan.measure != measure)
+    {
+        reset_plan_targets(plan, measure, unit);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -383,6 +409,7 @@ mod tests {
     fn input(name: &str) -> ExerciseInput {
         ExerciseInput {
             name: name.into(),
+            measure: MeasureType::WeightReps,
             equipment: Some(Equipment::Barbell),
             primary_muscles: vec![Muscle::Chest],
             secondary_muscles: vec![Muscle::Triceps],
@@ -426,6 +453,7 @@ mod tests {
     fn set(completed: bool) -> WorkoutSet {
         WorkoutSet {
             completed,
+            weight_unit: Some(crate::WeightUnit::Kg),
             ..WorkoutSet::new(60.0, 5, crate::SetKind::Working)
         }
     }
@@ -439,6 +467,7 @@ mod tests {
             rest_seconds: 60,
             sets,
             note: None,
+            measure: MeasureType::WeightReps,
         }
     }
 
@@ -452,6 +481,10 @@ mod tests {
             reps: 5,
             weight_kg: 60.0,
             rest_seconds: 60,
+            measure: MeasureType::WeightReps,
+            target_seconds: None,
+            target_distance_m: None,
+            distance_unit: None,
         };
         let workout = |started_ms, finished_ms, exercises| Workout {
             id: new_id(),
@@ -619,6 +652,37 @@ mod tests {
         let merged =
             merge_exercises(&shared, &sources, target, &preview.fingerprint).expect("merge");
         assert!(merged.exercises.is_empty());
+    }
+
+    #[test]
+    fn merging_into_another_measure_resets_relinked_targets_but_not_history() {
+        let (archive, source, _) = fixture();
+        let sources = vec![source.id.clone()];
+        let preview = merge_preview(&archive, &sources, "rook:plank").expect("preview");
+        let merged =
+            merge_exercises(&archive, &sources, "rook:plank", &preview.fingerprint).expect("merge");
+        let plan = &merged.routines[0].exercises[0];
+        assert_eq!(
+            (
+                plan.exercise_id.as_str(),
+                plan.measure,
+                plan.target_seconds,
+                plan.reps
+            ),
+            ("rook:plank", MeasureType::Duration, Some(60), 0)
+        );
+        assert_eq!(
+            merged.routines[0].exercises[1].measure,
+            MeasureType::WeightReps,
+            "other slots untouched"
+        );
+        assert!(
+            merged.workouts[1]
+                .exercises
+                .iter()
+                .all(|exercise| exercise.measure == MeasureType::WeightReps),
+            "history keeps the measure it was performed with"
+        );
     }
 
     #[test]

@@ -23,14 +23,15 @@ Optional end-to-end encrypted sync is planned, not built
 
 ## What works
 
-Create routines with manually named exercises, record weight and repetitions in
-kg or lb, complete sets, manage rest, and finish into history. Valid edits save
+Create routines with manually named exercises, record each exercise's measure
+(weight and repetitions in kg or lb, bodyweight reps with added or assisted
+load, reps, time, distance, or distance and time), complete sets, manage rest, and finish into history. Valid edits save
 without requiring set completion. An unfinished workout can be resumed after
 relaunch. Completed history retains the exercise and routine names recorded at
 the time, independently of later routine edits.
 
-Progress shows top recorded weight and completed repetitions for an exercise
-across every routine that uses it. Inline workout charts are deferred. The first run is empty:
+Progress shows each measure's natural records, such as top weight, best set,
+longest time, or distance, for an exercise across every routine that uses it. Inline workout charts are deferred. The first run is empty:
 the optional example creates a routine structure, not fabricated history or
 recommended working weights.
 

@@ -22,7 +22,9 @@ struct HistoryView: View {
                         Text(workout.routineName).font(.headline)
                         Text(RookNumber.date(workout.startedMs), format: .dateTime.month(.abbreviated).day().year())
                             .font(.subheadline).foregroundStyle(RookColor.secondary)
-                        Text("\(workout.completedSets) sets · \(RookNumber.weight(workout.volumeKg, unit: model.unit)) \(model.unitLabel) volume")
+                        Text(workout.volumeKg > 0
+                             ? "\(workout.completedSets) sets · \(RookNumber.weight(workout.volumeKg, unit: model.unit)) \(model.unitLabel) volume"
+                             : "\(workout.completedSets) sets")
                             .font(.subheadline.monospacedDigit())
                     }.padding(.vertical, 6)
                 }
@@ -62,7 +64,7 @@ struct WorkoutHistoryDetail: View {
                     Label(note, systemImage: "note.text").font(.footnote).foregroundStyle(RookColor.secondary)
                 }
             } footer: {
-                Text("Working volume leaves out warm-up sets.")
+                Text("Working volume counts weight × reps sets and leaves out warm-ups.")
             }.listRowBackground(RookColor.surface)
             ForEach(workout.exercises, id: \.id) { exercise in
                 Section(exercise.name) {
@@ -77,7 +79,7 @@ struct WorkoutHistoryDetail: View {
                         VStack(alignment: .leading, spacing: 2) {
                             LabeledContent(
                                 "Set \(index + 1)",
-                                value: "\(RookNumber.weight(set.weightKg, unit: model.unit)) \(model.unitLabel) × \(set.reps)"
+                                value: set.summary(exercise.measure, fallbackUnit: model.unit)
                             ).monospacedDigit()
                             if let details = set.details() {
                                 Text(details).font(.footnote).foregroundStyle(RookColor.secondary)
@@ -99,19 +101,60 @@ struct WorkoutHistoryDetail: View {
     }
 }
 
+/// One Progress series: an exercise as performed with one measure, so records
+/// logged before a measure change or merge are never mixed.
 private struct ExerciseSeries: Identifiable {
-    let id: String
+    let exerciseID: String
+    let measure: MeasureType
     let label: String
+    var id: String { "\(exerciseID)|\(measure)" }
+}
+
+/// A measure's natural record per workout, over completed sets other than warm-ups.
+private struct ProgressMetric: Hashable {
+    enum Kind: Hashable { case topLoad, totalReps, bestReps, topAddedLoad, longestTime, longestDistance, timeOfLongest }
+    let kind: Kind
+
+    var title: String {
+        switch kind {
+        case .topLoad: String(localized: "Top weight")
+        case .totalReps: String(localized: "Reps")
+        case .bestReps: String(localized: "Best set")
+        case .topAddedLoad: String(localized: "Added load")
+        case .longestTime: String(localized: "Longest")
+        case .longestDistance: String(localized: "Distance")
+        case .timeOfLongest: String(localized: "Time")
+        }
+    }
+
+    static func options(for measure: MeasureType) -> [ProgressMetric] {
+        let kinds: [Kind] = switch measure {
+        case .weightReps: [.topLoad, .totalReps]
+        case .bodyweightReps: [.bestReps, .topAddedLoad]
+        case .reps: [.bestReps, .totalReps]
+        case .duration: [.longestTime]
+        case .distance: [.longestDistance]
+        case .distanceDuration: [.longestDistance, .timeOfLongest]
+        }
+        return kinds.map(ProgressMetric.init(kind:))
+    }
+
+    /// The record for one workout, or nil when it has none (assisted-only sessions have no added load).
+    func value(_ sets: [WorkoutSet]) -> Double? {
+        switch kind {
+        case .topLoad: sets.map(\.weightKg).max()
+        case .totalReps: sets.isEmpty ? nil : Double(sets.reduce(UInt64(0)) { $0 + UInt64($1.reps) })
+        case .bestReps: sets.map { Double($0.reps) }.max()
+        case .topAddedLoad: sets.map(\.weightKg).filter { $0 > 0 }.max()
+        case .longestTime: sets.compactMap(\.seconds).max().map(Double.init)
+        case .longestDistance: sets.compactMap(\.distanceM).max()
+        case .timeOfLongest:
+            sets.filter { $0.distanceM != nil }.max { ($0.distanceM ?? 0) < ($1.distanceM ?? 0) }?.seconds.map(Double.init)
+        }
+    }
 }
 
 private struct ProgressPoint: Identifiable {
-    let id: String
-    let date: Date
-    let weightKg: Double
-    let reps: UInt64
-}
-
-private struct ChartDatum: Identifiable {
     let id: String
     let date: Date
     let value: Double
@@ -120,7 +163,7 @@ private struct ChartDatum: Identifiable {
 struct ProgressViewPage: View {
     @EnvironmentObject private var model: RookModel
     @State private var selected = ""
-    @State private var metric = 0
+    @State private var metricIndex = 0
 
     private var series: [ExerciseSeries] {
         var seen = Set<String>()
@@ -129,24 +172,73 @@ struct ProgressViewPage: View {
             (model.snapshot?.exercises ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }
         )
         for workout in model.snapshot?.history ?? [] {
-            for exercise in workout.exercises where seen.insert(exercise.exerciseId).inserted {
-                result.append(ExerciseSeries(id: exercise.exerciseId, label: catalog[exercise.exerciseId] ?? exercise.name))
+            for exercise in workout.exercises {
+                let item = ExerciseSeries(
+                    exerciseID: exercise.exerciseId, measure: exercise.measure,
+                    label: catalog[exercise.exerciseId] ?? exercise.name
+                )
+                if seen.insert(item.id).inserted { result.append(item) }
             }
         }
-        return result.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+        let names = Dictionary(grouping: result, by: \.exerciseID)
+        return result.map { item in
+            // Name the measure only when one exercise has records in several.
+            (names[item.exerciseID]?.count ?? 0) > 1
+                ? ExerciseSeries(exerciseID: item.exerciseID, measure: item.measure, label: "\(item.label) · \(item.measure.title)")
+                : item
+        }
+        .sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+    }
+
+    private var current: ExerciseSeries? { series.first { $0.id == selected } }
+
+    private var metrics: [ProgressMetric] { current.map { ProgressMetric.options(for: $0.measure) } ?? [] }
+
+    private var metric: ProgressMetric? { metrics.indices.contains(metricIndex) ? metrics[metricIndex] : metrics.first }
+
+    private var distanceUnit: DistanceUnit {
+        model.snapshot?.exercises.first { $0.id == current?.exerciseID }?.defaultDistanceUnit ?? .km
     }
 
     private var points: [ProgressPoint] {
-        (model.snapshot?.history ?? []).reversed().compactMap { workout in
+        guard let current, let metric else { return [] }
+        return (model.snapshot?.history ?? []).reversed().compactMap { workout in
             // A merge can leave two rows for one exercise in a workout; count both.
             // Warm-ups never set a record (ADR 0005).
-            let sets = workout.exercises.filter { $0.exerciseId == selected }.flatMap(\.sets)
+            let sets = workout.exercises
+                .filter { $0.exerciseId == current.exerciseID && $0.measure == current.measure }
+                .flatMap(\.sets)
                 .filter { $0.completed && $0.kind != .warmup }
-            guard let maximum = sets.map(\.weightKg).max() else { return nil }
-            return ProgressPoint(
-                id: workout.id, date: RookNumber.date(workout.startedMs),
-                weightKg: maximum, reps: sets.reduce(0) { $0 + UInt64($1.reps) }
-            )
+            guard let value = metric.value(sets) else { return nil }
+            return ProgressPoint(id: workout.id, date: RookNumber.date(workout.startedMs), value: value)
+        }
+    }
+
+    /// The value as shown, in the unit setting or the exercise's distance unit.
+    private func shown(_ value: Double) -> Double {
+        switch metric?.kind {
+        case .topLoad, .topAddedLoad: displayLoad(weightKg: value, unit: model.unit)
+        case .longestDistance: displayDistance(metres: value, unit: distanceUnit)
+        case .longestTime, .timeOfLongest: value / 60
+        default: value
+        }
+    }
+
+    private func label(_ value: Double) -> String {
+        switch metric?.kind {
+        case .topLoad, .topAddedLoad: MeasureText.load(value, unit: model.unit)
+        case .longestDistance: MeasureText.distance(value, unit: distanceUnit)
+        case .longestTime, .timeOfLongest: MeasureText.time(UInt32(value))
+        default: String(localized: "\(Int(value)) reps")
+        }
+    }
+
+    private var axisLabel: String {
+        switch metric?.kind {
+        case .topLoad, .topAddedLoad: model.unitLabel
+        case .longestDistance: distanceUnit.symbol
+        case .longestTime, .timeOfLongest: String(localized: "Minutes")
+        default: String(localized: "Reps")
         }
     }
 
@@ -167,67 +259,52 @@ struct ProgressViewPage: View {
                         Text("Choose an exercise").tag("")
                         ForEach(series) { exercise in Text(exercise.label).tag(exercise.id) }
                     }
-                    Picker("Measure", selection: $metric) {
-                        Text("Top weight").tag(0)
-                        Text("Reps").tag(1)
-                    }.pickerStyle(.segmented)
-                    if !points.isEmpty {
-                        switch chartData {
-                        case .success(let data):
-                            Chart(data) { point in
-                                if metric == 0 {
-                                    LineMark(
-                                        x: .value("Date", point.date),
-                                        y: .value(model.unitLabel, point.value)
-                                    ).symbol(.circle).foregroundStyle(RookColor.accent)
-                                } else {
-                                    BarMark(x: .value("Date", point.date), y: .value("Completed reps", point.value))
-                                        .foregroundStyle(RookColor.accent)
-                                }
+                    if metrics.count > 1 {
+                        Picker("Measure", selection: $metricIndex) {
+                            ForEach(Array(metrics.enumerated()), id: \.offset) { index, metric in
+                                Text(metric.title).tag(index)
                             }
-                            .chartYScale(domain: .automatic(includesZero: true))
-                            .chartYAxisLabel(metric == 0 ? model.unitLabel : "Completed reps")
-                            .frame(height: 220).padding(.vertical, 12)
-                            .accessibilityLabel(metric == 0 ? "Top recorded weight per workout" : "Completed repetitions per workout")
-                        case .failure(let error):
-                            Text("\(error.localizedDescription) The original records remain in History.")
-                                .foregroundStyle(.red)
+                        }.pickerStyle(.segmented)
+                    }
+                    if !points.isEmpty {
+                        Chart(points) { point in
+                            if metric?.kind == .totalReps || metric?.kind == .bestReps {
+                                BarMark(x: .value("Date", point.date), y: .value(axisLabel, shown(point.value)))
+                                    .foregroundStyle(RookColor.accent)
+                            } else {
+                                LineMark(x: .value("Date", point.date), y: .value(axisLabel, shown(point.value)))
+                                    .symbol(.circle).foregroundStyle(RookColor.accent)
+                            }
                         }
+                        .chartYScale(domain: .automatic(includesZero: true))
+                        .chartYAxisLabel(axisLabel)
+                        .frame(height: 220).padding(.vertical, 12)
+                        .accessibilityLabel("\(metric?.title ?? "") per workout")
                         ForEach(points.reversed()) { point in
                             LabeledContent {
-                                Text(metric == 0
-                                     ? "\(RookNumber.weight(point.weightKg, unit: model.unit)) \(model.unitLabel)"
-                                     : "\(point.reps) reps")
+                                Text(label(point.value))
                             } label: {
                                 Text(point.date, format: .dateTime.month(.abbreviated).day())
                             }.monospacedDigit()
                         }
+                    } else if current != nil {
+                        Text("No records for this measure yet.").foregroundStyle(RookColor.secondary)
                     }
                 } header: {
                     Text("One mark at a time")
                 } footer: {
-                    Text("Series follow an exercise across routines, renames, and merges. Only completed sets other than warm-ups count; no added weight is recorded as zero.")
+                    Text("Series follow an exercise across routines, renames, and merges, separately for each measure it was logged with. Only completed sets other than warm-ups count.")
                 }
                 .listRowBackground(RookColor.surface)
             }
         }
         .rookList().navigationTitle("Progress")
         .onAppear { if selected.isEmpty { selected = series.first?.id ?? "" } }
+        .onChange(of: selected) { _, _ in metricIndex = 0 }
         .onChange(of: series.map(\.id)) { _, ids in
-            let followed = model.resolvedExerciseID(selected)
-            if !ids.contains(selected) { selected = ids.contains(followed) ? followed : ids.first ?? "" }
-        }
-    }
-
-    private var chartData: Result<[ChartDatum], Error> {
-        Result {
-            try points.map { point in
-                let value = metric == 1 ? Double(point.reps) : try displayWeight(weightKg: point.weightKg, unit: model.unit)
-                guard value <= Double.greatestFiniteMagnitude / 1024 else {
-                    throw StorageFailure.message("These values exceed the chart's supported scale.")
-                }
-                return ChartDatum(id: point.id, date: point.date, value: value)
-            }
+            guard !ids.contains(selected) else { return }
+            let followed = model.resolvedExerciseID(String(selected.split(separator: "|").first ?? ""))
+            selected = ids.first { $0.hasPrefix(followed + "|") } ?? ids.first ?? ""
         }
     }
 }

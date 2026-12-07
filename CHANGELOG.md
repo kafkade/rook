@@ -39,6 +39,16 @@
   to sets, exercises, and workouts. History shows them. Backups are now
   archive version 4; older backups still restore, with existing sets as
   working sets.
+- Exercises now have a measure type: weight × reps, bodyweight reps with
+  added or assisted load, reps only, time, distance, or distance and time.
+  Set rows show just the fields that measure needs, with optional added load
+  on timed and distance sets, and distances in m, km, mi, or yd per set.
+  Values read back in the units you entered. Library bodyweight and core
+  movements use the matching measure, and 12 timed and distance exercises
+  (planks, carries, runs, rowing, and more) are added. Progress charts the
+  natural metric for each measure. Changing a custom exercise's measure
+  resets its routine targets. Backups are now archive version 5; older
+  backups still restore.
 
 ### Changed
 

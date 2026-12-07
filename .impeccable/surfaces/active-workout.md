@@ -18,8 +18,9 @@ after rest. History informs inputs without issuing training prescriptions.
 
 FIRST VIEWPORT: Native inline workout navigation with Close and Finish;
 routine title and completion count; small completed-set route markers;
-rest deadline with Skip and +30; exercise title and editable weight/reps
-rows beside previous values. A workout remains resumable after dismissal.
+rest deadline with Skip and +30; exercise title and editable set rows
+tailored to the exercise's measure (load/reps, ± load, reps, time, distance
+with a unit menu) beside previous values. A workout remains resumable after dismissal.
 
 FORM: User-pinned Route markers from the visual comparison, overriding the
 earlier hand. Seed key 66b9029c. Inline comparison charts are deferred;
@@ -32,3 +33,6 @@ reviewer and documenter. DESIGN.md and .impeccable/design.json record the built
 native system; the original programmatic icon carries embedded provenance.
 Native tests pass. The keyboard-edit frame warning, physical-device testing,
 and VoiceOver verification remain documented limitations.
+The #20 measure rows were captured in light, dark, and accessibility XXXL; the
+review found picker results defaulting carries to km and a checkmark
+outgrowing its fixed circle at large text, both fixed and recaptured.

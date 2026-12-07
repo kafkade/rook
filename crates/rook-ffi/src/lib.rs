@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -80,7 +81,15 @@ macro_rules! mirror_enum {
     };
 }
 
-mirror_enum!(MeasureType { WeightReps });
+mirror_enum!(MeasureType {
+    WeightReps,
+    BodyweightReps,
+    Reps,
+    Duration,
+    Distance,
+    DistanceDuration,
+});
+mirror_enum!(DistanceUnit { M, Km, Mi, Yd });
 mirror_enum!(SetKind {
     Warmup,
     Working,
@@ -158,11 +167,29 @@ pub struct Exercise {
     pub archived: bool,
     /// From the bundled starter library rather than created by the user.
     pub bundled: bool,
+    /// The unit new distance sets and targets start in: the last logged unit,
+    /// else the library hint, else km or mi by the weight unit setting.
+    pub default_distance_unit: DistanceUnit,
+}
+
+impl Exercise {
+    fn resolve(value: core::Exercise, archive: &core::Archive) -> Self {
+        let unit = core::default_distance_unit(
+            core::last_distance_unit(&archive.workouts, &value.id)
+                .or(core::distance_hint(&value.id)),
+            &archive.settings,
+        );
+        Self {
+            default_distance_unit: unit.into(),
+            ..value.into()
+        }
+    }
 }
 
 impl From<core::Exercise> for Exercise {
     fn from(value: core::Exercise) -> Self {
         Self {
+            default_distance_unit: DistanceUnit::Km,
             bundled: core::is_library_id(&value.id),
             id: value.id,
             name: value.name,
@@ -201,6 +228,7 @@ impl From<Exercise> for core::Exercise {
 #[derive(uniffi::Record)]
 pub struct ExerciseInput {
     pub name: String,
+    pub measure: MeasureType,
     pub equipment: Option<Equipment>,
     pub primary_muscles: Vec<Muscle>,
     pub secondary_muscles: Vec<Muscle>,
@@ -210,6 +238,7 @@ impl From<ExerciseInput> for core::ExerciseInput {
     fn from(value: ExerciseInput) -> Self {
         Self {
             name: value.name,
+            measure: value.measure.into(),
             equipment: value.equipment.map(Into::into),
             primary_muscles: value.primary_muscles.into_iter().map(Into::into).collect(),
             secondary_muscles: value
@@ -257,6 +286,49 @@ pub struct MergePreview {
     pub fingerprint: String,
 }
 
+/// A load change: removed, or entered in a unit (negative = assisted, bodyweight only).
+#[derive(Clone, Copy, uniffi::Enum)]
+pub enum LoadPatch {
+    Clear,
+    Set { value: f64, unit: WeightUnit },
+}
+
+/// A distance in its entered unit; value and unit always change together.
+#[derive(Clone, Copy, uniffi::Record)]
+pub struct DistancePatch {
+    pub value: f64,
+    pub unit: DistanceUnit,
+}
+
+/// Entered set values; `None` leaves a field unchanged.
+#[derive(Clone, Copy, uniffi::Record)]
+pub struct SetPatch {
+    pub reps: Option<u32>,
+    pub seconds: Option<u32>,
+    pub load: Option<LoadPatch>,
+    pub distance: Option<DistancePatch>,
+}
+
+impl From<SetPatch> for core::SetPatch {
+    fn from(value: SetPatch) -> Self {
+        Self {
+            reps: value.reps,
+            seconds: value.seconds,
+            load: value.load.map(|load| match load {
+                LoadPatch::Clear => core::LoadPatch::Clear,
+                LoadPatch::Set { value, unit } => core::LoadPatch::Set {
+                    value,
+                    unit: unit.into(),
+                },
+            }),
+            distance: value.distance.map(|distance| core::DistancePatch {
+                value: distance.value,
+                unit: distance.unit.into(),
+            }),
+        }
+    }
+}
+
 #[derive(uniffi::Record)]
 pub struct CreatedExercise {
     pub exercise_id: String,
@@ -272,6 +344,12 @@ pub struct ExerciseDraft {
     pub reps: u32,
     pub weight_kg: f64,
     pub rest_seconds: u32,
+    /// The measure the editor showed targets for.
+    pub measure: Option<MeasureType>,
+    pub target_seconds: Option<u32>,
+    /// Entered distance in `distance_unit`.
+    pub target_distance: Option<f64>,
+    pub distance_unit: Option<DistanceUnit>,
 }
 
 /// A routine entry; `name` is resolved from the exercise catalog.
@@ -284,6 +362,12 @@ pub struct ExercisePlan {
     pub reps: u32,
     pub weight_kg: f64,
     pub rest_seconds: u32,
+    /// The measure the targets were written for (defaults apply otherwise).
+    pub measure: MeasureType,
+    pub target_seconds: Option<u32>,
+    /// Target distance in `distance_unit`, rounded for display.
+    pub target_distance: Option<f64>,
+    pub distance_unit: Option<DistanceUnit>,
 }
 
 #[derive(uniffi::Record)]
@@ -296,12 +380,44 @@ pub struct Routine {
 #[derive(uniffi::Record)]
 pub struct WorkoutSet {
     pub id: String,
+    /// Canonical load; negative means assisted (bodyweight reps only).
     pub weight_kg: f64,
     pub reps: u32,
     pub completed: bool,
     pub kind: SetKind,
+    /// The unit the load was entered in.
+    pub weight_unit: Option<WeightUnit>,
+    pub seconds: Option<u32>,
+    pub distance_m: Option<f64>,
+    pub distance_unit: Option<DistanceUnit>,
+    /// For the active workout: the newest completed set for the same slot,
+    /// exercise, measure, and position. The same lookup prefills new sets.
+    pub previous: Option<PreviousSet>,
     pub effort: Option<Effort>,
     pub note: Option<String>,
+}
+
+#[derive(uniffi::Record)]
+pub struct PreviousSet {
+    pub weight_kg: f64,
+    pub weight_unit: Option<WeightUnit>,
+    pub reps: u32,
+    pub seconds: Option<u32>,
+    pub distance_m: Option<f64>,
+    pub distance_unit: Option<DistanceUnit>,
+}
+
+impl From<&core::WorkoutSet> for PreviousSet {
+    fn from(set: &core::WorkoutSet) -> Self {
+        Self {
+            weight_kg: set.weight_kg,
+            weight_unit: set.weight_unit.map(Into::into),
+            reps: set.reps,
+            seconds: set.seconds,
+            distance_m: set.distance_m,
+            distance_unit: set.distance_unit.map(Into::into),
+        }
+    }
 }
 
 #[derive(uniffi::Record)]
@@ -313,6 +429,8 @@ pub struct WorkoutExercise {
     pub rest_seconds: u32,
     pub sets: Vec<WorkoutSet>,
     pub note: Option<String>,
+    /// The measure as performed.
+    pub measure: MeasureType,
 }
 
 #[derive(uniffi::Record)]
@@ -363,14 +481,22 @@ impl Routine {
                     reps: plan.reps,
                     weight_kg: plan.weight_kg,
                     rest_seconds: plan.rest_seconds,
+                    measure: plan.measure.into(),
+                    target_seconds: plan.target_seconds,
+                    target_distance: plan
+                        .target_distance_m
+                        .zip(plan.distance_unit)
+                        .map(|(metres, unit)| core::display_distance(metres, unit)),
+                    distance_unit: plan.distance_unit.map(Into::into),
                 })
                 .collect(),
         }
     }
 }
 
-impl From<core::Workout> for Workout {
-    fn from(value: core::Workout) -> Self {
+impl Workout {
+    /// Converts a workout; `history` fills each set's previous values (active only).
+    fn resolve(value: core::Workout, history: Option<&[core::Workout]>) -> Self {
         let completed_sets = value.completed_sets();
         let volume_kg = value.volume_kg();
         Self {
@@ -386,26 +512,47 @@ impl From<core::Workout> for Workout {
             exercises: value
                 .exercises
                 .into_iter()
-                .map(|exercise| WorkoutExercise {
-                    id: exercise.id,
-                    template_id: exercise.template_id,
-                    exercise_id: exercise.exercise_id,
-                    name: exercise.name,
-                    rest_seconds: exercise.rest_seconds,
-                    sets: exercise
-                        .sets
-                        .into_iter()
-                        .map(|set| WorkoutSet {
-                            id: set.id,
-                            weight_kg: set.weight_kg,
-                            reps: set.reps,
-                            completed: set.completed,
-                            kind: set.kind.into(),
-                            effort: set.effort.map(Into::into),
-                            note: set.note,
+                .map(|exercise| {
+                    let previous = |index: usize| {
+                        history.and_then(|history| {
+                            core::previous_set(
+                                history,
+                                &exercise.template_id,
+                                &exercise.exercise_id,
+                                exercise.measure,
+                                index,
+                            )
+                            .map(PreviousSet::from)
                         })
-                        .collect(),
-                    note: exercise.note,
+                    };
+                    WorkoutExercise {
+                        sets: exercise
+                            .sets
+                            .iter()
+                            .enumerate()
+                            .map(|(index, set)| WorkoutSet {
+                                id: set.id.clone(),
+                                weight_kg: set.weight_kg,
+                                reps: set.reps,
+                                completed: set.completed,
+                                kind: set.kind.into(),
+                                weight_unit: set.weight_unit.map(Into::into),
+                                seconds: set.seconds,
+                                distance_m: set.distance_m,
+                                distance_unit: set.distance_unit.map(Into::into),
+                                previous: previous(index),
+                                effort: set.effort.map(Into::into),
+                                note: set.note.clone(),
+                            })
+                            .collect(),
+                        id: exercise.id,
+                        template_id: exercise.template_id,
+                        exercise_id: exercise.exercise_id,
+                        name: exercise.name,
+                        rest_seconds: exercise.rest_seconds,
+                        note: exercise.note,
+                        measure: exercise.measure.into(),
+                    }
                 })
                 .collect(),
         }
@@ -420,22 +567,26 @@ fn snapshot(database: &Database) -> Result<Snapshot, RookError> {
         .collect();
     let mut history = Vec::new();
     let mut active = None;
-    for workout in archive.workouts {
+    for workout in archive.workouts.iter().cloned() {
         if workout.finished_ms.is_some() {
-            history.push(workout.into());
+            history.push(Workout::resolve(workout, None));
         } else {
-            active = Some(workout.into());
+            active = Some(Workout::resolve(workout, Some(&archive.workouts)));
         }
     }
     let catalog = core::catalog(&archive.exercises).map_err(DataError::from)?;
     // Archive validation guarantees every plan resolves to a catalog exercise.
     let mut routines: Vec<Routine> = archive
         .routines
-        .into_iter()
+        .iter()
+        .cloned()
         .map(|routine| Routine::resolve(routine, &catalog))
         .collect();
     routines.sort_by_key(|routine| routine.name.to_lowercase());
-    let mut exercises: Vec<Exercise> = catalog.into_iter().map(Into::into).collect();
+    let mut exercises: Vec<Exercise> = catalog
+        .into_iter()
+        .map(|exercise| Exercise::resolve(exercise, &archive))
+        .collect();
     exercises.sort_by_key(|exercise| exercise.name.to_lowercase());
     Ok(Snapshot {
         unit: archive.settings.unit.into(),
@@ -582,6 +733,10 @@ impl RookEngine {
                         reps: exercise.reps,
                         weight_kg: exercise.weight_kg,
                         rest_seconds: exercise.rest_seconds,
+                        measure: exercise.measure.map(Into::into),
+                        target_seconds: exercise.target_seconds,
+                        target_distance: exercise.target_distance,
+                        distance_unit: exercise.distance_unit.map(Into::into),
                     })
                     .collect(),
             )?;
@@ -657,21 +812,15 @@ impl RookEngine {
         })
     }
 
+    /// Applies changed fields only; untouched fields are never re-entered.
     pub fn update_set(
         &self,
         set_id: String,
-        weight: f64,
-        unit: WeightUnit,
-        reps: u32,
+        patch: SetPatch,
         completed: Option<bool>,
     ) -> Result<Snapshot, RookError> {
         self.with_database(|database| {
-            database.update_set(
-                &set_id,
-                core::WeightUnit::from(unit).to_kg(weight),
-                reps,
-                completed,
-            )?;
+            database.update_set(&set_id, patch.into(), completed)?;
             snapshot(database)
         })
     }
@@ -843,6 +992,11 @@ pub fn search_exercises(
     muscle: Option<Muscle>,
     equipment: Option<Equipment>,
 ) -> Result<Vec<Exercise>, RookError> {
+    // Search runs on core types; keep each exercise's resolved distance unit.
+    let units: HashMap<String, DistanceUnit> = exercises
+        .iter()
+        .map(|exercise| (exercise.id.clone(), exercise.default_distance_unit))
+        .collect();
     let catalog: Vec<core::Exercise> = exercises.into_iter().map(Into::into).collect();
     let results = core::search_exercises(
         &catalog,
@@ -853,7 +1007,18 @@ pub fn search_exercises(
     .map_err(|error| RookError::Operation {
         message: error.to_string(),
     })?;
-    Ok(results.into_iter().cloned().map(Into::into).collect())
+    Ok(results
+        .into_iter()
+        .cloned()
+        .map(|exercise| {
+            let unit = units.get(&exercise.id).copied();
+            let mut exercise = Exercise::from(exercise);
+            if let Some(unit) = unit {
+                exercise.default_distance_unit = unit;
+            }
+            exercise
+        })
+        .collect())
 }
 
 #[uniffi::export]
@@ -868,6 +1033,31 @@ pub fn display_weight(weight_kg: f64, unit: WeightUnit) -> Result<f64, RookError
         });
     }
     Ok(displayed)
+}
+
+/// A load in its entered unit, rounded to two decimals (signed for assistance).
+#[uniffi::export]
+pub fn display_load(weight_kg: f64, unit: WeightUnit) -> f64 {
+    core::display_load(weight_kg, unit.into())
+}
+
+/// A distance in its entered unit, rounded to two decimals.
+#[uniffi::export]
+pub fn display_distance(metres: f64, unit: DistanceUnit) -> f64 {
+    core::display_distance(metres, unit.into())
+}
+
+/// Parses `s`, `m:ss`, or `h:mm:ss`.
+#[uniffi::export]
+pub fn parse_duration(text: String) -> Result<u32, RookError> {
+    core::parse_duration(&text).map_err(|error| RookError::Operation {
+        message: error.to_string(),
+    })
+}
+
+#[uniffi::export]
+pub fn format_duration(seconds: u32) -> String {
+    core::format_duration(seconds)
 }
 
 #[uniffi::export]

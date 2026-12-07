@@ -6,14 +6,16 @@ use uuid::Uuid;
 
 mod library;
 mod manage;
+mod measure;
 pub use library::*;
 pub use manage::*;
+pub use measure::*;
 
 pub const MAX_EXERCISES: usize = 50;
 pub const MAX_SETS: u32 = 100;
 pub const MAX_REST_SECONDS: u32 = 3_600;
 pub const KG_PER_POUND: f64 = 0.453_592_37;
-pub const ARCHIVE_VERSION: u32 = 4;
+pub const ARCHIVE_VERSION: u32 = 5;
 pub const MAX_SET_NOTE_CHARS: usize = 500;
 pub const MAX_EXERCISE_NOTE_CHARS: usize = 1_000;
 pub const MAX_WORKOUT_NOTE_CHARS: usize = 2_000;
@@ -141,10 +143,23 @@ fn validate_note(note: &Option<String>, limit: usize) -> Result<(), ValidationEr
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MeasureType {
+    #[default]
     WeightReps,
+    /// Bodyweight repetitions with optional added (+) or assisted (−) load.
+    BodyweightReps,
+    Reps,
+    Duration,
+    Distance,
+    DistanceDuration,
+}
+
+impl MeasureType {
+    fn is_weight_reps(&self) -> bool {
+        *self == Self::WeightReps
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -250,6 +265,16 @@ pub struct ExercisePlan {
     pub reps: u32,
     pub weight_kg: f64,
     pub rest_seconds: u32,
+    /// The measure these targets were written for; a different catalog measure
+    /// uses that measure's defaults instead.
+    #[serde(default, skip_serializing_if = "MeasureType::is_weight_reps")]
+    pub measure: MeasureType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_seconds: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_distance_m: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance_unit: Option<DistanceUnit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -269,6 +294,13 @@ pub struct ExerciseDraft {
     pub reps: u32,
     pub weight_kg: f64,
     pub rest_seconds: u32,
+    /// The measure the editor showed targets for; targets for another measure
+    /// than the linked exercise's are replaced by that measure's defaults.
+    pub measure: Option<MeasureType>,
+    pub target_seconds: Option<u32>,
+    /// Entered distance in `distance_unit`.
+    pub target_distance: Option<f64>,
+    pub distance_unit: Option<DistanceUnit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -280,6 +312,15 @@ pub struct WorkoutSet {
     pub completed: bool,
     #[serde(default, skip_serializing_if = "SetKind::is_working")]
     pub kind: SetKind,
+    /// The unit the load was entered in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight_unit: Option<WeightUnit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance_m: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance_unit: Option<DistanceUnit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<Effort>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -294,6 +335,10 @@ impl WorkoutSet {
             reps,
             completed: false,
             kind,
+            weight_unit: None,
+            seconds: None,
+            distance_m: None,
+            distance_unit: None,
             effort: None,
             note: None,
         }
@@ -316,6 +361,9 @@ pub struct WorkoutExercise {
     pub sets: Vec<WorkoutSet>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// The measure as performed; history keeps it when the exercise changes.
+    #[serde(default, skip_serializing_if = "MeasureType::is_weight_reps")]
+    pub measure: MeasureType,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -427,11 +475,13 @@ fn resolve_exercise(
 
 impl Routine {
     /// Builds a routine and returns any user exercises created for typed names.
+    /// Targets are validated against the linked exercise's measure in Rust.
     pub fn from_draft(
         id: Option<String>,
         name: String,
         exercises: Vec<ExerciseDraft>,
         catalog: &[Exercise],
+        settings: &Settings,
     ) -> Result<(Self, Vec<Exercise>), ValidationError> {
         let mut created = Vec::new();
         let mut plans = Vec::with_capacity(exercises.len());
@@ -442,14 +492,48 @@ impl Routine {
                 catalog,
                 &mut created,
             )?;
-            plans.push(ExercisePlan {
+            let measure = catalog
+                .iter()
+                .chain(&created)
+                .find(|item| item.id == exercise_id)
+                .map_or(MeasureType::WeightReps, |item| item.measure);
+            let mut plan = ExercisePlan {
                 id: exercise.id.unwrap_or_else(new_id),
                 exercise_id,
                 sets: exercise.sets,
                 reps: exercise.reps,
                 weight_kg: exercise.weight_kg,
                 rest_seconds: exercise.rest_seconds,
-            });
+                measure,
+                target_seconds: None,
+                target_distance_m: None,
+                distance_unit: None,
+            };
+            if exercise.measure == Some(measure) {
+                if !measure.uses_reps() {
+                    require(exercise.reps == 0, "This measure does not use repetitions.")?;
+                }
+                plan.target_seconds = exercise.target_seconds;
+                if let (Some(value), Some(unit)) =
+                    (exercise.target_distance, exercise.distance_unit)
+                {
+                    measure::require_precision(value)?;
+                    plan.target_distance_m = Some(unit.to_metres(value));
+                    plan.distance_unit = Some(unit);
+                } else {
+                    require(
+                        exercise.target_distance.is_none() && exercise.distance_unit.is_none(),
+                        "Enter a target distance and unit.",
+                    )?;
+                }
+            } else {
+                let hint = distance_hint(&plan.exercise_id);
+                let unit = default_distance_unit(hint, settings);
+                let (sets, rest) = (plan.sets, plan.rest_seconds);
+                reset_plan_targets(&mut plan, measure, unit);
+                (plan.sets, plan.rest_seconds) = (sets, rest);
+            }
+            plans.push(plan);
         }
         let routine = Self {
             id: id.unwrap_or_else(new_id),
@@ -471,7 +555,7 @@ impl Routine {
         for exercise in &self.exercises {
             unique_id(&exercise.id, &mut ids)?;
             validate_exercise_id(&exercise.exercise_id)?;
-            validate_values(exercise.weight_kg, exercise.reps)?;
+            validate_plan(exercise)?;
             validate_rest(exercise.rest_seconds)?;
             require(
                 (1..=MAX_SETS).contains(&exercise.sets),
@@ -483,19 +567,32 @@ impl Routine {
 }
 
 impl Workout {
+    /// Starts a workout. Each set repeats the kind of the same slot's last
+    /// session and prefills values from the newest completed set for the same
+    /// slot, exercise, and measure, else from the plan or measure defaults.
     pub fn from_routine(
         routine: &Routine,
         catalog: &[Exercise],
+        history: &[Workout],
+        settings: &Settings,
         started_ms: i64,
-        previous: Option<&Self>,
     ) -> Result<Self, ValidationError> {
+        let latest = history
+            .iter()
+            .filter(|workout| workout.routine_id == routine.id && workout.finished_ms.is_some())
+            .max_by_key(|workout| workout.started_ms);
         let mut exercises = Vec::with_capacity(routine.exercises.len());
         for plan in &routine.exercises {
             let exercise = catalog
                 .iter()
                 .find(|exercise| exercise.id == plan.exercise_id)
                 .ok_or_else(|| ValidationError("A routine exercise no longer exists.".into()))?;
-            let earlier = previous.and_then(|workout| {
+            let measure = exercise.measure;
+            let unit = default_distance_unit(
+                last_distance_unit(history, &exercise.id).or(distance_hint(&exercise.id)),
+                settings,
+            );
+            let earlier = latest.and_then(|workout| {
                 workout
                     .exercises
                     .iter()
@@ -507,19 +604,23 @@ impl Workout {
                 exercise_id: exercise.id.clone(),
                 name: exercise.name.clone(),
                 rest_seconds: plan.rest_seconds,
-                sets: (0..plan.sets)
+                sets: (0..plan.sets as usize)
                     .map(|index| {
-                        let same = earlier.and_then(|exercise| exercise.sets.get(index as usize));
-                        let last = same.filter(|set| set.completed);
+                        let mut set = planned_set(plan, measure, unit, settings);
+                        if let Some(last) =
+                            previous_set(history, &plan.id, &exercise.id, measure, index)
+                        {
+                            copy_values(last, &mut set);
+                        }
                         // The kind repeats (warm-ups stay warm-ups); effort and notes do not.
-                        WorkoutSet::new(
-                            last.map_or(plan.weight_kg, |set| set.weight_kg),
-                            last.map_or(plan.reps, |set| set.reps),
-                            same.map_or(SetKind::Working, |set| set.kind),
-                        )
+                        set.kind = earlier
+                            .and_then(|exercise| exercise.sets.get(index))
+                            .map_or(SetKind::Working, |set| set.kind);
+                        set
                     })
                     .collect(),
                 note: None,
+                measure,
             });
         }
         Ok(Self {
@@ -542,10 +643,12 @@ impl Workout {
             .count() as u32
     }
 
-    /// Working volume: completed sets other than warm-ups.
+    /// Working volume: completed weight × reps sets other than warm-ups.
+    /// Bodyweight, timed, and distance sets have no comparable load volume.
     pub fn volume_kg(&self) -> f64 {
         self.exercises
             .iter()
+            .filter(|exercise| exercise.measure == MeasureType::WeightReps)
             .flat_map(|exercise| &exercise.sets)
             .filter(|set| set.counts_as_work())
             .map(|set| set.weight_kg * f64::from(set.reps))
@@ -590,7 +693,7 @@ impl Workout {
             )?;
             for set in &exercise.sets {
                 unique_id(&set.id, &mut ids)?;
-                validate_values(set.weight_kg, set.reps)?;
+                validate_set(exercise.measure, set)?;
                 if let Some(effort) = &set.effort {
                     effort.validate()?;
                 }
@@ -671,7 +774,17 @@ impl Archive {
 pub mod v1 {
     use serde::{Deserialize, Serialize};
 
-    use super::{Settings, WorkoutSet};
+    use super::Settings;
+
+    /// A set as version 1 and schema 1–2 stores wrote it.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct WorkoutSet {
+        pub id: String,
+        pub weight_kg: f64,
+        pub reps: u32,
+        pub completed: bool,
+    }
 
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -733,6 +846,8 @@ pub mod v1 {
 /// names are never merged automatically.
 pub fn migrate_v1(old: v1::Archive) -> Result<Archive, ValidationError> {
     require(old.version == 1, "This backup version is not supported.")?;
+    // Version 1 sets were weight × reps entered in the unit setting (ADR 0005).
+    let unit = old.settings.unit;
     let mut workouts = old.workouts;
     workouts.sort_by(|left, right| {
         right
@@ -784,6 +899,10 @@ pub fn migrate_v1(old: v1::Archive) -> Result<Archive, ValidationError> {
                         reps: plan.reps,
                         weight_kg: plan.weight_kg,
                         rest_seconds: plan.rest_seconds,
+                        measure: MeasureType::WeightReps,
+                        target_seconds: None,
+                        target_distance_m: None,
+                        distance_unit: None,
                     })
                     .collect(),
             })
@@ -806,8 +925,18 @@ pub fn migrate_v1(old: v1::Archive) -> Result<Archive, ValidationError> {
                         template_id: exercise.template_id,
                         name: exercise.name,
                         rest_seconds: exercise.rest_seconds,
-                        sets: exercise.sets,
+                        sets: exercise
+                            .sets
+                            .into_iter()
+                            .map(|set| WorkoutSet {
+                                id: set.id,
+                                completed: set.completed,
+                                weight_unit: Some(unit),
+                                ..WorkoutSet::new(set.weight_kg, set.reps, SetKind::Working)
+                            })
+                            .collect(),
                         note: None,
+                        measure: MeasureType::WeightReps,
                     })
                     .collect(),
                 note: None,
@@ -851,6 +980,10 @@ mod tests {
             reps: 8,
             weight_kg: 50.0,
             rest_seconds: 90,
+            measure: Some(MeasureType::WeightReps),
+            target_seconds: None,
+            target_distance: None,
+            distance_unit: None,
         }
     }
 
@@ -904,10 +1037,12 @@ mod tests {
                     .iter()
                     .map(|&(kind, completed)| WorkoutSet {
                         completed,
+                        weight_unit: Some(WeightUnit::Kg),
                         ..WorkoutSet::new(50.0, 10, kind)
                     })
                     .collect(),
                 note: None,
+                measure: MeasureType::WeightReps,
             }],
             note: None,
         }
@@ -987,13 +1122,15 @@ mod tests {
                 ..draft(None, "Synthetic press")
             }],
             &[],
+            &Settings::default(),
         )
         .expect("routine");
         let catalog = vec![Exercise {
             id: routine.exercises[0].exercise_id.clone(),
             ..Exercise::user("Synthetic press").expect("exercise")
         }];
-        let mut first = Workout::from_routine(&routine, &catalog, 1_000, None).expect("first");
+        let mut first = Workout::from_routine(&routine, &catalog, &[], &Settings::default(), 1_000)
+            .expect("first");
         assert!(
             first.exercises[0]
                 .sets
@@ -1004,7 +1141,15 @@ mod tests {
         first.exercises[0].sets[0].effort = Some(Effort::Rpe(6.0));
         first.exercises[0].sets[0].note = Some("Synthetic".into());
         first.exercises[0].sets[2].kind = SetKind::Drop;
-        let next = Workout::from_routine(&routine, &catalog, 2_000, Some(&first)).expect("next");
+        first.finished_ms = Some(1_500);
+        let next = Workout::from_routine(
+            &routine,
+            &catalog,
+            &[first.clone()],
+            &Settings::default(),
+            2_000,
+        )
+        .expect("next");
         let kinds: Vec<_> = next.exercises[0].sets.iter().map(|set| set.kind).collect();
         assert_eq!(kinds, [SetKind::Warmup, SetKind::Working, SetKind::Drop]);
         assert!(
@@ -1033,6 +1178,7 @@ mod tests {
                 draft(None, "Archived row"),
             ],
             &catalog,
+            &Settings::default(),
         )
         .expect("routine");
         let ids: Vec<_> = routine
@@ -1061,6 +1207,7 @@ mod tests {
             "Synthetic".into(),
             vec![draft(Some(&new_id()), "Press")],
             &catalog,
+            &Settings::default(),
         );
         assert!(missing.is_err());
     }
@@ -1073,6 +1220,7 @@ mod tests {
             "Synthetic".into(),
             vec![draft(Some(&exercise.id), "Bench press")],
             std::slice::from_ref(&exercise),
+            &Settings::default(),
         )
         .expect("routine");
         let mut archive = Archive {
@@ -1102,6 +1250,7 @@ mod tests {
                 draft(None, "OHP"),
             ],
             &catalog,
+            &Settings::default(),
         )
         .expect("routine");
         assert_eq!(routine.exercises[0].exercise_id, "rook:barbell-bench-press");
@@ -1116,6 +1265,7 @@ mod tests {
             "Synthetic".into(),
             vec![draft(None, "overhead press")],
             &with_user,
+            &Settings::default(),
         )
         .expect("routine");
         assert!(created.is_empty());
@@ -1132,6 +1282,7 @@ mod tests {
             "Synthetic".into(),
             vec![draft(Some("rook:barbell-back-squat"), "Barbell back squat")],
             &catalog(&[]).expect("catalog"),
+            &Settings::default(),
         )
         .expect("routine");
         assert!(created.is_empty());

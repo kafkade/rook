@@ -164,3 +164,15 @@ rook:barbell-thruster
 rook:kettlebell-clean
 rook:kettlebell-snatch
 rook:turkish-get-up
+rook:plank
+rook:side-plank
+rook:dead-hang
+rook:wall-sit
+rook:hollow-hold
+rook:jump-rope
+rook:farmers-carry
+rook:suitcase-carry
+rook:rowing-machine
+rook:running
+rook:stationary-bike
+rook:ski-erg
