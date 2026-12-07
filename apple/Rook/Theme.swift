@@ -16,9 +16,10 @@ enum RookColor {
         UIColor(red: 0.31, green: 0.38, blue: 0.47, alpha: 1),
         UIColor(red: 0.70, green: 0.77, blue: 0.85, alpha: 1)
     )
+    /// The brand blue: Flexoki blue-600 #205EA6 in light, blue-200 #92BFDB in dark (ADR 0014).
     static let accent = adaptive(
-        UIColor(red: 0.45, green: 0.29, blue: 0.07, alpha: 1),
-        UIColor(red: 1, green: 0.835, blue: 0.51, alpha: 1)
+        UIColor(red: 0.125, green: 0.369, blue: 0.651, alpha: 1),
+        UIColor(red: 0.573, green: 0.749, blue: 0.859, alpha: 1)
     )
     static let onAccent = adaptive(
         .white, UIColor(red: 0.063, green: 0.114, blue: 0.188, alpha: 1)

@@ -10,7 +10,7 @@ The browser comparison is illustrative, not native-rendering evidence.
 THESIS: Route markers. Show completed work and the next editable set clearly;
 reject decorative motivation, rings, and dense dashboard chrome.
 
-OWN-WORLD: Adaptive slate/navy surfaces, warm amber interaction tint, native
+OWN-WORLD: Adaptive slate/navy surfaces, brand-blue interaction tint, native
 SF text with tabular values, compact comparisons, and generous touch targets.
 
 STORY: The user records their own effort, sees where they are, and returns

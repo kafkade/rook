@@ -2,8 +2,8 @@
 name: rook
 description: Route markers for a native iPhone workout record.
 colors:
-  accent-light: "rgb(45% 29% 7%)"
-  accent-dark: "rgb(100% 83.5% 51%)"
+  accent-light: "rgb(12.5% 36.9% 65.1%)"
+  accent-dark: "rgb(57.3% 74.9% 85.9%)"
   on-accent-light: "rgb(100% 100% 100%)"
   on-accent-dark: "rgb(6.3% 11.4% 18.8%)"
   canvas-light: "rgb(93% 95% 97%)"
@@ -78,13 +78,13 @@ components:
 
 **Creative North Star: "Route markers"**
 
-rook is a native iPhone Operate interface for recording sets between efforts. Route markers makes completed work and the next editable set easy to find through adaptive navy/slate surfaces, warm amber interaction tint, and clear completion marks.
+rook is a native iPhone Operate interface for recording sets between efforts. Route markers makes completed work and the next editable set easy to find through adaptive navy/slate surfaces, the brand-blue interaction tint, and clear completion marks.
 
 Native SF typography, Dynamic Type, lists, controls, and navigation carry the interface. Brand expression stays in adaptive roles and meaningful markers; decorative motivation, rings, and dense dashboard chrome do not belong in the active-workout surface.
 
 **Key Characteristics:**
 
-- Adaptive navy/slate surfaces with amber interaction tint.
+- Adaptive navy/slate surfaces with the brand-blue interaction tint.
 - System SF text styles, tabular training values, and generous touch targets.
 - Native list hierarchy and explicit incomplete/completed set markers.
 
@@ -92,14 +92,14 @@ This documents the built SwiftUI implementation, not a proposed redesign. The na
 
 ## Colors
 
-The palette pairs cool adaptive surfaces with an amber interaction role; light and dark are role variants, not a generated color ramp.
+The palette pairs cool adaptive surfaces with a brand-blue interaction role, the app icon's colour (ADR 0014); light and dark are role variants, not a generated color ramp.
 
 Frontmatter percentages preserve the UIColor RGB fractions in `apple/Rook/Theme.swift` exactly: each channel is multiplied by 100, alpha remains opaque, and UIColor.white maps to full RGB channels. The suffix selects the native appearance variant. These are serialized descriptions of the native colors, not a stylesheet to replace adaptive UIColor providers.
 
 ### Primary
 
-- **Amber interaction — `accent-light` / `accent-dark`:** global tint, prominent actions, rest actions, exercise progress, completed markers, and separate Progress chart marks.
-- **On amber — `on-accent-light` / `on-accent-dark`:** foreground for `rookPrimary()` and completed-set controls. Keep it paired with the matching appearance's accent.
+- **Brand-blue interaction — `accent-light` / `accent-dark`:** Flexoki blue-600 `#205EA6` in light and blue-200 `#92BFDB` in dark, as in the app icon. White on blue-600 is 6.5 : 1 and dark text on blue-200 8.6 : 1. Used for global tint, prominent actions, rest actions, exercise progress, completed markers, and separate Progress chart marks.
+- **On blue — `on-accent-light` / `on-accent-dark`:** foreground for `rookPrimary()` and completed-set controls. Keep it paired with the matching appearance's accent.
 
 ### Neutral
 
@@ -202,7 +202,7 @@ Sidecar HTML/CSS is a panel-only illustrative adapter, not shipped web component
 
 ### Do:
 
-- Do preserve Route markers, adaptive navy/slate surfaces, amber interaction tint, and explicit completion states.
+- Do preserve Route markers, adaptive navy/slate surfaces, the brand-blue interaction tint, and explicit completion states.
 - Do keep system primary text, SF text styles, Dynamic Type, and native control geometry.
 - Do preserve explicit minimum 44 pt workout targets and accessibility-size vertical set rows.
 - Do retain the explicit secondary-text role on the active-workout exercise footer.
