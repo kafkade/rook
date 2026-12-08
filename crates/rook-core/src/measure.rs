@@ -5,6 +5,8 @@
 //! most two decimal places and display rounds to two decimals, so every
 //! accepted value reads back exactly as entered.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -400,31 +402,84 @@ pub fn copy_values(from: &WorkoutSet, to: &mut WorkoutSet) {
     to.distance_unit = from.distance_unit;
 }
 
-/// The newest completed set at `index` for the same routine slot, exercise,
-/// and performed measure. Shared by prefill and the previous-value label.
-pub fn previous_set<'a>(
-    history: &'a [Workout],
-    template_id: &str,
-    exercise_id: &str,
-    measure: MeasureType,
-    index: usize,
-) -> Option<&'a WorkoutSet> {
-    let mut finished: Vec<&Workout> = history
-        .iter()
-        .filter(|workout| workout.finished_ms.is_some())
-        .collect();
-    finished.sort_by_key(|workout| std::cmp::Reverse(workout.started_ms));
-    finished.into_iter().find_map(|workout| {
-        workout
+/// Previous performance, keyed by exercise rather than routine (ADR 0004, #21).
+///
+/// For each exercise, the previous session is the newest finished workout (by
+/// start time, then ID) with a completed set of that exercise. Rows match by
+/// occurrence: the Nth row of an exercise in a workout maps to the Nth row of
+/// the same exercise in that one session, counting every row. Positions the
+/// session lacks, did not complete, or performed in another measure have no
+/// previous value; older sessions are never consulted for them.
+pub struct PreviousSessions<'a> {
+    /// One entry per wanted exercise; a workout holds few exercises.
+    sessions: Vec<(String, Option<&'a Workout>)>,
+}
+
+impl<'a> PreviousSessions<'a> {
+    /// Selects the sessions for the `wanted` exercise IDs in one pass over
+    /// `history`; unfinished workouts are ignored.
+    pub fn new<'w>(history: &'a [Workout], wanted: impl IntoIterator<Item = &'w str>) -> Self {
+        let mut sessions: Vec<(String, Option<&'a Workout>)> = Vec::new();
+        for id in wanted {
+            if !sessions.iter().any(|(seen, _)| seen == id) {
+                sessions.push((id.to_owned(), None));
+            }
+        }
+        for workout in history
+            .iter()
+            .filter(|workout| workout.finished_ms.is_some())
+        {
+            for (id, best) in &mut sessions {
+                let performed = workout.exercises.iter().any(|exercise| {
+                    exercise.exercise_id == *id && exercise.sets.iter().any(|set| set.completed)
+                });
+                let newer = best.is_none_or(|best| {
+                    (workout.started_ms, std::cmp::Reverse(&workout.id))
+                        > (best.started_ms, std::cmp::Reverse(&best.id))
+                });
+                if performed && newer {
+                    *best = Some(workout);
+                }
+            }
+        }
+        Self { sessions }
+    }
+
+    /// The previous completed set at `index` of the `occurrence`-th row of
+    /// `exercise_id` (see [`occurrences`]), if that row used `measure`.
+    pub fn set(
+        &self,
+        exercise_id: &str,
+        measure: MeasureType,
+        occurrence: usize,
+        index: usize,
+    ) -> Option<&'a WorkoutSet> {
+        self.sessions
+            .iter()
+            .find(|(id, _)| id == exercise_id)?
+            .1?
             .exercises
             .iter()
-            .filter(|exercise| {
-                exercise.template_id == template_id
-                    && exercise.exercise_id == exercise_id
-                    && exercise.measure == measure
-            })
-            .find_map(|exercise| exercise.sets.get(index).filter(|set| set.completed))
-    })
+            .filter(|exercise| exercise.exercise_id == exercise_id)
+            .nth(occurrence)
+            .filter(|exercise| exercise.measure == measure)?
+            .sets
+            .get(index)
+            .filter(|set| set.completed)
+    }
+}
+
+/// Each row's occurrence among earlier rows with the same exercise ID.
+pub fn occurrences<'b>(exercise_ids: impl IntoIterator<Item = &'b str>) -> Vec<usize> {
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    exercise_ids
+        .into_iter()
+        .map(|id| {
+            let count = seen.entry(id).or_default();
+            *count += 1;
+            *count - 1
+        })
+        .collect()
 }
 
 /// The distance unit of the newest completed set of an exercise, across
@@ -868,23 +923,28 @@ mod tests {
         assert_eq!(last_distance_unit(&history[2..], &carry), None);
     }
 
-    #[test]
-    fn previous_sets_match_slot_exercise_measure_and_completion() {
-        let exercise =
-            |template: &str, exercise_id: &str, measure, completed| crate::WorkoutExercise {
-                id: crate::new_id(),
-                template_id: template.into(),
-                exercise_id: exercise_id.into(),
-                name: "Synthetic".into(),
-                rest_seconds: 60,
-                sets: vec![WorkoutSet {
-                    completed,
+    /// A finished-workout row of `exercise_id` with one set per entry of `completed`.
+    fn row(exercise_id: &str, measure: MeasureType, completed: &[bool]) -> crate::WorkoutExercise {
+        crate::WorkoutExercise {
+            id: crate::new_id(),
+            template_id: crate::new_id(),
+            exercise_id: exercise_id.into(),
+            name: "Synthetic".into(),
+            rest_seconds: 60,
+            sets: completed
+                .iter()
+                .map(|completed| WorkoutSet {
+                    completed: *completed,
                     ..set_for(measure)
-                }],
-                note: None,
-                measure,
-            };
-        let workout = |started_ms, exercises| Workout {
+                })
+                .collect(),
+            note: None,
+            measure,
+        }
+    }
+
+    fn session(started_ms: i64, exercises: Vec<crate::WorkoutExercise>) -> Workout {
+        Workout {
             id: crate::new_id(),
             routine_id: crate::new_id(),
             routine_name: "Synthetic".into(),
@@ -893,31 +953,131 @@ mod tests {
             rest_end_ms: None,
             exercises,
             note: None,
-        };
-        let (slot, plank, other) = (crate::new_id(), crate::new_id(), crate::new_id());
+        }
+    }
+
+    #[test]
+    fn previous_values_come_from_the_exercise_s_newest_session_in_any_routine() {
+        use MeasureType::Duration;
+        let (plank, other) = (crate::new_id(), crate::new_id());
+        let mut active = session(9_000, vec![row(&plank, Duration, &[true])]);
+        active.finished_ms = None;
         let history = vec![
-            workout(
-                4_000,
-                vec![exercise(&slot, &other, MeasureType::Duration, true)],
-            ),
-            workout(
-                3_000,
-                vec![exercise(&slot, &plank, MeasureType::Duration, false)],
-            ),
-            workout(
-                2_000,
-                vec![exercise(&slot, &plank, MeasureType::WeightReps, true)],
-            ),
-            workout(
-                1_000,
-                vec![exercise(&slot, &plank, MeasureType::Duration, true)],
-            ),
+            active,
+            session(4_000, vec![row(&other, Duration, &[true])]),
+            session(3_000, vec![row(&plank, Duration, &[false, false])]),
+            session(2_000, vec![row(&plank, Duration, &[true, false])]),
+            session(1_000, vec![row(&plank, Duration, &[true, true, true])]),
         ];
-        let found = previous_set(&history, &slot, &plank, MeasureType::Duration, 0).expect("found");
+        let previous = PreviousSessions::new(&history, [plank.as_str()]);
+        let found = previous.set(&plank, Duration, 0, 0).expect("found");
         assert_eq!(
             found.id, history[3].exercises[0].sets[0].id,
-            "skips replaced, incomplete, and other measures"
+            "skips the active workout, other exercises, and sessions without a completed set; \
+             routine slots and routines do not matter"
         );
-        assert!(previous_set(&history, &slot, &plank, MeasureType::Duration, 1).is_none());
+        assert!(
+            previous.set(&plank, Duration, 0, 1).is_none(),
+            "not completed"
+        );
+        assert!(
+            previous.set(&plank, Duration, 0, 2).is_none(),
+            "positions the session lacks never come from an older session"
+        );
+        assert!(
+            previous.set(&other, Duration, 0, 0).is_none(),
+            "not requested"
+        );
+    }
+
+    #[test]
+    fn previous_session_is_chosen_by_exercise_and_its_rows_by_occurrence_and_measure() {
+        use MeasureType::{Duration, WeightReps};
+        let press = crate::new_id();
+        let history = vec![
+            session(
+                3_000,
+                vec![
+                    row(&press, WeightReps, &[false]),
+                    row(&press, WeightReps, &[true]),
+                ],
+            ),
+            session(
+                2_000,
+                vec![
+                    row(&press, WeightReps, &[true]),
+                    row(&press, WeightReps, &[true]),
+                    row(&press, WeightReps, &[true]),
+                ],
+            ),
+        ];
+        let previous = PreviousSessions::new(&history, [press.as_str(), press.as_str()]);
+        assert!(
+            previous.set(&press, WeightReps, 0, 0).is_none(),
+            "a skipped first row keeps its place"
+        );
+        assert_eq!(
+            previous.set(&press, WeightReps, 1, 0).map(|set| &set.id),
+            Some(&history[0].exercises[1].sets[0].id)
+        );
+        assert!(
+            previous.set(&press, WeightReps, 2, 0).is_none(),
+            "a missing occurrence does not fall back to an older session"
+        );
+
+        let plank = crate::new_id();
+        let history = vec![
+            session(2_000, vec![row(&plank, WeightReps, &[true])]),
+            session(1_000, vec![row(&plank, Duration, &[true])]),
+        ];
+        let previous = PreviousSessions::new(&history, [plank.as_str()]);
+        assert!(
+            previous.set(&plank, Duration, 0, 0).is_none(),
+            "after a measure change the newest session has no comparable value"
+        );
+        assert!(previous.set(&plank, WeightReps, 0, 0).is_some());
+
+        let merged = vec![session(
+            1_000,
+            vec![
+                row(&plank, Duration, &[true]),
+                row(&plank, WeightReps, &[true]),
+            ],
+        )];
+        let previous = PreviousSessions::new(&merged, [plank.as_str()]);
+        assert!(
+            previous.set(&plank, WeightReps, 0, 0).is_none(),
+            "rows from a merge keep their places"
+        );
+        assert_eq!(
+            previous.set(&plank, WeightReps, 1, 0).map(|set| &set.id),
+            Some(&merged[0].exercises[1].sets[0].id)
+        );
+    }
+
+    #[test]
+    fn previous_session_ties_break_by_id_regardless_of_input_order() {
+        let press = crate::new_id();
+        let mut first = session(1_000, vec![row(&press, MeasureType::WeightReps, &[true])]);
+        let mut second = session(1_000, vec![row(&press, MeasureType::WeightReps, &[true])]);
+        first.id = "00000000-0000-4000-8000-000000000001".into();
+        second.id = "00000000-0000-4000-8000-000000000002".into();
+        // Finishing order does not matter; recency is start time, then ID.
+        second.finished_ms = Some(5_000);
+        let expected = first.exercises[0].sets[0].id.clone();
+        for history in [vec![first.clone(), second.clone()], vec![second, first]] {
+            let previous = PreviousSessions::new(&history, [press.as_str()]);
+            assert_eq!(
+                previous
+                    .set(&press, MeasureType::WeightReps, 0, 0)
+                    .map(|set| &set.id),
+                Some(&expected)
+            );
+        }
+    }
+
+    #[test]
+    fn occurrences_count_earlier_rows_of_the_same_exercise() {
+        assert_eq!(occurrences(["a", "b", "a", "a", "b"]), [0, 0, 1, 2, 1]);
     }
 }

@@ -69,6 +69,12 @@
 - The app states rook's privacy promise: "Your data is yours." Settings
   explains that data stays on the device, encrypted with SQLCipher AES-256, with
   no account, servers, or tracking.
+- The Previous column and the values a new workout starts with now follow the
+  exercise across routines: they come from the most recent finished workout
+  with at least one completed set of that exercise, whichever routine it was
+  in. Set positions that session didn't
+  complete show "—" and start from the routine's targets. Starting values are
+  editable and never mark a set done.
 
 ### Fixed
 

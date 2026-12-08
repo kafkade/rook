@@ -22,3 +22,6 @@ rook-core.workspace = true
 rook-db.workspace = true
 uniffi.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
