@@ -567,9 +567,10 @@ impl Routine {
 }
 
 impl Workout {
-    /// Starts a workout. Each set repeats the kind of the same slot's last
-    /// session and prefills values from the newest completed set for the same
-    /// slot, exercise, and measure, else from the plan or measure defaults.
+    /// Starts a workout. Values prefill from the exercise's previous session
+    /// in any routine ([`PreviousSessions`]), else from the plan or measure
+    /// defaults; sets always start incomplete. Each set repeats the kind of the
+    /// same routine slot's last session; effort and notes are never copied.
     pub fn from_routine(
         routine: &Routine,
         catalog: &[Exercise],
@@ -581,8 +582,21 @@ impl Workout {
             .iter()
             .filter(|workout| workout.routine_id == routine.id && workout.finished_ms.is_some())
             .max_by_key(|workout| workout.started_ms);
+        let previous = PreviousSessions::new(
+            history,
+            routine
+                .exercises
+                .iter()
+                .map(|plan| plan.exercise_id.as_str()),
+        );
+        let occurrence = occurrences(
+            routine
+                .exercises
+                .iter()
+                .map(|plan| plan.exercise_id.as_str()),
+        );
         let mut exercises = Vec::with_capacity(routine.exercises.len());
-        for plan in &routine.exercises {
+        for (plan, occurrence) in routine.exercises.iter().zip(occurrence) {
             let exercise = catalog
                 .iter()
                 .find(|exercise| exercise.id == plan.exercise_id)
@@ -607,9 +621,7 @@ impl Workout {
                 sets: (0..plan.sets as usize)
                     .map(|index| {
                         let mut set = planned_set(plan, measure, unit, settings);
-                        if let Some(last) =
-                            previous_set(history, &plan.id, &exercise.id, measure, index)
-                        {
+                        if let Some(last) = previous.set(&exercise.id, measure, occurrence, index) {
                             copy_values(last, &mut set);
                         }
                         // The kind repeats (warm-ups stay warm-ups); effort and notes do not.
@@ -1110,6 +1122,100 @@ mod tests {
             serde_json::from_str::<WorkoutSet>(&json).expect("round trip"),
             tagged
         );
+    }
+
+    #[test]
+    fn values_prefill_from_another_routine_for_every_measure_and_start_incomplete() {
+        let values = |set: &WorkoutSet| {
+            (
+                set.weight_kg,
+                set.weight_unit,
+                set.reps,
+                set.seconds,
+                set.distance_m,
+                set.distance_unit,
+            )
+        };
+        let settings = Settings::default();
+        for measure in [
+            MeasureType::WeightReps,
+            MeasureType::BodyweightReps,
+            MeasureType::Reps,
+            MeasureType::Duration,
+            MeasureType::Distance,
+            MeasureType::DistanceDuration,
+        ] {
+            let exercise = Exercise {
+                measure,
+                ..Exercise::user("Synthetic move").expect("exercise")
+            };
+            let catalog = vec![exercise.clone()];
+            let routine = |name: &str| {
+                let plan = ExerciseDraft {
+                    sets: 2,
+                    measure: None,
+                    ..draft(Some(&exercise.id), "Synthetic move")
+                };
+                Routine::from_draft(None, name.into(), vec![plan], &catalog, &settings)
+                    .expect("routine")
+                    .0
+            };
+            let (first_routine, second_routine) = (routine("Synthetic A"), routine("Synthetic B"));
+            let mut first = Workout::from_routine(&first_routine, &catalog, &[], &settings, 1_000)
+                .expect("first");
+            let set = &mut first.exercises[0].sets[0];
+            set.completed = true;
+            set.kind = SetKind::Warmup;
+            set.effort = Some(Effort::Rpe(7.0));
+            set.note = Some("Synthetic".into());
+            if measure.uses_reps() {
+                set.reps = 11;
+            }
+            if measure.uses_seconds() {
+                set.seconds = Some(75);
+            }
+            if measure.uses_distance() {
+                (set.distance_m, set.distance_unit) = (Some(1_609.344), Some(DistanceUnit::Mi));
+            }
+            if matches!(
+                measure,
+                MeasureType::WeightReps | MeasureType::BodyweightReps
+            ) {
+                (set.weight_kg, set.weight_unit) = (-9.071_847_4, Some(WeightUnit::Lb));
+            }
+            first.finished_ms = Some(1_500);
+
+            let planned = Workout::from_routine(&second_routine, &catalog, &[], &settings, 2_000)
+                .expect("plan");
+            let next = Workout::from_routine(
+                &second_routine,
+                &catalog,
+                &[first.clone()],
+                &settings,
+                2_000,
+            )
+            .expect("next");
+            let (sets, last) = (&next.exercises[0].sets, &first.exercises[0].sets[0]);
+            assert_eq!(
+                values(&sets[0]),
+                values(last),
+                "{measure:?}: entered values and units"
+            );
+            assert_eq!(
+                values(&sets[1]),
+                values(&planned.exercises[0].sets[1]),
+                "{measure:?}: plan fills the rest"
+            );
+            assert!(
+                sets.iter()
+                    .all(|set| !set.completed && set.effort.is_none() && set.note.is_none())
+            );
+            assert_eq!(
+                sets[0].kind,
+                SetKind::Working,
+                "{measure:?}: kinds follow the routine slot"
+            );
+        }
     }
 
     #[test]

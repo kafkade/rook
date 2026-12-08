@@ -62,8 +62,7 @@ Rows, template IDs, set IDs, and performed names are unchanged, so a workout
 can hold two rows for the kept exercise and Progress aggregates them. A merge
 preview carries a fingerprint of the affected records; the merge re-checks it
 inside its write transaction, and the app also binds it to the store session
-the preview came from. Previous-performance prefill still follows the routine
-slot; prefill keyed by exercise across routines belongs to #21.
+the preview came from.
 
 Sets have a kind (warm-up, working, drop, failure), optional effort, and an
 optional note; workout exercises and workouts have optional notes (ADR 0005).
@@ -87,10 +86,20 @@ as entered. Each routine entry records the measure its targets were written
 for; when an exercise's measure changes (an edit or a merge), its routine
 targets reset to that measure's defaults while sets and rest are kept. History
 is never rewritten. Volume counts only weight × reps; Progress charts the
-natural metric per measure, keyed by exercise and measure. Prefill and the
-Previous column use the last finished workout's completed set at the same
-slot, exercise, measure, and index. Schema 6 and archive version 5 add the
+natural metric per measure, keyed by exercise and measure. Schema 6 and archive version 5 add the
 entered units; earlier stores and archives fill them from their settings.
+
+Previous performance follows the exercise, not the routine (ADR 0004, #21).
+An exercise's previous session is the newest finished workout (by start time,
+then ID) with a completed set of it, from any routine. Its Nth row of the
+exercise answers the Nth row in the new workout, counting every row. Each set
+shows that row's completed set at the same position, and a new workout
+prefills values and entered units from it; positions the session lacks, did
+not complete, or performed in another measure show "—" and take the routine
+plan's values. Older sessions are never mixed in. Prefilled sets start
+incomplete and stay editable; set kinds still repeat per routine slot, and
+effort and notes are never copied. `PreviousSessions` in
+`rook-core/src/measure.rs` serves both the prefill and the Previous column.
 
 Schema 4 adds no tables: it marks stores whose routines and workouts may
 reference bundled `rook:` IDs, so older binaries refuse them as newer instead

@@ -390,8 +390,9 @@ pub struct WorkoutSet {
     pub seconds: Option<u32>,
     pub distance_m: Option<f64>,
     pub distance_unit: Option<DistanceUnit>,
-    /// For the active workout: the newest completed set for the same slot,
-    /// exercise, measure, and position. The same lookup prefills new sets.
+    /// For the active workout: the completed set at the same position in the
+    /// exercise's previous session, in any routine (`core::PreviousSessions`).
+    /// The same lookup prefills a new workout.
     pub previous: Option<PreviousSet>,
     pub effort: Option<Effort>,
     pub note: Option<String>,
@@ -498,6 +499,19 @@ impl Workout {
     /// Converts a workout; `history` fills each set's previous values (active only).
     fn resolve(value: core::Workout, history: Option<&[core::Workout]>) -> Self {
         let completed_sets = value.completed_sets();
+        let ids = || {
+            value
+                .exercises
+                .iter()
+                .map(|exercise| exercise.exercise_id.as_str())
+        };
+        // Only the active workout shows previous values.
+        let previous = history.map(|history| {
+            (
+                core::PreviousSessions::new(history, ids()),
+                core::occurrences(ids()),
+            )
+        });
         let volume_kg = value.volume_kg();
         Self {
             id: value.id,
@@ -512,17 +526,18 @@ impl Workout {
             exercises: value
                 .exercises
                 .into_iter()
-                .map(|exercise| {
+                .enumerate()
+                .map(|(row, exercise)| {
                     let previous = |index: usize| {
-                        history.and_then(|history| {
-                            core::previous_set(
-                                history,
-                                &exercise.template_id,
-                                &exercise.exercise_id,
-                                exercise.measure,
-                                index,
-                            )
-                            .map(PreviousSet::from)
+                        previous.as_ref().and_then(|(sessions, occurrences)| {
+                            sessions
+                                .set(
+                                    &exercise.exercise_id,
+                                    exercise.measure,
+                                    occurrences[row],
+                                    index,
+                                )
+                                .map(PreviousSet::from)
                         })
                     };
                     WorkoutExercise {
@@ -1067,4 +1082,116 @@ pub fn canonical_weight(weight: f64, unit: WeightUnit) -> Result<f64, RookError>
         message: error.to_string(),
     })?;
     Ok(kg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan(exercise_id: &str, name: &str, sets: u32) -> ExerciseDraft {
+        ExerciseDraft {
+            id: None,
+            exercise_id: Some(exercise_id.into()),
+            name: name.into(),
+            sets,
+            reps: 5,
+            weight_kg: 60.0,
+            rest_seconds: 90,
+            measure: Some(MeasureType::WeightReps),
+            target_seconds: None,
+            target_distance: None,
+            distance_unit: None,
+        }
+    }
+
+    #[test]
+    fn previous_values_and_prefill_follow_the_exercise_across_routines() {
+        let directory = tempfile::tempdir().expect("directory");
+        let path = directory.path().join("synthetic.sqlite");
+        let engine =
+            RookEngine::new(path.to_string_lossy().into_owned(), vec![7; 32]).expect("engine");
+        let bench = "rook:barbell-bench-press";
+        engine
+            .save_routine(None, "Synthetic A".into(), vec![plan(bench, "Bench", 1)])
+            .expect("routine A");
+        let snapshot = engine
+            .save_routine(
+                None,
+                "Synthetic B".into(),
+                vec![
+                    plan("rook:seated-cable-row", "Row", 1),
+                    plan(bench, "Bench", 2),
+                ],
+            )
+            .expect("routine B");
+        let (first, second) = (
+            snapshot.routines[0].id.clone(),
+            snapshot.routines[1].id.clone(),
+        );
+
+        let active = engine
+            .start_workout(first)
+            .expect("start A")
+            .active
+            .expect("active A");
+        let set = active.exercises[0].sets[0].id.clone();
+        let entered = SetPatch {
+            reps: Some(7),
+            seconds: None,
+            load: Some(LoadPatch::Set {
+                value: 100.0,
+                unit: WeightUnit::Lb,
+            }),
+            distance: None,
+        };
+        engine.update_set(set, entered, Some(true)).expect("log");
+        engine.finish_workout().expect("finish A");
+
+        let active = engine
+            .start_workout(second)
+            .expect("start B")
+            .active
+            .expect("active B");
+        assert!(
+            active.exercises[0].sets[0].previous.is_none(),
+            "the row was never performed"
+        );
+        let sets = &active.exercises[1].sets;
+        let previous = sets[0].previous.as_ref().expect("previous from routine A");
+        assert_eq!(previous.reps, 7);
+        assert!(
+            matches!(previous.weight_unit, Some(WeightUnit::Lb)),
+            "entered unit kept"
+        );
+        assert_eq!(display_load(previous.weight_kg, WeightUnit::Lb), 100.0);
+        assert_eq!(
+            (sets[0].reps, sets[0].weight_kg),
+            (7, previous.weight_kg),
+            "prefilled"
+        );
+        assert!(matches!(sets[0].weight_unit, Some(WeightUnit::Lb)));
+        assert!(
+            sets.iter().all(|set| !set.completed),
+            "prefill never completes a set"
+        );
+        assert!(sets[1].previous.is_none(), "no second set last time");
+        assert_eq!(sets[1].reps, 5, "the plan fills positions without history");
+
+        let edit = SetPatch {
+            reps: Some(9),
+            seconds: None,
+            load: None,
+            distance: None,
+        };
+        let active = engine
+            .update_set(sets[0].id.clone(), edit, None)
+            .expect("edit")
+            .active
+            .expect("active");
+        let set = &active.exercises[1].sets[0];
+        assert_eq!(set.reps, 9, "prefilled values stay editable");
+        assert!(!set.completed);
+        assert_eq!(set.previous.as_ref().map(|previous| previous.reps), Some(7));
+        engine.close().expect("close");
+    }
 }
