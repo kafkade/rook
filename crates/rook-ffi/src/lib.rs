@@ -437,7 +437,8 @@ pub struct WorkoutExercise {
 #[derive(uniffi::Record)]
 pub struct Workout {
     pub id: String,
-    pub routine_id: String,
+    /// `None` for a workout started empty.
+    pub routine_id: Option<String>,
     pub routine_name: String,
     pub started_ms: i64,
     pub finished_ms: Option<i64>,
@@ -823,6 +824,65 @@ impl RookEngine {
     pub fn start_workout(&self, routine_id: String) -> Result<Snapshot, RookError> {
         self.with_database(|database| {
             database.start_workout(&routine_id)?;
+            snapshot(database)
+        })
+    }
+
+    /// Starts a workout without a routine; `name` is its title.
+    pub fn start_empty_workout(&self, name: String) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.start_empty_workout(&name)?;
+            snapshot(database)
+        })
+    }
+
+    /// Adds a catalog exercise to the active workout, prefilled from its
+    /// previous session.
+    pub fn add_workout_exercise(&self, exercise_id: String) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.add_workout_exercise(&exercise_id)?;
+            snapshot(database)
+        })
+    }
+
+    pub fn remove_workout_exercise(
+        &self,
+        workout_exercise_id: String,
+    ) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.remove_workout_exercise(&workout_exercise_id)?;
+            snapshot(database)
+        })
+    }
+
+    /// Moves an exercise so it ends at `to_index` (zero-based).
+    pub fn move_workout_exercise(
+        &self,
+        workout_exercise_id: String,
+        to_index: u32,
+    ) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.move_workout_exercise(&workout_exercise_id, to_index as usize)?;
+            snapshot(database)
+        })
+    }
+
+    /// Moves a set within its exercise so it ends at `to_index` (zero-based).
+    pub fn move_set(&self, set_id: String, to_index: u32) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.move_set(&set_id, to_index as usize)?;
+            snapshot(database)
+        })
+    }
+
+    /// Saves a finished workout as a new routine; the workout is unchanged.
+    pub fn save_workout_as_routine(
+        &self,
+        workout_id: String,
+        name: String,
+    ) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.save_workout_as_routine(&workout_id, &name)?;
             snapshot(database)
         })
     }

@@ -370,3 +370,179 @@ fn routines_share_exercises_by_name_and_history_keeps_performed_names() {
         (press.as_str(), "Synthetic press")
     );
 }
+
+fn active(database: &Database) -> rook_core::Workout {
+    database
+        .archive()
+        .expect("read archive")
+        .workouts
+        .into_iter()
+        .find(|workout| workout.finished_ms.is_none())
+        .expect("active workout")
+}
+
+fn reopen(database: Database, path: &Path) -> Database {
+    database.close().map_err(|(_, error)| error).expect("close");
+    self::database(path)
+}
+
+#[test]
+fn an_empty_workout_is_edited_live_and_every_edit_survives_reopening() {
+    let directory = TempDir::new().expect("temporary directory");
+    let path = directory.path().join("adhoc.sqlite");
+    let mut store = database(&path);
+    store
+        .start_empty_workout("Evening workout")
+        .expect("start empty");
+    assert!(
+        store.start_empty_workout("Evening workout").is_err(),
+        "one active workout"
+    );
+    let empty = active(&store);
+    assert_eq!(empty.routine_id, None);
+    assert!(empty.exercises.is_empty());
+    assert!(store.finish_workout().is_err(), "nothing to finish yet");
+
+    // The empty active workout round-trips through an encrypted backup.
+    let backup = store.export_backup(PASSPHRASE.into()).expect("export");
+    let restored_path = directory.path().join("restored.sqlite");
+    let restored =
+        Database::create_restored(&restored_path, vec![29; 32], backup, PASSPHRASE.into())
+            .expect("restore empty active workout");
+    assert_eq!(
+        restored.archive().expect("restored"),
+        store.archive().expect("original")
+    );
+
+    let press = store
+        .add_workout_exercise("rook:barbell-bench-press")
+        .expect("add press");
+    let row = store
+        .add_workout_exercise("rook:seated-cable-row")
+        .expect("add row");
+    assert!(store.add_workout_exercise("rook:missing").is_err());
+    let mut store = reopen(store, &path);
+    assert_eq!(active(&store).exercises.len(), 2);
+
+    store
+        .move_workout_exercise(&row, 0)
+        .expect("move row first");
+    let mut store = reopen(store, &path);
+    let order: Vec<_> = active(&store)
+        .exercises
+        .iter()
+        .map(|exercise| exercise.id.clone())
+        .collect();
+    assert_eq!(order, [row.clone(), press.clone()]);
+
+    store.add_set(&press).expect("add set");
+    let sets: Vec<_> = active(&store).exercises[1]
+        .sets
+        .iter()
+        .map(|set| set.id.clone())
+        .collect();
+    store
+        .update_set(&sets[1], kg(80.0, 5), Some(true))
+        .expect("complete second set");
+    store.move_set(&sets[1], 0).expect("move set first");
+    let mut store = reopen(store, &path);
+    let moved = &active(&store).exercises[1].sets;
+    assert_eq!(moved[0].id, sets[1]);
+    assert!(moved[0].completed && moved[0].weight_kg == 80.0);
+
+    store.remove_workout_exercise(&row).expect("remove row");
+    let mut store = reopen(store, &path);
+    assert_eq!(active(&store).exercises.len(), 1);
+
+    store.finish_workout().expect("finish");
+    let archive = store.archive().expect("archive");
+    let finished = &archive.workouts[0];
+    assert_eq!(finished.routine_name, "Evening workout");
+    assert_eq!(finished.routine_id, None);
+    assert_eq!(finished.completed_sets(), 1);
+}
+
+#[test]
+fn saving_a_workout_as_a_routine_writes_only_a_new_routine() {
+    let directory = TempDir::new().expect("temporary directory");
+    let path = directory.path().join("save.sqlite");
+    let mut store = database(&path);
+    store
+        .start_empty_workout("Morning workout")
+        .expect("start empty");
+    let press = store
+        .add_workout_exercise("rook:barbell-bench-press")
+        .expect("add");
+    store.add_set(&press).expect("second set");
+    let sets: Vec<_> = active(&store).exercises[0]
+        .sets
+        .iter()
+        .map(|set| set.id.clone())
+        .collect();
+    store
+        .set_set_kind(&sets[0], rook_core::SetKind::Warmup)
+        .expect("warm-up");
+    store
+        .update_set(&sets[0], kg(20.0, 10), Some(true))
+        .expect("complete warm-up");
+    store
+        .update_set(&sets[1], kg(70.0, 6), Some(true))
+        .expect("complete");
+    assert!(
+        store
+            .save_workout_as_routine(&active(&store).id, "Synthetic day")
+            .is_err(),
+        "the active workout is not history yet"
+    );
+    store.finish_workout().expect("finish");
+    let before = store.archive().expect("before");
+    let workout_id = before.workouts[0].id.clone();
+
+    let routine_id = store
+        .save_workout_as_routine(&workout_id, "Synthetic day")
+        .expect("save as routine");
+    let after = store.archive().expect("after");
+    assert_eq!(after.workouts, before.workouts, "history is unchanged");
+    assert_eq!(after.exercises, before.exercises, "no exercises created");
+    let routine = after
+        .routines
+        .iter()
+        .find(|routine| routine.id == routine_id)
+        .expect("routine");
+    assert_eq!(routine.name, "Synthetic day");
+    assert_eq!(routine.exercises.len(), 1);
+    assert_eq!(routine.exercises[0].exercise_id, "rook:barbell-bench-press");
+    assert_eq!(
+        (routine.exercises[0].sets, routine.exercises[0].reps),
+        (2, 6)
+    );
+    assert!((routine.exercises[0].weight_kg - 70.0).abs() < 1e-9);
+    assert_ne!(routine.exercises[0].id, press);
+    assert!(
+        store.save_workout_as_routine(&workout_id, " ").is_err(),
+        "routine names are validated"
+    );
+
+    // A workout started from the saved routine leaves the earlier one alone.
+    store
+        .start_workout(&routine_id)
+        .expect("start saved routine");
+    let started = active(&store);
+    assert_eq!(started.routine_id.as_deref(), Some(routine_id.as_str()));
+    let opened: Vec<_> = started.exercises[0]
+        .sets
+        .iter()
+        .map(|set| (set.kind, set.weight_kg, set.reps, set.completed))
+        .collect();
+    assert_eq!(
+        opened,
+        [
+            (rook_core::SetKind::Warmup, 20.0, 10, false),
+            (rook_core::SetKind::Working, 70.0, 6, false),
+        ],
+        "the first workout opens as the saved session was performed"
+    );
+    let mut store = reopen(store, &path);
+    store.discard_workout().expect("discard");
+    assert_eq!(store.archive().expect("archive").workouts, before.workouts);
+}

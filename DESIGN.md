@@ -178,6 +178,14 @@ In the active workout the set number is a menu: one tap opens the native choices
 
 Set rows are tailored to the exercise's measure, keeping the Set and Previous columns and the completion mark: weight × reps shows unit and Reps; bodyweight reps shows a ± toggle for added or assisted load beside the load field; reps only shows one Reps field; duration shows optional +load and a Time field (m:ss); distance shows optional +load and a distance field with a unit menu (m, km, mi, yd); distance × time shows distance and Time. Column headers name the unit when it is fixed. Previous values and History read back in the entered units.
 
+### Building a workout live
+
+Routines offers **Start empty workout** as a native list row with a plus-circle symbol and a footer, below the first-run invitation or above Your routines; it is disabled while a workout is active. An empty workout shows its time-of-day title, `0 / 0 sets`, and one surface row that invites the first exercise with a full-width `rookPrimary()` **Add exercise**; once exercises exist, Add exercise becomes a plain 44 pt row after the last exercise. Both open the existing exercise picker.
+
+Each exercise header keeps its 44 pt note button and adds a 44 pt ellipsis menu: Move up, Move down (disabled at the ends), and a destructive Remove exercise that always confirms with a native alert naming the consequence. At accessibility sizes the header actions move below the title. Sets reorder by dragging and through Move up/Move down in the set-number menu, which VoiceOver can reach. No new metaphor, ring, or chrome is introduced: positions, numbering, and Previous values simply recompute.
+
+Finishing a workout started empty offers **Save as a routine?** once the workout cover has closed: a native sheet with the name field (prefilled with the workout title), the exercises and set counts it will use, inline errors, Not now, and Save. History detail offers the same sheet from a toolbar button for any finished workout. A native alert confirms the saved routine; the history record is unchanged.
+
 ### Exercise management and usage markers
 
 Settings › Exercises is a native inset list with a persistent search field: a Yours section, an Archived section with per-row Restore, and a read-only Library row. Edit/Done and New sit in the navigation bar. In Edit mode rows show native selection circles, the tab bar hides, and a bottom toolbar carries only Archive and Merge N…; rows carry no per-row buttons. Exercise editing, merging, and the exercise picker are sheets; merge previews what moves, recommends a backup first, and confirms with a destructive native dialog whose copy names no exercises. Archive keeps the accent tint because it is reversible.

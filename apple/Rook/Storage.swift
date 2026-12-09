@@ -120,6 +120,12 @@ enum EngineCommand: Sendable {
     case saveRoutine(String?, String, [ExerciseDraft])
     case deleteRoutine(String)
     case startWorkout(String)
+    case startEmptyWorkout(String)
+    case addWorkoutExercise(String)
+    case removeWorkoutExercise(String)
+    case moveWorkoutExercise(String, UInt32)
+    case moveSet(String, UInt32)
+    case saveWorkoutAsRoutine(String, String)
     case updateSet(String, SetPatch, Bool?)
     case addSet(String)
     case setCompleted(String, Bool)
@@ -404,6 +410,14 @@ actor RookRepository {
             snapshot = try engine.saveRoutine(id: id, name: name, exercises: exercises)
         case .deleteRoutine(let id): snapshot = try engine.deleteRoutine(id: id)
         case .startWorkout(let id): snapshot = try engine.startWorkout(routineId: id)
+        case .startEmptyWorkout(let name): snapshot = try engine.startEmptyWorkout(name: name)
+        case .addWorkoutExercise(let id): snapshot = try engine.addWorkoutExercise(exerciseId: id)
+        case .removeWorkoutExercise(let id): snapshot = try engine.removeWorkoutExercise(workoutExerciseId: id)
+        case .moveWorkoutExercise(let id, let index):
+            snapshot = try engine.moveWorkoutExercise(workoutExerciseId: id, toIndex: index)
+        case .moveSet(let id, let index): snapshot = try engine.moveSet(setId: id, toIndex: index)
+        case .saveWorkoutAsRoutine(let id, let name):
+            snapshot = try engine.saveWorkoutAsRoutine(workoutId: id, name: name)
         case .updateSet(let id, let patch, let completed):
             snapshot = try engine.updateSet(setId: id, patch: patch, completed: completed)
         case .addSet(let id): snapshot = try engine.addSet(exerciseId: id)

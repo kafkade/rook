@@ -20,10 +20,11 @@ migration leaves the earlier schema intact and retries on the next open.
 Sets recorded before schema 5 read as working sets without effort or notes.
 Schema 6 records each set's entered weight and distance unit; the migration
 fills units on existing sets from the store's weight setting, validates every
-record, and commits only if all succeed. Portable archives are version 5;
-version 1–4 backups still restore and are converted on import, taking units
-from the backup's own settings. A version 5 archive with a loaded set but no
-entered unit is rejected rather than guessed.
+record, and commits only if all succeed. Schema 7 only marks stores that may
+hold workouts started without a routine; it rewrites no records. Portable
+archives are version 6; version 1–5 backups still restore and are converted
+on import, taking units from the backup's own settings. A version 5 or 6
+archive with a loaded set but no entered unit is rejected rather than guessed.
 
 Values are stored canonically (kilograms, metres, seconds) alongside the
 entered unit. New input is limited to two decimal places and displays round to
@@ -122,8 +123,8 @@ The original is retained until the selected replacement has reopened and its
 records are readable. Cleanup errors are surfaced separately from data success.
 Corrupt metadata and unknown artifacts are preserved, not interpreted as
 deletion authority. Existing-only opening never initializes a missing or empty
-selected store. Downgrading to a binary unaware of schema 6 and the selector
-is unsupported, and older binaries cannot read version 5 archives; keep
+selected store. Downgrading to a binary unaware of schema 7 and the selector
+is unsupported, and older binaries cannot read version 6 archives; keep
 portable backups.
 
 After interruption, rook opens only the selected usable store; it does not

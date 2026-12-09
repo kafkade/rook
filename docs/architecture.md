@@ -97,9 +97,30 @@ shows that row's completed set at the same position, and a new workout
 prefills values and entered units from it; positions the session lacks, did
 not complete, or performed in another measure show "—" and take the routine
 plan's values. Older sessions are never mixed in. Prefilled sets start
-incomplete and stay editable; set kinds still repeat per routine slot, and
-effort and notes are never copied. `PreviousSessions` in
+incomplete and stay editable; set kinds still repeat per routine slot (a
+routine with no finished workout of its own takes the prefilling set's kind),
+and effort and notes are never copied. `PreviousSessions` in
 `rook-core/src/measure.rs` serves both the prefill and the Previous column.
+
+A workout may start empty, without a routine (#22): `routine_id` is then
+absent and `routine_name` holds the title the app chose (a time-of-day name).
+Only an active workout may have no exercises; finishing still needs a
+completed set. While a workout is active, exercises can be added, removed,
+and reordered, and sets reordered; `rook-core/src/live.rs` owns these rules
+and IDs never change on a move. An added exercise takes the set count of the
+same row (by occurrence) in its previous session, in any measure; positions
+completed there in the same measure prefill values and kind, others repeat
+the set before them, and rest comes from that row or 90 seconds. Every edit
+is one validated read-modify-write committed before the call returns, so it
+survives termination. Saving a finished workout as a routine builds a new
+routine from the rows with completed sets (every completed set, warm-ups
+included; targets from the first completed working set; linked by exercise
+ID); it writes only the routine and never links or rewrites the workout. A
+routine never performed takes each set's kind from the previous set that
+prefills it, so warm-ups keep their marks; values still come from each
+exercise's latest session, which need not be the saved one. Schema 7 and
+archive version 6 add no tables and change no existing records; they mark
+data that older binaries must refuse. Version 5 archives read unchanged.
 
 Schema 4 adds no tables: it marks stores whose routines and workouts may
 reference bundled `rook:` IDs, so older binaries refuse them as newer instead

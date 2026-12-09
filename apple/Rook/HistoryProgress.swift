@@ -50,6 +50,8 @@ struct HistoryView: View {
 struct WorkoutHistoryDetail: View {
     @EnvironmentObject private var model: RookModel
     let workout: Workout
+    @State private var saving: RoutineFromWorkout?
+    @State private var savedRoutine: String?
 
     var body: some View {
         List {
@@ -98,6 +100,21 @@ struct WorkoutHistoryDetail: View {
             }.listRowBackground(Color.clear)
         }
         .rookList().navigationTitle(workout.routineName).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Save as routine", systemImage: "square.stack") {
+                    saving = RoutineFromWorkout(workout: workout)
+                }
+                .disabled(model.busy)
+                .accessibilityIdentifier("save-as-routine")
+            }
+        }
+        .sheet(item: $saving, onDismiss: {
+            if let name = savedRoutine { model.routineSaved(name) }
+            savedRoutine = nil
+        }) { choice in
+            SaveRoutineSheet(choice: choice) { savedRoutine = $0 }.rookPrivacyCover()
+        }
     }
 }
 

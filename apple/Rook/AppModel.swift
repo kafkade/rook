@@ -68,6 +68,11 @@ final class RookModel: ObservableObject {
     @Published var restoreURL: URL?
     @Published var showsRestore = false
     @Published var hasRoutineEditor = false
+    /// A finished workout started empty, offered as a routine once the workout cover closes.
+    @Published var routineOffer: RoutineFromWorkout?
+    /// Set before finishing a workout started empty, so the offer survives the
+    /// snapshot that dismisses the workout cover.
+    private var pendingRoutineOffer: String?
     /// Count of stacked sheets that host their own issue alerts.
     @Published var issueLayers = 0
     private(set) var edits: [String: SetEdit] = [:]
@@ -229,23 +234,23 @@ final class RookModel: ObservableObject {
     /// Saves pending drafts. Explicit flushes surface invalid drafts as errors;
     /// debounced autosave (`validOnly`) leaves them in place. Flushes run one at
     /// a time so a draft is never patched against a value still being written.
-    func flushEdits(expectedEpoch: UInt64? = nil, validOnly: Bool = false) async throws {
+    func flushEdits(expectedEpoch: UInt64? = nil, validOnly: Bool = false, excluding: Set<String> = []) async throws {
         let previous = flushTail
         let flush = Task { @MainActor in
             await previous?.value
-            try await self.flushPending(expectedEpoch: expectedEpoch, validOnly: validOnly)
+            try await self.flushPending(expectedEpoch: expectedEpoch, validOnly: validOnly, excluding: excluding)
         }
         flushTail = Task { _ = await flush.result }
         try await flush.value
     }
 
-    private func flushPending(expectedEpoch: UInt64?, validOnly: Bool) async throws {
+    private func flushPending(expectedEpoch: UInt64?, validOnly: Bool, excluding: Set<String>) async throws {
         let expected = expectedEpoch ?? sessionEpoch
         let generation = editGeneration
         guard !restoring, !recoveryUncertain, expected == sessionEpoch else { throw StorageFailure.stale }
         for id in Array(edits.keys) {
             guard generation == editGeneration, expected == sessionEpoch, !restoring else { throw StorageFailure.stale }
-            guard let edit = edits[id] else { continue }
+            guard let edit = edits[id], !excluding.contains(id) else { continue }
             if validOnly, !edit.isValid { continue }
             let patch = try edit.patch()
             let update: StoreUpdate
@@ -273,7 +278,13 @@ final class RookModel: ObservableObject {
     }
 
     /// Runs a command; `previewEpoch` binds it to the store session a preview came from.
-    private func performUpdate(_ command: EngineCommand, previewEpoch: UInt64? = nil) async -> StoreUpdate? {
+    /// `discarding` names set drafts the command removes: they are not saved
+    /// first and are dropped only once the command succeeds. Failures are
+    /// reported as issues unless `failure` handles them.
+    private func performUpdate(
+        _ command: EngineCommand, previewEpoch: UInt64? = nil, discarding: Set<String> = [],
+        failure: ((Error) -> Void)? = nil
+    ) async -> StoreUpdate? {
         guard !busy, !privacyCover, !restoring, !recoveryUncertain else { return nil }
         busy = true
         draftTask?.cancel()
@@ -282,18 +293,70 @@ final class RookModel: ObservableObject {
             if let previewEpoch, previewEpoch != expected {
                 throw StorageFailure.message("Your data changed since the preview. Review the merge again.")
             }
-            try await flushEdits(expectedEpoch: expected)
+            try await flushEdits(expectedEpoch: expected, excluding: discarding)
             guard expected == sessionEpoch, !restoring, !privacyCover else { throw StorageFailure.stale }
             let update = try await repository.perform(command, expectedEpoch: expected)
+            for id in discarding { edits.removeValue(forKey: id) }
             apply(update)
             if let warning = await syncRestAlert() { report(StorageFailure.message(warning)) }
             busy = false
             return update
         } catch {
             busy = false
-            report(error)
+            if let failure { failure(error) } else { report(error) }
             return nil
         }
+    }
+
+    /// Starts a workout without a routine, titled by the time of day.
+    func startEmptyWorkout() async {
+        if await perform(.startEmptyWorkout(Self.emptyWorkoutName(at: .now))) { showsWorkout = true }
+    }
+
+    nonisolated static func emptyWorkoutName(at date: Date, calendar: Calendar = .current) -> String {
+        switch calendar.component(.hour, from: date) {
+        case 5..<12: String(localized: "Morning workout")
+        case 12..<17: String(localized: "Afternoon workout")
+        default: String(localized: "Evening workout")
+        }
+    }
+
+    func removeSet(_ set: WorkoutSet) async {
+        _ = await performUpdate(.removeSet(set.id), discarding: [set.id])
+    }
+
+    func removeExercise(_ exercise: WorkoutExercise) async {
+        _ = await performUpdate(.removeWorkoutExercise(exercise.id), discarding: Set(exercise.sets.map(\.id)))
+    }
+
+    /// Finishes the active workout; one started empty is then offered as a routine.
+    func finishWorkout() async {
+        guard !busy, let active = snapshot?.active else { return }
+        let offer = active.routineId == nil ? active.id : nil
+        pendingRoutineOffer = offer
+        if !(await perform(.finish)), pendingRoutineOffer == offer { pendingRoutineOffer = nil }
+    }
+
+    /// Called when the workout cover has closed.
+    func workoutClosed() {
+        defer { pendingRoutineOffer = nil }
+        guard let id = pendingRoutineOffer else { return }
+        routineOffer = snapshot?.history.first { $0.id == id }.map { RoutineFromWorkout(workout: $0, offered: true) }
+    }
+
+    /// Confirms a saved routine once its sheet has closed.
+    func routineSaved(_ name: String) {
+        issue = RookIssue(
+            title: String(localized: "Routine saved"),
+            message: String(localized: "“\(name)” is in Routines. This workout's record is unchanged.")
+        )
+    }
+
+    /// Saves a finished workout as a routine; returns an error message to show inline.
+    func saveAsRoutine(_ workout: Workout, name: String) async -> String? {
+        var message: String?
+        let saved = await performUpdate(.saveWorkoutAsRoutine(workout.id, name)) { message = $0.localizedDescription }
+        return saved == nil ? (message ?? String(localized: "rook is busy. Try again.")) : nil
     }
 
     /// Creates a user exercise and returns its ID once the new snapshot is applied.
@@ -320,7 +383,11 @@ final class RookModel: ObservableObject {
         _ = await perform(.setCompleted(id, completed))
     }
 
+    /// Saves drafts and closes the workout; holds `busy` so Finish cannot overlap.
     func closeWorkout() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
         do { try await flushEdits(); showsWorkout = false }
         catch { report(error) }
     }

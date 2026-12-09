@@ -49,6 +49,15 @@
   natural metric for each measure. Changing a custom exercise's measure
   resets its routine targets. Backups are now archive version 5; older
   backups still restore.
+- Start an empty workout from Routines and build it as you train: add
+  exercises from the library (prefilled from your last session of each),
+  reorder exercises and sets, and remove ones you skip. Each saved change
+  survives quitting or a crash, so an interrupted workout resumes where you
+  left it. Save a finished workout as a new routine from History, or when
+  rook offers it right after you finish a workout you started empty; the
+  workout's record stays as it was. Workouts with archived or retired
+  exercises can't be saved as routines until those are restored or replaced. Backups are now archive version 6;
+  older backups still restore.
 
 ### Changed
 
@@ -75,6 +84,9 @@
   in. Set positions that session didn't
   complete show "—" and start from the routine's targets. Starting values are
   editable and never mark a set done.
+- The first workout from a routine you haven't done yet also takes each set's
+  type (such as warm-up) from the session its starting values come from.
+  After that, set types follow the routine's own last workout.
 
 ### Fixed
 

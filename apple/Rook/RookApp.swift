@@ -30,6 +30,7 @@ struct RookApp: App {
 
 struct RookRoot: View {
     @EnvironmentObject private var model: RookModel
+    @State private var savedRoutine: String?
 
     var body: some View {
         ZStack {
@@ -78,8 +79,14 @@ struct RookRoot: View {
         }
         #endif
         .task { await model.open() }
-        .fullScreenCover(isPresented: $model.showsWorkout) {
+        .fullScreenCover(isPresented: $model.showsWorkout, onDismiss: { model.workoutClosed() }) {
             NavigationStack { ActiveWorkoutView() }.rookPrivacyCover().rookIssueHost()
+        }
+        .sheet(item: $model.routineOffer, onDismiss: {
+            if let name = savedRoutine { model.routineSaved(name) }
+            savedRoutine = nil
+        }) { choice in
+            SaveRoutineSheet(choice: choice) { savedRoutine = $0 }.rookPrivacyCover()
         }
         .fileImporter(isPresented: $model.showsImport, allowedContentTypes: [.data]) { result in
             switch result {
@@ -95,7 +102,8 @@ struct RookRoot: View {
                 NavigationStack { RestoreBackupView(url: url) }.rookPrivacyCover().rookIssueHost()
             }
         }
-        .rookIssueHost(active: !model.showsWorkout && !model.showsRestore && !model.hasRoutineEditor && model.issueLayers == 0)
+        .rookIssueHost(active: !model.showsWorkout && !model.showsRestore && !model.hasRoutineEditor
+                       && model.routineOffer == nil && model.issueLayers == 0)
     }
 }
 
@@ -131,6 +139,9 @@ struct RoutinesView: View {
                 }
                 .listRowBackground(RookColor.surface)
             }
+            if model.snapshot?.routines.isEmpty == false {
+                startEmpty
+            }
             if model.snapshot?.routines.isEmpty == true {
                 Section {
                     VStack(alignment: .leading, spacing: 18) {
@@ -146,6 +157,7 @@ struct RoutinesView: View {
                             .font(.footnote).foregroundStyle(RookColor.secondary)
                     }.padding(.vertical, 14)
                 }.listRowBackground(RookColor.surface)
+                startEmpty
             } else {
                 Section("Your routines") {
                     ForEach(model.snapshot?.routines ?? [], id: \.id) { routine in
@@ -209,5 +221,21 @@ struct RoutinesView: View {
                 delete = nil
             }
         } message: { Text("Completed workouts and your active session will remain unchanged.") }
+    }
+
+    /// Starts a workout with no routine; exercises are added while training.
+    private var startEmpty: some View {
+        Section {
+            Button {
+                Task { await model.startEmptyWorkout() }
+            } label: {
+                Label("Start empty workout", systemImage: "plus.circle").frame(minHeight: 44)
+            }
+            .disabled(model.snapshot?.active != nil)
+            .accessibilityIdentifier("start-empty-workout")
+        } footer: {
+            Text("Add exercises as you go. You can save it as a routine when you finish.")
+        }
+        .listRowBackground(RookColor.surface)
     }
 }

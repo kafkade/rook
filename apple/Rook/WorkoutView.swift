@@ -6,6 +6,8 @@ struct ActiveWorkoutView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var discard = false
     @State private var noteTarget: NoteTarget?
+    @State private var picking = false
+    @State private var removing: WorkoutExercise?
 
     var body: some View {
         Group {
@@ -79,33 +81,52 @@ struct ActiveWorkoutView: View {
                                 SetRow(set: set, exercise: exercise, index: index, position: position) { noteTarget = $0 }
                             }
                             .onDelete { indices in
+                                let sets = indices.map { exercise.sets[$0] }
                                 Task {
-                                    for index in indices {
-                                        _ = await model.perform(.removeSet(exercise.sets[index].id))
-                                    }
+                                    for set in sets { await model.removeSet(set) }
                                 }
+                            }
+                            .onMove { source, destination in
+                                guard let from = source.first else { return }
+                                // SwiftUI reports the insertion offset before removal.
+                                let to = destination > from ? destination - 1 : destination
+                                guard to != from else { return }
+                                Task { _ = await model.perform(.moveSet(exercise.sets[from].id, UInt32(to))) }
                             }
                             Button("Add set", systemImage: "plus") {
                                 Task { _ = await model.perform(.addSet(exercise.id)) }
                             }.frame(minHeight: 44)
                         } header: {
-                            HStack {
-                                Text(exercise.name).font(.headline).textCase(nil)
-                                Spacer()
-                                Button {
-                                    noteTarget = .exercise(id: exercise.id, title: exercise.name, note: exercise.note)
-                                } label: {
-                                    Image(systemName: exercise.note == nil ? "square.and.pencil" : "note.text")
-                                        .frame(minWidth: 44, minHeight: 44)
-                                }
-                                .accessibilityLabel(exercise.note == nil ? "Add note for \(exercise.name)" : "Edit note for \(exercise.name)")
-                                .accessibilityIdentifier("exercise-note-\(position)")
-                            }
+                            ExerciseHeader(
+                                exercise: exercise, position: position, count: workout.exercises.count,
+                                editNote: { noteTarget = .exercise(id: exercise.id, title: exercise.name, note: exercise.note) },
+                                remove: { removing = exercise }
+                            )
                         } footer: {
                             Text("Rest \(exercise.restSeconds) sec · Changes save when valid. Complete a set to start rest.")
                                 .foregroundStyle(RookColor.secondary)
                         }
                         .listRowBackground(RookColor.surface)
+                    }
+                    if workout.exercises.isEmpty {
+                        Section {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text("Add your first exercise").font(.title3.bold())
+                                Text("Build this workout as you go. Add exercises, sets, and notes, and reorder them anytime.")
+                                    .foregroundStyle(RookColor.secondary)
+                                Button {
+                                    picking = true
+                                } label: {
+                                    Label("Add exercise", systemImage: "plus").frame(maxWidth: .infinity, minHeight: 32)
+                                }
+                                .rookPrimary().accessibilityIdentifier("add-exercise")
+                            }.padding(.vertical, 8)
+                        }.listRowBackground(RookColor.surface)
+                    } else {
+                        Section {
+                            Button("Add exercise", systemImage: "plus") { picking = true }
+                                .frame(minHeight: 44).accessibilityIdentifier("add-exercise")
+                        }.listRowBackground(RookColor.surface)
                     }
                     Section {
                         Button("Discard workout", role: .destructive) { discard = true }
@@ -122,7 +143,7 @@ struct ActiveWorkoutView: View {
                 Button("Close") { Task { await model.closeWorkout() } }.disabled(model.busy)
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Finish") { Task { _ = await model.perform(.finish) } }
+                Button("Finish") { Task { await model.finishWorkout() } }
                     .disabled(model.busy).accessibilityIdentifier("finish-workout")
             }
             ToolbarItemGroup(placement: .keyboard) {
@@ -135,6 +156,24 @@ struct ActiveWorkoutView: View {
         .disabled(model.busy)
         .interactiveDismissDisabled()
         .sheet(item: $noteTarget) { target in NoteEditor(target: target).rookPrivacyCover() }
+        .sheet(isPresented: $picking) {
+            ExercisePicker { exercise in
+                Task { _ = await model.perform(.addWorkoutExercise(exercise.id)) }
+            }
+            .rookPrivacyCover()
+        }
+        .alert(
+            "Remove \(removing?.name ?? "")?",
+            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
+        ) {
+            Button("Keep exercise", role: .cancel) { removing = nil }
+            Button("Remove", role: .destructive) {
+                if let exercise = removing { Task { await model.removeExercise(exercise) } }
+                removing = nil
+            }
+        } message: {
+            Text("Its sets and notes leave this workout. Your routines and completed history stay unchanged.")
+        }
         .alert("Discard this workout?", isPresented: $discard) {
             Button("Keep workout", role: .cancel) {}
             Button("Discard", role: .destructive) { Task { _ = await model.perform(.discard) } }
@@ -158,6 +197,60 @@ struct ActiveWorkoutView: View {
             Button("Skip") { Task { _ = await model.perform(.skipRest) } }
                 .buttonStyle(.bordered).frame(minHeight: 44)
         }
+    }
+}
+
+/// The exercise title with its note and actions; actions stack under the
+/// title at accessibility text sizes.
+private struct ExerciseHeader: View {
+    @EnvironmentObject private var model: RookModel
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let exercise: WorkoutExercise
+    let position: Int
+    let count: Int
+    let editNote: () -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 0) {
+                title
+                HStack { Spacer(); noteButton; actions }
+            }
+        } else {
+            HStack { title; Spacer(); noteButton; actions }
+        }
+    }
+
+    private var title: some View {
+        Text(exercise.name).font(.headline).textCase(nil)
+    }
+
+    private var noteButton: some View {
+        Button(action: editNote) {
+            Image(systemName: exercise.note == nil ? "square.and.pencil" : "note.text")
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel(exercise.note == nil ? "Add note for \(exercise.name)" : "Edit note for \(exercise.name)")
+        .accessibilityIdentifier("exercise-note-\(position)")
+    }
+
+    private var actions: some View {
+        Menu {
+            Button("Move up", systemImage: "arrow.up") { move(to: position - 1) }
+                .disabled(position == 0)
+            Button("Move down", systemImage: "arrow.down") { move(to: position + 1) }
+                .disabled(position + 1 >= count)
+            Button("Remove exercise", systemImage: "trash", role: .destructive, action: remove)
+        } label: {
+            Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Actions for \(exercise.name)")
+        .accessibilityIdentifier("exercise-actions-\(position)")
+    }
+
+    private func move(to index: Int) {
+        Task { _ = await model.perform(.moveWorkoutExercise(exercise.id, UInt32(index))) }
     }
 }
 
@@ -316,6 +409,14 @@ private struct SetRow: View {
             Button(set.note == nil ? "Add note…" : "Edit note…", systemImage: "note.text") {
                 editNote(.set(id: set.id, title: String(localized: "Set \(index + 1) note"), note: set.note))
             }
+            if exercise.sets.count > 1 {
+                Section {
+                    Button("Move up", systemImage: "arrow.up") { move(to: index - 1) }
+                        .disabled(index == 0)
+                    Button("Move down", systemImage: "arrow.down") { move(to: index + 1) }
+                        .disabled(index + 1 >= exercise.sets.count)
+                }
+            }
         } label: {
             Text(typeSize.isAccessibilitySize ? setTitle : marker)
                 .font(typeSize.isAccessibilitySize ? .headline : .body.bold())
@@ -324,8 +425,12 @@ private struct SetRow: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("Set \(index + 1), \(set.kind.title)")
-        .accessibilityHint("Change the set type, effort, or note")
+        .accessibilityHint("Change the set type, effort, note, or order")
         .accessibilityIdentifier("set-kind-\(position)-\(index)")
+    }
+
+    private func move(to target: Int) {
+        Task { _ = await model.perform(.moveSet(set.id, UInt32(target))) }
     }
 
     private var setTitle: String {

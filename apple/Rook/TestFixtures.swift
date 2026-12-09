@@ -15,6 +15,8 @@ enum TestFixture: String {
     case measuresRoutine = "measures-routine"
     /// The example routine with RPE effort tracking turned on.
     case exampleWithRPE = "example-rpe"
+    /// An active workout started empty with two library exercises and one finished set.
+    case emptyStartedWorkout = "empty-started-workout"
 
     static func seed(named name: String, into engine: RookEngine) throws {
         guard let fixture = TestFixture(rawValue: name) else {
@@ -56,6 +58,20 @@ enum TestFixture: String {
             let snapshot = try engine.readSnapshot()
             _ = try engine.updateSettings(unit: snapshot.unit, restAlerts: snapshot.restAlerts, effortScale: .rpe)
             _ = try engine.saveRoutine(id: nil, name: RookModel.exampleName, exercises: RookModel.exampleExercises)
+        case .emptyStartedWorkout:
+            _ = try engine.startEmptyWorkout(name: "Evening workout")
+            _ = try engine.addWorkoutExercise(exerciseId: "rook:barbell-bench-press")
+            guard let press = try engine.addWorkoutExercise(exerciseId: "rook:plank").active?.exercises.first,
+                  let set = press.sets.first else {
+                throw StorageFailure.message("The empty-started fixture has no set.")
+            }
+            _ = try engine.addSet(exerciseId: press.id)
+            _ = try engine.updateSet(
+                setId: set.id,
+                patch: SetPatch(reps: 8, seconds: nil, load: .set(value: 60, unit: .kg), distance: nil),
+                completed: true
+            )
+            _ = try engine.skipRest()
         }
     }
 

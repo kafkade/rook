@@ -488,7 +488,7 @@ mod tests {
         };
         let workout = |started_ms, finished_ms, exercises| Workout {
             id: new_id(),
-            routine_id: new_id(),
+            routine_id: Some(new_id()),
             routine_name: "Synthetic".into(),
             started_ms,
             finished_ms,
