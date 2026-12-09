@@ -17,7 +17,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
-age = "0.12.1"
+age = "0.13.0"
 rusqlite = { version = "0.43.0", default-features = false, features = ["bundled-sqlcipher-vendored-openssl"] }
 uniffi = "0.33.0"
 tempfile = "3"
