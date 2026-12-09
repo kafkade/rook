@@ -133,4 +133,52 @@ final class EngineTests: XCTestCase {
         try engine.close()
         XCTAssertThrowsError(try engine.readSnapshot())
     }
+
+    func testEmptyWorkoutsAreEditedLiveAndSavedAsRoutinesWithoutChangingHistory() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rook-adhoc-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            do { try FileManager.default.removeItem(at: directory) }
+            catch { XCTFail("Could not clean the synthetic test directory: \(error)") }
+        }
+        let path = directory.appendingPathComponent("adhoc.sqlite").path
+        let key = Data(repeating: 11, count: 32)
+        let engine = try RookEngine(path: path, key: key)
+        let empty = try XCTUnwrap(engine.startEmptyWorkout(name: "Evening workout").active)
+        XCTAssertNil(empty.routineId)
+        XCTAssertTrue(empty.exercises.isEmpty)
+        XCTAssertThrowsError(try engine.finishWorkout())
+        _ = try engine.addWorkoutExercise(exerciseId: "rook:barbell-bench-press")
+        let added = try XCTUnwrap(engine.addWorkoutExercise(exerciseId: "rook:plank").active)
+        XCTAssertEqual(added.exercises.map(\.exerciseId), ["rook:barbell-bench-press", "rook:plank"])
+        XCTAssertEqual(added.exercises[1].measure, .duration)
+        let moved = try XCTUnwrap(engine.moveWorkoutExercise(workoutExerciseId: added.exercises[1].id, toIndex: 0).active)
+        XCTAssertEqual(moved.exercises.map(\.exerciseId), ["rook:plank", "rook:barbell-bench-press"])
+        let press = moved.exercises[1]
+        let twoSets = try XCTUnwrap(engine.addSet(exerciseId: press.id).active?.exercises[1].sets)
+        let reordered = try XCTUnwrap(engine.moveSet(setId: twoSets[1].id, toIndex: 0).active?.exercises[1].sets)
+        XCTAssertEqual(reordered.map(\.id), [twoSets[1].id, twoSets[0].id])
+        XCTAssertThrowsError(try engine.moveSet(setId: twoSets[1].id, toIndex: 2))
+        _ = try engine.updateSet(
+            setId: twoSets[1].id,
+            patch: SetPatch(reps: 5, seconds: nil, load: .set(value: 80, unit: .kg), distance: nil),
+            completed: true
+        )
+        _ = try engine.removeWorkoutExercise(workoutExerciseId: moved.exercises[0].id)
+        try engine.close()
+        let reopened = try RookEngine.openExisting(path: path, key: key)
+        let recovered = try XCTUnwrap(reopened.readSnapshot().active)
+        XCTAssertEqual(recovered.exercises.map(\.exerciseId), ["rook:barbell-bench-press"])
+        XCTAssertEqual(recovered.exercises[0].sets.first?.completed, true)
+        let finished = try XCTUnwrap(reopened.finishWorkout().history.first)
+        XCTAssertEqual(finished.routineName, "Evening workout")
+        let saved = try reopened.saveWorkoutAsRoutine(workoutId: finished.id, name: "Synthetic push")
+        let routine = try XCTUnwrap(saved.routines.first { $0.name == "Synthetic push" })
+        XCTAssertEqual(routine.exercises.map(\.exerciseId), ["rook:barbell-bench-press"])
+        XCTAssertEqual(routine.exercises.first?.sets, 1)
+        XCTAssertEqual(saved.history.first?.routineName, "Evening workout")
+        XCTAssertNil(saved.history.first?.routineId)
+        try reopened.close()
+    }
 }

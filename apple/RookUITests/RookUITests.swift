@@ -462,6 +462,107 @@ final class RookUITests: XCTestCase {
         capture(app, name: "phone-large")
     }
 
+    @MainActor
+    func testEmptyWorkoutIsBuiltLiveSurvivesRelaunchAndSavesAsARoutine() throws {
+        let app = XCUIApplication()
+        let store = UUID().uuidString
+        app.launchEnvironment["ROOK_TEST_ID"] = store
+        app.launch()
+        let startEmpty = app.buttons["start-empty-workout"]
+        XCTAssertTrue(startEmpty.appears(within: 20))
+        reveal(startEmpty, in: app)
+        capture(app, name: "adhoc-routines")
+        startEmpty.tap()
+        let add = app.buttons["add-exercise"]
+        XCTAssertTrue(add.appears(within: 10), "An empty workout invites the first exercise")
+        settle()
+        capture(app, name: "adhoc-empty")
+        add.tap()
+        searchPicker(app, for: "bench")
+        let bench = app.buttons["exercise-option-rook:barbell-bench-press"]
+        XCTAssertTrue(bench.appears(within: 10))
+        bench.tap()
+        XCTAssertTrue(app.buttons["complete-0-0"].appears(within: 10))
+        app.buttons["add-exercise"].tap()
+        searchPicker(app, for: "cable row")
+        let row = app.buttons["exercise-option-rook:seated-cable-row"]
+        XCTAssertTrue(row.appears(within: 10))
+        row.tap()
+        let second = app.buttons["exercise-actions-1"]
+        XCTAssertTrue(second.appears(within: 10))
+        second.tap()
+        tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "Move up")), "Exercises move up")
+        XCTAssertTrue(
+            app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "exercise-actions-0", "Seated cable row"))
+                .firstMatch.appears(within: 10),
+            "The moved exercise is first"
+        )
+        app.buttons["complete-0-0"].tap()
+        XCTAssertTrue(app.staticTexts["rest-clock"].appears(within: 10))
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
+        app.buttons["resume-workout"].tap()
+        XCTAssertTrue(app.buttons["exercise-actions-0"].appears(within: 10))
+        XCTAssertTrue(app.buttons["exercise-actions-0"].label.contains("Seated cable row"), "The order survives relaunch")
+        XCTAssertEqual(app.buttons["complete-0-0"].value as? String, "Completed")
+
+        app.buttons["finish-workout"].tap()
+        let name = app.textFields["save-routine-name"]
+        XCTAssertTrue(name.appears(within: 10), "Finishing a workout started empty offers a routine")
+        let title = name.value as? String ?? ""
+        XCTAssertTrue(title.hasSuffix("workout"), "The offer starts from the workout's title")
+        settle()
+        capture(app, name: "adhoc-offer")
+        name.tap()
+        name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: title.count) + "Synthetic pull")
+        app.buttons["save-workout-routine"].tap()
+        let saved = app.alerts["Routine saved"]
+        XCTAssertTrue(saved.appears(within: 10))
+        saved.buttons["OK"].tap()
+        XCTAssertTrue(app.staticTexts["Synthetic pull"].appears(within: 10))
+        app.tabBars.buttons["History"].tap()
+        let record = app.staticTexts[title]
+        XCTAssertTrue(record.appears(within: 10), "History keeps the workout's own title")
+        record.tap()
+        XCTAssertTrue(app.buttons["save-as-routine"].appears(within: 10))
+    }
+
+    @MainActor
+    func testCaptureEmptyStartedWorkoutLightDarkAndLargeText() throws {
+        let app = launch(fixture: "empty-started-workout")
+        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
+        app.buttons["resume-workout"].tap()
+        XCTAssertTrue(app.buttons["exercise-actions-1"].appears(within: 10))
+        settle()
+        capture(app, name: "adhoc-light")
+        app.buttons["exercise-actions-0"].tap()
+        XCTAssertTrue(app.buttons["Remove exercise"].appears(within: 10))
+        capture(app, name: "adhoc-actions")
+        app.buttons["Remove exercise"].tap()
+        XCTAssertTrue(app.alerts.firstMatch.appears(within: 10), "Removing an exercise asks first")
+        capture(app, name: "adhoc-remove")
+        app.alerts.buttons["Keep exercise"].tap()
+        app.terminate()
+        app.launchEnvironment["ROOK_FIXTURE"] = nil
+        app.launchEnvironment["ROOK_TEST_APPEARANCE"] = "dark"
+        app.launch()
+        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
+        app.buttons["resume-workout"].tap()
+        XCTAssertTrue(app.buttons["exercise-actions-1"].appears(within: 10))
+        capture(app, name: "adhoc-dark")
+        app.terminate()
+        app.launchArguments = [
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
+        ]
+        app.launch()
+        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
+        app.buttons["resume-workout"].tap()
+        XCTAssertTrue(app.buttons["exercise-actions-0"].appears(within: 10))
+        capture(app, name: "adhoc-large")
+    }
+
     /// Launches an isolated store seeded with a named synthetic fixture (see TestFixtures.swift).
     @MainActor
     private func launch(fixture: String) -> XCUIApplication {
@@ -508,6 +609,11 @@ final class RookUITests: XCTestCase {
             app.swipeUp()
             attempts += 1
         }
+    }
+
+    /// Lets a presentation animation finish before a capture.
+    private func settle() {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
     }
 
     private func capture(_ app: XCUIApplication, name: String) {

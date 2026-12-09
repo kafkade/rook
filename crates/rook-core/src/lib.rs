@@ -5,6 +5,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 mod library;
+mod live;
 mod manage;
 mod measure;
 pub use library::*;
@@ -15,7 +16,9 @@ pub const MAX_EXERCISES: usize = 50;
 pub const MAX_SETS: u32 = 100;
 pub const MAX_REST_SECONDS: u32 = 3_600;
 pub const KG_PER_POUND: f64 = 0.453_592_37;
-pub const ARCHIVE_VERSION: u32 = 5;
+pub const ARCHIVE_VERSION: u32 = 6;
+/// Rest for an exercise added mid-workout that was never performed before.
+pub const DEFAULT_REST_SECONDS: u32 = 90;
 pub const MAX_SET_NOTE_CHARS: usize = 500;
 pub const MAX_EXERCISE_NOTE_CHARS: usize = 1_000;
 pub const MAX_WORKOUT_NOTE_CHARS: usize = 2_000;
@@ -370,7 +373,11 @@ pub struct WorkoutExercise {
 #[serde(deny_unknown_fields)]
 pub struct Workout {
     pub id: String,
-    pub routine_id: String,
+    /// The routine it started from; `None` for a workout started empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routine_id: Option<String>,
+    /// The workout's title: the routine's name when it started, or the name
+    /// given to a workout started empty.
     pub routine_name: String,
     pub started_ms: i64,
     pub finished_ms: Option<i64>,
@@ -570,7 +577,9 @@ impl Workout {
     /// Starts a workout. Values prefill from the exercise's previous session
     /// in any routine ([`PreviousSessions`]), else from the plan or measure
     /// defaults; sets always start incomplete. Each set repeats the kind of the
-    /// same routine slot's last session; effort and notes are never copied.
+    /// same routine slot's last session; a routine never performed yet takes
+    /// the kind of the previous set its values came from. Effort and notes are
+    /// never copied.
     pub fn from_routine(
         routine: &Routine,
         catalog: &[Exercise],
@@ -580,7 +589,10 @@ impl Workout {
     ) -> Result<Self, ValidationError> {
         let latest = history
             .iter()
-            .filter(|workout| workout.routine_id == routine.id && workout.finished_ms.is_some())
+            .filter(|workout| {
+                workout.routine_id.as_deref() == Some(routine.id.as_str())
+                    && workout.finished_ms.is_some()
+            })
             .max_by_key(|workout| workout.started_ms);
         let previous = PreviousSessions::new(
             history,
@@ -621,13 +633,19 @@ impl Workout {
                 sets: (0..plan.sets as usize)
                     .map(|index| {
                         let mut set = planned_set(plan, measure, unit, settings);
-                        if let Some(last) = previous.set(&exercise.id, measure, occurrence, index) {
+                        let last = previous.set(&exercise.id, measure, occurrence, index);
+                        if let Some(last) = last {
                             copy_values(last, &mut set);
                         }
                         // The kind repeats (warm-ups stay warm-ups); effort and notes do not.
-                        set.kind = earlier
-                            .and_then(|exercise| exercise.sets.get(index))
-                            .map_or(SetKind::Working, |set| set.kind);
+                        set.kind = match (latest, earlier) {
+                            (Some(_), Some(exercise)) => exercise
+                                .sets
+                                .get(index)
+                                .map_or(SetKind::Working, |set| set.kind),
+                            (Some(_), None) => SetKind::Working,
+                            (None, _) => last.map_or(SetKind::Working, |set| set.kind),
+                        };
                         set
                     })
                     .collect(),
@@ -637,7 +655,7 @@ impl Workout {
         }
         Ok(Self {
             id: new_id(),
-            routine_id: routine.id.clone(),
+            routine_id: Some(routine.id.clone()),
             routine_name: routine.name.clone(),
             started_ms,
             finished_ms: None,
@@ -669,7 +687,9 @@ impl Workout {
 
     pub fn validate(&self) -> Result<(), ValidationError> {
         validate_id(&self.id)?;
-        validate_id(&self.routine_id)?;
+        if let Some(routine_id) = &self.routine_id {
+            validate_id(routine_id)?;
+        }
         validate_name(&self.routine_name)?;
         require(self.started_ms > 0, "Invalid workout start time.")?;
         if let Some(finished) = self.finished_ms {
@@ -687,8 +707,10 @@ impl Workout {
             self.rest_end_ms.is_none_or(|time| time >= self.started_ms),
             "Invalid rest deadline.",
         )?;
+        // An active workout may be empty while exercises are added; a finished
+        // one has a completed set and therefore an exercise.
         require(
-            !self.exercises.is_empty() && self.exercises.len() <= MAX_EXERCISES,
+            self.exercises.len() <= MAX_EXERCISES,
             "Invalid workout exercise count.",
         )?;
         let mut ids = HashSet::new();
@@ -923,7 +945,7 @@ pub fn migrate_v1(old: v1::Archive) -> Result<Archive, ValidationError> {
             .into_iter()
             .map(|workout| Workout {
                 id: workout.id,
-                routine_id: workout.routine_id,
+                routine_id: Some(workout.routine_id),
                 routine_name: workout.routine_name,
                 started_ms: workout.started_ms,
                 finished_ms: workout.finished_ms,
@@ -1034,7 +1056,7 @@ mod tests {
     fn logged_workout(kinds: &[(SetKind, bool)]) -> Workout {
         Workout {
             id: new_id(),
-            routine_id: new_id(),
+            routine_id: Some(new_id()),
             routine_name: "Synthetic".into(),
             started_ms: 1_000,
             finished_ms: None,
@@ -1212,8 +1234,31 @@ mod tests {
             );
             assert_eq!(
                 sets[0].kind,
+                SetKind::Warmup,
+                "{measure:?}: a never-performed routine takes the prefilling set's kind"
+            );
+            assert_eq!(
+                sets[1].kind,
                 SetKind::Working,
-                "{measure:?}: kinds follow the routine slot"
+                "{measure:?}: plan sets are working"
+            );
+            // Once the routine has its own session, kinds follow its slots even
+            // where that session left a set incomplete (nothing prefills it).
+            let mut own = next.clone();
+            own.exercises[0].sets[1].completed = true;
+            own.finished_ms = Some(2_500);
+            let after = Workout::from_routine(
+                &second_routine,
+                &catalog,
+                &[first.clone(), own],
+                &settings,
+                3_000,
+            )
+            .expect("after");
+            assert_eq!(
+                after.exercises[0].sets[0].kind,
+                SetKind::Warmup,
+                "{measure:?}: the routine's own slot kind"
             );
         }
     }

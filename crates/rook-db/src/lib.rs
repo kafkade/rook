@@ -19,12 +19,14 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 pub const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
-/// Schemas 4–6 add no tables. Schema 4 records may reference bundled `rook:`
+/// Schemas 4–7 add no tables. Schema 4 records may reference bundled `rook:`
 /// exercise IDs; schema 5 records may carry set kinds, effort, and notes;
-/// schema 6 records carry measures and entered units. Older binaries refuse
-/// them as newer instead of failing validation.
-pub const SCHEMA_VERSION: u32 = 6;
+/// schema 6 records carry measures and entered units; schema 7 workouts may
+/// have no routine and an active workout may have no exercises. Older
+/// binaries refuse them as newer instead of failing validation.
+pub const SCHEMA_VERSION: u32 = 7;
 const EXERCISE_CATALOG_SCHEMA: u32 = 3;
+const ENTERED_UNITS_SCHEMA: u32 = 6;
 
 /// Wall-clock milliseconds since the Unix epoch, negative for pre-epoch clocks.
 fn now_ms() -> i64 {
@@ -141,7 +143,7 @@ impl Database {
                     id INTEGER PRIMARY KEY CHECK(id = 1), operation_id TEXT
                  );
                  INSERT INTO restore_metadata VALUES (1, NULL);
-                 PRAGMA user_version = 6;
+                 PRAGMA user_version = 7;
                  COMMIT;",
             )?,
             1 => {
@@ -162,8 +164,14 @@ impl Database {
         let schema: u32 = database
             .connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if (EXERCISE_CATALOG_SCHEMA..SCHEMA_VERSION).contains(&schema) {
+        if (EXERCISE_CATALOG_SCHEMA..ENTERED_UNITS_SCHEMA).contains(&schema) {
             database.migrate_entered_units(before_migration_commit.take())?;
+        }
+        let schema: u32 = database
+            .connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if schema == ENTERED_UNITS_SCHEMA {
+            database.migrate_optional_routines(before_migration_commit.take())?;
         }
         database.restore_receipt()?;
         Ok(database)
@@ -201,6 +209,24 @@ impl Database {
         Ok(())
     }
 
+    /// Schema 6 to 7: records are unchanged; the version marks stores that may
+    /// hold workouts without a routine, so older binaries refuse them.
+    fn migrate_optional_routines(
+        &mut self,
+        before_commit: Option<impl FnOnce()>,
+    ) -> Result<(), DataError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        read_archive(&transaction)?;
+        transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        if let Some(before_commit) = before_commit {
+            before_commit();
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// Schemas 3–5 to 6: one transaction records the unit setting as the entered
     /// unit of every existing weight × reps set (ADR 0005). Records are decoded
     /// without validation first, since validation requires the units being
@@ -229,7 +255,7 @@ impl Database {
         fill_entered_units(&mut archive);
         archive.validate()?;
         write_records(&transaction, &archive)?;
-        transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        transaction.pragma_update(None, "user_version", ENTERED_UNITS_SCHEMA)?;
         if let Some(before_commit) = before_commit {
             before_commit();
         }
@@ -455,15 +481,7 @@ impl Database {
 
     pub fn start_workout(&mut self, routine_id: &str) -> Result<(), DataError> {
         let state = self.archive()?;
-        if state
-            .workouts
-            .iter()
-            .any(|workout| workout.finished_ms.is_none())
-        {
-            return Err(DataError::State(
-                "Resume or discard the current workout before starting another.".into(),
-            ));
-        }
+        Self::require_no_active(&state)?;
         let routine = state
             .routines
             .iter()
@@ -479,12 +497,94 @@ impl Database {
         self.store_workout(&workout)
     }
 
-    fn active(&self) -> Result<Workout, DataError> {
-        self.archive()?
+    fn require_no_active(state: &Archive) -> Result<(), DataError> {
+        if state
             .workouts
+            .iter()
+            .any(|workout| workout.finished_ms.is_none())
+        {
+            return Err(DataError::State(
+                "Resume or discard the current workout before starting another.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Starts a workout without a routine; `name` is its title.
+    pub fn start_empty_workout(&mut self, name: &str) -> Result<(), DataError> {
+        Self::require_no_active(&self.archive()?)?;
+        self.store_workout(&Workout::empty(name, now_ms())?)
+    }
+
+    /// Adds a catalog exercise to the active workout and returns the row ID.
+    pub fn add_workout_exercise(&mut self, exercise_id: &str) -> Result<String, DataError> {
+        let state = self.archive()?;
+        let mut workout = Self::active_in(&state)?;
+        let exercise = catalog(&state.exercises)?
             .into_iter()
+            .find(|exercise| exercise.id == exercise_id)
+            .ok_or_else(|| DataError::State("The exercise no longer exists.".into()))?;
+        let id = workout.add_exercise(&exercise, &state.workouts, &state.settings)?;
+        self.store_workout(&workout)?;
+        Ok(id)
+    }
+
+    pub fn remove_workout_exercise(&mut self, workout_exercise_id: &str) -> Result<(), DataError> {
+        let mut workout = self.active()?;
+        workout.remove_exercise(workout_exercise_id)?;
+        self.store_workout(&workout)
+    }
+
+    pub fn move_workout_exercise(
+        &mut self,
+        workout_exercise_id: &str,
+        to_index: usize,
+    ) -> Result<(), DataError> {
+        let mut workout = self.active()?;
+        workout.move_exercise(workout_exercise_id, to_index)?;
+        self.store_workout(&workout)
+    }
+
+    pub fn move_set(&mut self, set_id: &str, to_index: usize) -> Result<(), DataError> {
+        let mut workout = self.active()?;
+        workout.move_set(set_id, to_index)?;
+        self.store_workout(&workout)
+    }
+
+    /// Saves a finished workout's performed work as a new routine and returns
+    /// its ID. Only the routine is written; the workout record is unchanged.
+    pub fn save_workout_as_routine(
+        &mut self,
+        workout_id: &str,
+        name: &str,
+    ) -> Result<String, DataError> {
+        validate_id(workout_id)?;
+        let state = self.archive()?;
+        let workout = state
+            .workouts
+            .iter()
+            .find(|workout| workout.id == workout_id && workout.finished_ms.is_some())
+            .ok_or_else(|| DataError::State("The completed workout no longer exists.".into()))?;
+        let routine =
+            Routine::from_workout(workout, name, &catalog(&state.exercises)?, &state.settings)?;
+        self.connection.execute(
+            "INSERT INTO routines (id, body) VALUES (?1, ?2)",
+            params![routine.id, serde_json::to_string(&routine)?],
+        )?;
+        Ok(routine.id)
+    }
+
+    fn active_in(state: &Archive) -> Result<Workout, DataError> {
+        state
+            .workouts
+            .iter()
             .find(|workout| workout.finished_ms.is_none())
-            .ok_or_else(|| DataError::State("No active workout. Start a routine first.".into()))
+            .cloned()
+            .ok_or_else(|| DataError::State("No active workout. Start a workout first.".into()))
+    }
+
+    fn active(&self) -> Result<Workout, DataError> {
+        Self::active_in(&self.archive()?)
     }
 
     fn store_workout(&mut self, workout: &Workout) -> Result<(), DataError> {
@@ -657,6 +757,11 @@ impl Database {
 
     pub fn finish_workout(&mut self) -> Result<(), DataError> {
         let mut workout = self.active()?;
+        if workout.exercises.is_empty() {
+            return Err(DataError::State(
+                "Add an exercise and complete a set before finishing.".into(),
+            ));
+        }
         if workout.completed_sets() == 0 {
             return Err(DataError::State(
                 "Complete at least one set before saving a workout.".into(),
@@ -887,11 +992,17 @@ pub fn parse_archive(plaintext: &[u8]) -> Result<Archive, DataError> {
         }
         // Versions 3–5 add bundled references, optional set fields, measures,
         // and entered units; older versions read with weight × reps sets entered
-        // in the archive's unit setting (ADR 0005).
+        // in the archive's unit setting (ADR 0005). Version 6 adds workouts
+        // without a routine; version 5 records read unchanged.
         2..=4 => {
             let mut archive: Archive = serde_json::from_slice(plaintext).map_err(|_| invalid())?;
             archive.version = ARCHIVE_VERSION;
             fill_entered_units(&mut archive);
+            archive
+        }
+        5 => {
+            let mut archive: Archive = serde_json::from_slice(plaintext).map_err(|_| invalid())?;
+            archive.version = ARCHIVE_VERSION;
             archive
         }
         ARCHIVE_VERSION => serde_json::from_slice(plaintext).map_err(|_| invalid())?,
@@ -2012,12 +2123,81 @@ mod recovery_tests {
         }
         let parsed = parse_archive(&serde_json::to_vec(&json).expect("v4")).expect("v4 parse");
         assert_eq!(parsed, expected, "lb backup keeps lb on any device");
-        let mut v5 = json.clone();
-        v5["version"] = ARCHIVE_VERSION.into();
-        assert!(
-            parse_archive(&serde_json::to_vec(&v5).expect("v5")).is_err(),
-            "current archives must carry entered units"
+        for version in [5, ARCHIVE_VERSION] {
+            let mut current = json.clone();
+            current["version"] = version.into();
+            assert!(
+                parse_archive(&serde_json::to_vec(&current).expect("current")).is_err(),
+                "version {version} archives must carry entered units"
+            );
+        }
+    }
+
+    #[test]
+    fn schema_six_stores_and_version_five_archives_read_unchanged_and_mark_schema_seven() {
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("schema6.sqlite");
+        let mut store = fixture(&path, "Synthetic schema six");
+        let id = store.archive().expect("archive").workouts[0].exercises[0].sets[0]
+            .id
+            .clone();
+        store.set_completed(&id, true).expect("complete");
+        store.finish_workout().expect("finish");
+        let expected = store.archive().expect("archive");
+        let bodies: Vec<String> = read_bodies(&store.connection, "SELECT body FROM workouts")
+            .map(|workouts: Vec<serde_json::Value>| {
+                workouts.iter().map(ToString::to_string).collect()
+            })
+            .expect("bodies");
+        store
+            .connection
+            .pragma_update(None, "user_version", 6)
+            .expect("schema 6");
+        store.close().map_err(|(_, e)| e).expect("close");
+        let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
+        assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
+        assert_eq!(upgraded.archive().expect("archive"), expected);
+        let after: Vec<String> = read_bodies(&upgraded.connection, "SELECT body FROM workouts")
+            .map(|workouts: Vec<serde_json::Value>| {
+                workouts.iter().map(ToString::to_string).collect()
+            })
+            .expect("bodies");
+        assert_eq!(after, bodies, "the version bump rewrites no records");
+        assert!(expected.workouts[0].routine_id.is_some());
+        let mut json = serde_json::to_value(&expected).expect("json");
+        json["version"] = 5.into();
+        assert_eq!(
+            parse_archive(&serde_json::to_vec(&json).expect("v5")).expect("v5 parse"),
+            expected
         );
+    }
+
+    #[test]
+    fn interrupted_schema_seven_migration_leaves_schema_six_readable_and_retries() {
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("schema6-interrupted.sqlite");
+        let store = fixture(&path, "Synthetic schema six");
+        let expected = store.archive().expect("archive");
+        store
+            .connection
+            .pragma_update(None, "user_version", 6)
+            .expect("schema 6");
+        store.close().map_err(|(_, e)| e).expect("close");
+        let result = std::panic::catch_unwind(|| {
+            let _ = Database::open_with_mode(&path, KEY.to_vec(), false, || {
+                panic!("interrupted before commit")
+            });
+        });
+        assert!(result.is_err());
+        let connection = Connection::open(&path).expect("open");
+        connection
+            .pragma_update(None, "key", format!("x'{}'", "47".repeat(32)))
+            .expect("key");
+        assert_eq!(schema_version(&connection), 6);
+        drop(connection);
+        let reopened = Database::open_existing(&path, KEY.to_vec()).expect("retry");
+        assert_eq!(schema_version(&reopened.connection), SCHEMA_VERSION);
+        assert_eq!(reopened.archive().expect("archive"), expected);
     }
 
     #[test]

@@ -21,6 +21,9 @@ routine title and completion count; small completed-set route markers;
 rest deadline with Skip and +30; exercise title and editable set rows
 tailored to the exercise's measure (load/reps, ± load, reps, time, distance
 with a unit menu) beside previous values. A workout remains resumable after dismissal.
+A workout started empty shows its time-of-day title and one invitation to
+add the first exercise; headers carry note and ellipsis actions (move,
+remove with confirmation), and Add exercise follows the last exercise (#22).
 
 FORM: User-pinned Route markers from the visual comparison, overriding the
 earlier hand. Seed key 66b9029c. Inline comparison charts are deferred;

@@ -10,8 +10,8 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Archive, ExercisePlan, MeasureType, Settings, ValidationError, WeightUnit, Workout, WorkoutSet,
-    require,
+    Archive, ExercisePlan, MeasureType, Settings, ValidationError, WeightUnit, Workout,
+    WorkoutExercise, WorkoutSet, require,
 };
 
 pub const MAX_DURATION_SECONDS: u32 = 86_400;
@@ -445,6 +445,19 @@ impl<'a> PreviousSessions<'a> {
         Self { sessions }
     }
 
+    /// The `occurrence`-th row of `exercise_id` (see [`occurrences`]) in its
+    /// previous session, in whatever measure it was performed.
+    pub fn row(&self, exercise_id: &str, occurrence: usize) -> Option<&'a WorkoutExercise> {
+        self.sessions
+            .iter()
+            .find(|(id, _)| id == exercise_id)?
+            .1?
+            .exercises
+            .iter()
+            .filter(|exercise| exercise.exercise_id == exercise_id)
+            .nth(occurrence)
+    }
+
     /// The previous completed set at `index` of the `occurrence`-th row of
     /// `exercise_id` (see [`occurrences`]), if that row used `measure`.
     pub fn set(
@@ -454,15 +467,8 @@ impl<'a> PreviousSessions<'a> {
         occurrence: usize,
         index: usize,
     ) -> Option<&'a WorkoutSet> {
-        self.sessions
-            .iter()
-            .find(|(id, _)| id == exercise_id)?
-            .1?
-            .exercises
-            .iter()
-            .filter(|exercise| exercise.exercise_id == exercise_id)
-            .nth(occurrence)
-            .filter(|exercise| exercise.measure == measure)?
+        self.row(exercise_id, occurrence)
+            .filter(|row| row.measure == measure)?
             .sets
             .get(index)
             .filter(|set| set.completed)
@@ -890,7 +896,7 @@ mod tests {
         };
         let workout = |started_ms, sets| Workout {
             id: crate::new_id(),
-            routine_id: crate::new_id(),
+            routine_id: Some(crate::new_id()),
             routine_name: "Synthetic".into(),
             started_ms,
             finished_ms: Some(started_ms + 1),
@@ -946,7 +952,7 @@ mod tests {
     fn session(started_ms: i64, exercises: Vec<crate::WorkoutExercise>) -> Workout {
         Workout {
             id: crate::new_id(),
-            routine_id: crate::new_id(),
+            routine_id: Some(crate::new_id()),
             routine_name: "Synthetic".into(),
             started_ms,
             finished_ms: Some(started_ms + 1),
