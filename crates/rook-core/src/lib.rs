@@ -8,15 +8,17 @@ mod library;
 mod live;
 mod manage;
 mod measure;
+mod session;
 pub use library::*;
 pub use manage::*;
 pub use measure::*;
+pub use session::{active_ms, paused_ms};
 
 pub const MAX_EXERCISES: usize = 50;
 pub const MAX_SETS: u32 = 100;
 pub const MAX_REST_SECONDS: u32 = 3_600;
 pub const KG_PER_POUND: f64 = 0.453_592_37;
-pub const ARCHIVE_VERSION: u32 = 6;
+pub const ARCHIVE_VERSION: u32 = 7;
 /// Rest for an exercise added mid-workout that was never performed before.
 pub const DEFAULT_REST_SECONDS: u32 = 90;
 pub const MAX_SET_NOTE_CHARS: usize = 500;
@@ -57,6 +59,30 @@ pub struct Settings {
     /// Which effort scale the set editor offers; recorded values keep their own scale.
     #[serde(default, skip_serializing_if = "EffortScale::is_off")]
     pub effort_scale: EffortScale,
+    /// Completing a set starts its exercise's rest.
+    #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
+    pub auto_start_rest: bool,
+    /// The rest countdown appears as a Live Activity on the Lock Screen.
+    #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
+    pub rest_live_activity: bool,
+    /// Lock Screen rest surfaces name the exercise; otherwise they stay generic (ADR 0008).
+    #[serde(default, skip_serializing_if = "is_disabled")]
+    pub lock_screen_detail: bool,
+    /// Remembered rest per exercise ID, set from the active workout.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rest_defaults: BTreeMap<String, u32>,
+}
+
+fn enabled() -> bool {
+    true
+}
+
+fn is_enabled(value: &bool) -> bool {
+    *value
+}
+
+fn is_disabled(value: &bool) -> bool {
+    !*value
 }
 
 impl Default for Settings {
@@ -65,6 +91,45 @@ impl Default for Settings {
             unit: WeightUnit::Kg,
             rest_alerts: false,
             effort_scale: EffortScale::Off,
+            auto_start_rest: true,
+            rest_live_activity: true,
+            lock_screen_detail: false,
+            rest_defaults: BTreeMap::new(),
+        }
+    }
+}
+
+/// Preferences to change; `None` keeps the stored value, so concurrent
+/// changes to different preferences never overwrite each other.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PreferencesPatch {
+    pub unit: Option<WeightUnit>,
+    pub rest_alerts: Option<bool>,
+    pub effort_scale: Option<EffortScale>,
+    pub auto_start_rest: Option<bool>,
+    pub rest_live_activity: Option<bool>,
+    pub lock_screen_detail: Option<bool>,
+}
+
+impl Settings {
+    pub fn apply(&mut self, patch: PreferencesPatch) {
+        if let Some(value) = patch.unit {
+            self.unit = value;
+        }
+        if let Some(value) = patch.rest_alerts {
+            self.rest_alerts = value;
+        }
+        if let Some(value) = patch.effort_scale {
+            self.effort_scale = value;
+        }
+        if let Some(value) = patch.auto_start_rest {
+            self.auto_start_rest = value;
+        }
+        if let Some(value) = patch.rest_live_activity {
+            self.rest_live_activity = value;
+        }
+        if let Some(value) = patch.lock_screen_detail {
+            self.lock_screen_detail = value;
         }
     }
 }
@@ -382,9 +447,26 @@ pub struct Workout {
     pub started_ms: i64,
     pub finished_ms: Option<i64>,
     pub rest_end_ms: Option<i64>,
+    /// When the current rest started; absent for rests saved before archive 7.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rest_start_ms: Option<i64>,
+    /// The completed set that most recently started, or could start, rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rest_set_id: Option<String>,
+    /// Paused intervals in order; only the last may still be open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pauses: Vec<Pause>,
     pub exercises: Vec<WorkoutExercise>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pause {
+    pub start_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -660,6 +742,9 @@ impl Workout {
             started_ms,
             finished_ms: None,
             rest_end_ms: None,
+            rest_start_ms: None,
+            rest_set_id: None,
+            pauses: Vec::new(),
             exercises,
             note: None,
         })
@@ -736,6 +821,7 @@ impl Workout {
             validate_note(&exercise.note, MAX_EXERCISE_NOTE_CHARS)?;
         }
         validate_note(&self.note, MAX_WORKOUT_NOTE_CHARS)?;
+        self.validate_session()?;
         require(
             self.volume_kg().is_finite(),
             "Workout volume exceeds the supported range.",
@@ -761,6 +847,10 @@ impl Archive {
                 "A record refers to a missing exercise.",
             )
         };
+        for (id, seconds) in &self.settings.rest_defaults {
+            known(id)?;
+            validate_rest(*seconds)?;
+        }
         let mut routine_ids = HashSet::new();
         let mut template_ids = HashSet::new();
         for routine in &self.routines {
@@ -950,6 +1040,9 @@ pub fn migrate_v1(old: v1::Archive) -> Result<Archive, ValidationError> {
                 started_ms: workout.started_ms,
                 finished_ms: workout.finished_ms,
                 rest_end_ms: workout.rest_end_ms,
+                rest_start_ms: None,
+                rest_set_id: None,
+                pauses: Vec::new(),
                 exercises: workout
                     .exercises
                     .into_iter()
@@ -1061,6 +1154,9 @@ mod tests {
             started_ms: 1_000,
             finished_ms: None,
             rest_end_ms: None,
+            rest_start_ms: None,
+            rest_set_id: None,
+            pauses: Vec::new(),
             exercises: vec![WorkoutExercise {
                 id: new_id(),
                 template_id: new_id(),

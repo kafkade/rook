@@ -17,6 +17,11 @@ enum TestFixture: String {
     case exampleWithRPE = "example-rpe"
     /// An active workout started empty with two library exercises and one finished set.
     case emptyStartedWorkout = "empty-started-workout"
+    /// Two custom exercises, so a routine entry can link one and merge it into the other.
+    /// Their names sort first, so pickers show them without a search.
+    case editorMerge = "editor-merge"
+    /// The example routine started with its first set completed, so rest is running.
+    case restingWorkout = "resting-workout"
 
     static func seed(named name: String, into engine: RookEngine) throws {
         guard let fixture = TestFixture(rawValue: name) else {
@@ -29,6 +34,16 @@ enum TestFixture: String {
         switch self {
         case .customExercise:
             _ = try engine.createExercise(input: Self.custom("Synthetic curl new"))
+        case .editorMerge:
+            _ = try engine.createExercise(input: Self.custom("0 Synthetic curl old"))
+            _ = try engine.createExercise(input: Self.custom("0 Synthetic curl new"))
+        case .restingWorkout:
+            let routines = try engine.saveRoutine(id: nil, name: RookModel.exampleName, exercises: RookModel.exampleExercises).routines
+            guard let routine = routines.first,
+                  let set = try engine.startWorkout(routineId: routine.id).active?.exercises.first?.sets.first else {
+                throw StorageFailure.message("The resting fixture did not start a workout.")
+            }
+            _ = try engine.setCompleted(setId: set.id, completed: true)
         case .customExerciseHistory:
             let created = try engine.createExercise(input: Self.custom("Synthetic sled"))
             let routines = try engine.saveRoutine(id: nil, name: "Synthetic tidy", exercises: [
@@ -55,8 +70,7 @@ enum TestFixture: String {
                 )
             ])
         case .exampleWithRPE:
-            let snapshot = try engine.readSnapshot()
-            _ = try engine.updateSettings(unit: snapshot.unit, restAlerts: snapshot.restAlerts, effortScale: .rpe)
+            _ = try engine.updatePreferences(patch: PreferencesPatch(effortScale: .rpe))
             _ = try engine.saveRoutine(id: nil, name: RookModel.exampleName, exercises: RookModel.exampleExercises)
         case .emptyStartedWorkout:
             _ = try engine.startEmptyWorkout(name: "Evening workout")

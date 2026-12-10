@@ -7,10 +7,10 @@ use age::secrecy::SecretString;
 use rook_core::{
     ARCHIVE_VERSION, Archive, Effort, Exercise, ExerciseDraft, ExerciseInput,
     MAX_EXERCISE_NOTE_CHARS, MAX_SET_NOTE_CHARS, MAX_SETS, MAX_WORKOUT_NOTE_CHARS, MergePreview,
-    Routine, SetKind, SetPatch, Settings, ValidationError, Workout, WorkoutSet, apply_patch,
-    catalog, clean_note, copy_values, create_user_exercise, edit_user_exercise, fill_entered_units,
-    merge_exercises, merge_preview, migrate_v1, reset_targets_for, set_user_exercise_archived, v1,
-    validate_id,
+    PreferencesPatch, Routine, SetKind, SetPatch, Settings, ValidationError, Workout, WorkoutSet,
+    apply_patch, catalog, clean_note, copy_values, create_user_exercise, edit_user_exercise,
+    fill_entered_units, merge_exercises, merge_preview, migrate_v1, reset_targets_for,
+    set_user_exercise_archived, v1, validate_id,
 };
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -19,14 +19,16 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 pub const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
-/// Schemas 4–7 add no tables. Schema 4 records may reference bundled `rook:`
+/// Schemas 4–8 add no tables. Schema 4 records may reference bundled `rook:`
 /// exercise IDs; schema 5 records may carry set kinds, effort, and notes;
 /// schema 6 records carry measures and entered units; schema 7 workouts may
-/// have no routine and an active workout may have no exercises. Older
-/// binaries refuse them as newer instead of failing validation.
-pub const SCHEMA_VERSION: u32 = 7;
+/// have no routine and an active workout may have no exercises; schema 8
+/// workouts may carry pauses and rest starts, and settings rest preferences.
+/// Older binaries refuse them as newer instead of failing validation.
+pub const SCHEMA_VERSION: u32 = 8;
 const EXERCISE_CATALOG_SCHEMA: u32 = 3;
 const ENTERED_UNITS_SCHEMA: u32 = 6;
+const OPTIONAL_ROUTINES_SCHEMA: u32 = 7;
 
 /// Wall-clock milliseconds since the Unix epoch, negative for pre-epoch clocks.
 fn now_ms() -> i64 {
@@ -125,7 +127,7 @@ impl Database {
         let mut database = Self { connection };
         let mut before_migration_commit = Some(before_migration_commit);
         match schema {
-            0 => database.connection.execute_batch(
+            0 => database.connection.execute_batch(&format!(
                 "BEGIN IMMEDIATE;
                  CREATE TABLE exercises (id TEXT PRIMARY KEY, body TEXT NOT NULL);
                  CREATE TABLE routines (id TEXT PRIMARY KEY, body TEXT NOT NULL);
@@ -138,14 +140,14 @@ impl Database {
                  CREATE UNIQUE INDEX one_active_workout ON workouts((1))
                     WHERE finished_ms IS NULL;
                  CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id = 1), body TEXT NOT NULL);
-                 INSERT INTO settings VALUES (1, '{\"unit\":\"Kg\",\"rest_alerts\":false}');
+                 INSERT INTO settings VALUES (1, '{{\"unit\":\"Kg\",\"rest_alerts\":false}}');
                  CREATE TABLE restore_metadata (
                     id INTEGER PRIMARY KEY CHECK(id = 1), operation_id TEXT
                  );
                  INSERT INTO restore_metadata VALUES (1, NULL);
-                 PRAGMA user_version = 7;
-                 COMMIT;",
-            )?,
+                 PRAGMA user_version = {SCHEMA_VERSION};
+                 COMMIT;"
+            ))?,
             1 => {
                 database.connection.execute_batch(
                     "BEGIN IMMEDIATE;
@@ -171,7 +173,13 @@ impl Database {
             .connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if schema == ENTERED_UNITS_SCHEMA {
-            database.migrate_optional_routines(before_migration_commit.take())?;
+            database.bump_schema(OPTIONAL_ROUTINES_SCHEMA, before_migration_commit.take())?;
+        }
+        let schema: u32 = database
+            .connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if schema == OPTIONAL_ROUTINES_SCHEMA {
+            database.bump_schema(SCHEMA_VERSION, before_migration_commit.take())?;
         }
         database.restore_receipt()?;
         Ok(database)
@@ -209,17 +217,19 @@ impl Database {
         Ok(())
     }
 
-    /// Schema 6 to 7: records are unchanged; the version marks stores that may
-    /// hold workouts without a routine, so older binaries refuse them.
-    fn migrate_optional_routines(
+    /// Schemas 6 to 7 and 7 to 8: records are unchanged; the version marks
+    /// stores that may hold workouts without a routine (7) or pauses and rest
+    /// preferences (8), so older binaries refuse them.
+    fn bump_schema(
         &mut self,
+        version: u32,
         before_commit: Option<impl FnOnce()>,
     ) -> Result<(), DataError> {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         read_archive(&transaction)?;
-        transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        transaction.pragma_update(None, "user_version", version)?;
         if let Some(before_commit) = before_commit {
             before_commit();
         }
@@ -392,6 +402,7 @@ impl Database {
             transaction.execute("DELETE FROM exercises WHERE id = ?1", [source])?;
         }
         write_records(&transaction, &merged)?;
+        write_settings(&transaction, &merged.settings)?;
         before_commit()?;
         transaction.commit()?;
         Ok(())
@@ -610,29 +621,29 @@ impl Database {
         patch: SetPatch,
         completed: Option<bool>,
     ) -> Result<(), DataError> {
-        let mut workout = self.active()?;
-        let mut found = false;
+        let state = self.archive()?;
+        let mut workout = Self::active_in(&state)?;
+        let mut change = None;
         for exercise in &mut workout.exercises {
             if let Some(set) = exercise.sets.iter_mut().find(|set| set.id == set_id) {
                 apply_patch(exercise.measure, set, patch)?;
+                let before = set.completed;
                 if let Some(value) = completed {
-                    let newly_completed = value && !set.completed;
                     set.completed = value;
-                    if newly_completed {
-                        workout.rest_end_ms = if exercise.rest_seconds == 0 {
-                            None
-                        } else {
-                            Some(now_ms() + i64::from(exercise.rest_seconds) * 1_000)
-                        };
-                    }
                 }
-                found = true;
+                change = Some((!before && set.completed, before && !set.completed));
                 break;
             }
         }
-        if !found {
-            return Err(DataError::State("The set no longer exists.".into()));
-        }
+        let (newly_completed, undone) =
+            change.ok_or_else(|| DataError::State("The set no longer exists.".into()))?;
+        workout.record_completion(
+            set_id,
+            newly_completed,
+            undone,
+            state.settings.auto_start_rest,
+            now_ms(),
+        );
         self.store_workout(&workout)
     }
 
@@ -734,24 +745,60 @@ impl Database {
             ));
         }
         exercise.sets.retain(|set| set.id != set_id);
+        workout.forget_removed_rest_set();
         self.store_workout(&workout)
     }
 
-    pub fn adjust_rest(&mut self, additional_seconds: u32) -> Result<(), DataError> {
+    /// Shortens or extends the running rest by `delta_seconds`.
+    pub fn adjust_rest(&mut self, delta_seconds: i32) -> Result<(), DataError> {
         let mut workout = self.active()?;
-        let now = now_ms();
-        let end =
-            workout.rest_end_ms.unwrap_or(now).max(now) + i64::from(additional_seconds) * 1_000;
-        if end - now > 3_600_000 {
-            return Err(DataError::State("Rest cannot exceed 60 minutes.".into()));
-        }
-        workout.rest_end_ms = Some(end);
+        workout.adjust_rest(delta_seconds, now_ms())?;
         self.store_workout(&workout)
     }
 
     pub fn skip_rest(&mut self) -> Result<(), DataError> {
         let mut workout = self.active()?;
-        workout.rest_end_ms = None;
+        workout.skip_rest();
+        self.store_workout(&workout)
+    }
+
+    /// Starts the last completed set's rest by hand.
+    pub fn start_rest(&mut self) -> Result<(), DataError> {
+        let mut workout = self.active()?;
+        workout.start_rest(now_ms())?;
+        self.store_workout(&workout)
+    }
+
+    /// Sets a row's rest for this workout and remembers it for the exercise.
+    pub fn set_exercise_rest(
+        &mut self,
+        workout_exercise_id: &str,
+        seconds: u32,
+    ) -> Result<(), DataError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut state = read_archive(&transaction)?;
+        let mut workout = Self::active_in(&state)?;
+        let exercise_id = workout.set_row_rest(workout_exercise_id, seconds)?;
+        state.settings.rest_defaults.insert(exercise_id, seconds);
+        workout.validate()?;
+        write_settings(&transaction, &state.settings)?;
+        write_workout(&transaction, &workout)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Stops the workout clock and ends any rest.
+    pub fn pause_workout(&mut self) -> Result<(), DataError> {
+        let mut workout = self.active()?;
+        workout.pause(now_ms())?;
+        self.store_workout(&workout)
+    }
+
+    pub fn resume_workout(&mut self) -> Result<(), DataError> {
+        let mut workout = self.active()?;
+        workout.resume(now_ms())?;
         self.store_workout(&workout)
     }
 
@@ -767,8 +814,7 @@ impl Database {
                 "Complete at least one set before saving a workout.".into(),
             ));
         }
-        workout.finished_ms = Some(now_ms());
-        workout.rest_end_ms = None;
+        workout.finish_at(now_ms());
         self.store_workout(&workout)
     }
 
@@ -793,11 +839,16 @@ impl Database {
         Ok(())
     }
 
-    pub fn update_settings(&mut self, settings: Settings) -> Result<(), DataError> {
-        self.connection.execute(
-            "UPDATE settings SET body = ?1 WHERE id = 1",
-            [serde_json::to_string(&settings)?],
-        )?;
+    /// Changes only the preferences set in `patch`, keeping the others and
+    /// remembered rests as stored.
+    pub fn update_preferences(&mut self, patch: PreferencesPatch) -> Result<(), DataError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut settings = read_archive(&transaction)?.settings;
+        settings.apply(patch);
+        write_settings(&transaction, &settings)?;
+        transaction.commit()?;
         Ok(())
     }
 
@@ -899,10 +950,7 @@ impl Database {
         transaction.execute("DELETE FROM exercises", [])?;
         transaction.execute("DELETE FROM routines", [])?;
         transaction.execute("DELETE FROM workouts", [])?;
-        transaction.execute(
-            "UPDATE settings SET body = ?1 WHERE id = 1",
-            [serde_json::to_string(&archive.settings)?],
-        )?;
+        write_settings(&transaction, &archive.settings)?;
         write_records(&transaction, archive)?;
         transaction.execute(
             "UPDATE restore_metadata SET operation_id = ?1 WHERE id = 1",
@@ -943,6 +991,28 @@ fn read_bodies<T: serde::de::DeserializeOwned>(
         .query_map([], |row| row.get::<_, String>(0))?
         .map(|row| Ok(serde_json::from_str(&row?)?))
         .collect()
+}
+
+fn write_settings(transaction: &Transaction<'_>, settings: &Settings) -> Result<(), DataError> {
+    transaction.execute(
+        "UPDATE settings SET body = ?1 WHERE id = 1",
+        [serde_json::to_string(settings)?],
+    )?;
+    Ok(())
+}
+
+fn write_workout(transaction: &Transaction<'_>, workout: &Workout) -> Result<(), DataError> {
+    transaction.execute(
+        "INSERT INTO workouts (id, started_ms, finished_ms, body) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(id) DO UPDATE SET finished_ms = excluded.finished_ms, body = excluded.body",
+        params![
+            workout.id,
+            workout.started_ms,
+            workout.finished_ms,
+            serde_json::to_string(workout)?
+        ],
+    )?;
+    Ok(())
 }
 
 /// Upserts every exercise, routine, and workout of a validated archive.
@@ -993,14 +1063,15 @@ pub fn parse_archive(plaintext: &[u8]) -> Result<Archive, DataError> {
         // Versions 3–5 add bundled references, optional set fields, measures,
         // and entered units; older versions read with weight × reps sets entered
         // in the archive's unit setting (ADR 0005). Version 6 adds workouts
-        // without a routine; version 5 records read unchanged.
+        // without a routine and version 7 pauses, rest starts, and rest
+        // preferences; version 5 and 6 records read unchanged.
         2..=4 => {
             let mut archive: Archive = serde_json::from_slice(plaintext).map_err(|_| invalid())?;
             archive.version = ARCHIVE_VERSION;
             fill_entered_units(&mut archive);
             archive
         }
-        5 => {
+        5 | 6 => {
             let mut archive: Archive = serde_json::from_slice(plaintext).map_err(|_| invalid())?;
             archive.version = ARCHIVE_VERSION;
             archive
@@ -2198,6 +2269,101 @@ mod recovery_tests {
         let reopened = Database::open_existing(&path, KEY.to_vec()).expect("retry");
         assert_eq!(schema_version(&reopened.connection), SCHEMA_VERSION);
         assert_eq!(reopened.archive().expect("archive"), expected);
+    }
+
+    #[test]
+    fn schema_seven_stores_and_version_six_archives_keep_legacy_rest_deadlines() {
+        for old_schema in [6, 7] {
+            let directory = TempDir::new().expect("fixture");
+            let path = directory.path().join("schema7.sqlite");
+            let mut store = fixture(&path, "Synthetic schema seven");
+            let id = store.archive().expect("archive").workouts[0].exercises[0].sets[0]
+                .id
+                .clone();
+            store.set_completed(&id, true).expect("complete");
+            // A rest saved before archive 7: a deadline without a start or trigger.
+            let mut legacy = store.active().expect("active");
+            legacy.rest_start_ms = None;
+            legacy.rest_set_id = None;
+            store.store_workout(&legacy).expect("legacy rest");
+            let expected = store.archive().expect("archive");
+            assert!(expected.workouts[0].rest_end_ms.is_some());
+            store
+                .connection
+                .pragma_update(None, "user_version", old_schema)
+                .expect("old schema");
+            store.close().map_err(|(_, e)| e).expect("close");
+            let mut upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
+            assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
+            assert_eq!(upgraded.archive().expect("archive"), expected);
+            upgraded.adjust_rest(15).expect("legacy rest adjusts");
+            assert!(upgraded.start_rest().is_err(), "no trigger set to restart");
+
+            let mut json = serde_json::to_value(&expected).expect("json");
+            json["version"] = 6.into();
+            assert_eq!(
+                parse_archive(&serde_json::to_vec(&json).expect("v6")).expect("v6 parse"),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn fresh_stores_start_at_the_current_schema() {
+        let directory = TempDir::new().expect("fixture");
+        let store = Database::open(&directory.path().join("fresh.sqlite"), KEY.to_vec())
+            .expect("fresh store");
+        assert_eq!(schema_version(&store.connection), SCHEMA_VERSION);
+        assert_eq!(
+            store.archive().expect("archive").settings,
+            Settings::default()
+        );
+    }
+
+    #[test]
+    fn merging_moves_remembered_rest_and_survives_reopening() {
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("merge-rest.sqlite");
+        let mut store = fixture(&path, "Synthetic merge rest");
+        let input = |name: &str| ExerciseInput {
+            name: name.into(),
+            measure: rook_core::MeasureType::WeightReps,
+            equipment: None,
+            primary_muscles: Vec::new(),
+            secondary_muscles: Vec::new(),
+        };
+        let mut ids = [
+            store.create_exercise(input("Synthetic a")).expect("a"),
+            store.create_exercise(input("Synthetic b")).expect("b"),
+        ];
+        ids.sort();
+        let target = store.create_exercise(input("Synthetic target")).expect("t");
+        for (id, seconds) in [(&ids[1], 45), (&ids[0], 150)] {
+            let row = store.add_workout_exercise(id).expect("add");
+            store.set_exercise_rest(&row, seconds).expect("rest");
+        }
+        assert_eq!(
+            store
+                .archive()
+                .expect("archive")
+                .settings
+                .rest_defaults
+                .len(),
+            2
+        );
+        let sources = vec![ids[1].clone(), ids[0].clone()];
+        let preview = store.merge_preview(&sources, &target).expect("preview");
+        store
+            .merge_exercises(&sources, &target, &preview.fingerprint)
+            .expect("merge");
+        store.close().map_err(|(_, e)| e).expect("close");
+        let reopened = Database::open_existing(&path, KEY.to_vec()).expect("reopen");
+        let defaults = reopened.archive().expect("archive").settings.rest_defaults;
+        assert_eq!(
+            defaults.into_iter().collect::<Vec<_>>(),
+            vec![(target, 150)],
+            "the smallest source ID's rest moves to the target"
+        );
     }
 
     #[test]

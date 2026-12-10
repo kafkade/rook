@@ -50,6 +50,9 @@ impl Workout {
             started_ms,
             finished_ms: None,
             rest_end_ms: None,
+            rest_start_ms: None,
+            rest_set_id: None,
+            pauses: Vec::new(),
             exercises: Vec::new(),
             note: None,
         };
@@ -124,7 +127,13 @@ impl Workout {
             template_id: new_id(),
             exercise_id: exercise.id.clone(),
             name: exercise.name.clone(),
-            rest_seconds: same_measure.map_or(DEFAULT_REST_SECONDS, |row| row.rest_seconds),
+            rest_seconds: settings
+                .rest_defaults
+                .get(&exercise.id)
+                .copied()
+                .unwrap_or_else(|| {
+                    same_measure.map_or(DEFAULT_REST_SECONDS, |row| row.rest_seconds)
+                }),
             sets,
             note: None,
             measure: exercise.measure,
@@ -145,6 +154,7 @@ impl Workout {
         require_active(self)?;
         let index = self.row_index(workout_exercise_id)?;
         self.exercises.remove(index);
+        self.forget_removed_rest_set();
         Ok(())
     }
 

@@ -21,8 +21,9 @@ Sets recorded before schema 5 read as working sets without effort or notes.
 Schema 6 records each set's entered weight and distance unit; the migration
 fills units on existing sets from the store's weight setting, validates every
 record, and commits only if all succeed. Schema 7 only marks stores that may
-hold workouts started without a routine; it rewrites no records. Portable
-archives are version 6; version 1–5 backups still restore and are converted
+hold workouts started without a routine; schema 8 marks stores that may hold
+pauses, rest starts, and rest preferences. Neither rewrites records. Portable
+archives are version 7; version 1–6 backups still restore and are converted
 on import, taking units from the backup's own settings. A version 5 or 6
 archive with a loaded set but no entered unit is rejected rather than guessed.
 
@@ -45,8 +46,15 @@ The Application Support `Rook` directory uses complete file protection and is
 excluded from ordinary iCloud Backup. SQLCipher uses a delete rollback journal,
 full synchronization, and in-memory temporary storage. Keychain accessibility
 and app file protection deliberately require the device to be unlocked.
-Rest deadlines survive suspension; optional generic local notifications do not
-need a background database read.
+Rest deadlines survive suspension; optional local notifications and the rest
+Live Activity do not need a background database read. Both are visible on the
+Lock Screen: by default they show only "Rest", the countdown, and its end
+time. The exercise name appears only with "Show exercise on Lock Screen"
+(ADR 0008). The Live Activity is on by default and can be turned off; its
+widget extension has no access to the database, Keychain, or an App Group.
+rook ends it at Finish and Discard and reconciles on every activation, but an
+activity whose rest expired while rook was suspended stays on the Lock Screen
+as "Rest finished" until rook runs again or iOS removes it.
 
 The app covers the root and private modals when inactive. Database access
 closes in the background after attempting to save pending edits outside a
@@ -64,11 +72,11 @@ The decrypted UTF-8 JSON document has these top-level fields:
 
 | Field | Contents |
 | --- | --- |
-| `version` | Integer `4` (versions `1`–`3` are still accepted) |
-| `settings` | Units and local rest-alert preference |
+| `version` | Integer `7` (versions `1`–`6` are still accepted) |
+| `settings` | Units, effort scale, rest-alert, auto-start, Lock Screen rest and detail preferences, and remembered rest per exercise ID |
 | `exercises` | User exercises with stable UUIDs, measure type, equipment, muscle groups, and an archived flag |
 | `routines` | Routines whose entries reference user exercises or bundled `rook:` library IDs |
-| `workouts` | Active and completed workout snapshots, sets (with kind, optional effort, and notes), workout and exercise notes, and timestamps |
+| `workouts` | Active and completed workout snapshots, sets (with kind, optional effort, and notes), workout and exercise notes, pause intervals, rest start/deadline and trigger set, and timestamps |
 
 The complete record schema is defined by the serde models in
 `crates/rook-core/src/lib.rs`. Times are UTC milliseconds and weights are
@@ -123,8 +131,8 @@ The original is retained until the selected replacement has reopened and its
 records are readable. Cleanup errors are surfaced separately from data success.
 Corrupt metadata and unknown artifacts are preserved, not interpreted as
 deletion authority. Existing-only opening never initializes a missing or empty
-selected store. Downgrading to a binary unaware of schema 7 and the selector
-is unsupported, and older binaries cannot read version 6 archives; keep
+selected store. Downgrading to a binary unaware of schema 8 and the selector
+is unsupported, and older binaries cannot read version 7 archives; keep
 portable backups.
 
 After interruption, rook opens only the selected usable store; it does not
