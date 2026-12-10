@@ -32,6 +32,12 @@ to anyone who can see the Lock Screen and persist for hours.
 - **Network integrations** (for example Strava upload) each require their own
   ADR covering credentials, what leaves the device, and revocation.
 
+Applied in #23/#24: the generic rest Live Activity is on by default and can
+be turned off in Settings; it and rest notifications show the exercise name
+only with the "Show exercise on Lock Screen" opt-in. The Live Activity
+extension receives only the countdown and that optional name and has no
+store, Keychain, or App Group access.
+
 ## Consequences
 
 - Each integration issue states its exposure surface and defaults.

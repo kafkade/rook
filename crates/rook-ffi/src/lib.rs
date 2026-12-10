@@ -434,6 +434,66 @@ pub struct WorkoutExercise {
     pub measure: MeasureType,
 }
 
+#[derive(Clone, Copy, uniffi::Record)]
+pub struct Pause {
+    pub start_ms: i64,
+    pub end_ms: Option<i64>,
+}
+
+impl From<core::Pause> for Pause {
+    fn from(value: core::Pause) -> Self {
+        Self {
+            start_ms: value.start_ms,
+            end_ms: value.end_ms,
+        }
+    }
+}
+
+impl From<Pause> for core::Pause {
+    fn from(value: Pause) -> Self {
+        Self {
+            start_ms: value.start_ms,
+            end_ms: value.end_ms,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct RestDefault {
+    pub exercise_id: String,
+    pub seconds: u32,
+}
+
+/// Preferences to change; `None` keeps the stored value.
+#[derive(Clone, Copy, Default, uniffi::Record)]
+pub struct PreferencesPatch {
+    #[uniffi(default = None)]
+    pub unit: Option<WeightUnit>,
+    #[uniffi(default = None)]
+    pub rest_alerts: Option<bool>,
+    #[uniffi(default = None)]
+    pub effort_scale: Option<EffortScale>,
+    #[uniffi(default = None)]
+    pub auto_start_rest: Option<bool>,
+    #[uniffi(default = None)]
+    pub rest_live_activity: Option<bool>,
+    #[uniffi(default = None)]
+    pub lock_screen_detail: Option<bool>,
+}
+
+impl From<PreferencesPatch> for core::PreferencesPatch {
+    fn from(value: PreferencesPatch) -> Self {
+        Self {
+            unit: value.unit.map(Into::into),
+            rest_alerts: value.rest_alerts,
+            effort_scale: value.effort_scale.map(Into::into),
+            auto_start_rest: value.auto_start_rest,
+            rest_live_activity: value.rest_live_activity,
+            lock_screen_detail: value.lock_screen_detail,
+        }
+    }
+}
+
 #[derive(uniffi::Record)]
 pub struct Workout {
     pub id: String,
@@ -443,6 +503,13 @@ pub struct Workout {
     pub started_ms: i64,
     pub finished_ms: Option<i64>,
     pub rest_end_ms: Option<i64>,
+    /// When the current rest started; absent for rests saved before archive 7.
+    pub rest_start_ms: Option<i64>,
+    /// The completed set whose exercise rest a manual start uses.
+    pub rest_set_id: Option<String>,
+    /// The rest a manual start would use, when one is possible.
+    pub manual_rest_seconds: Option<u32>,
+    pub pauses: Vec<Pause>,
     pub exercises: Vec<WorkoutExercise>,
     pub note: Option<String>,
     pub completed_sets: u32,
@@ -455,6 +522,11 @@ pub struct Snapshot {
     pub unit: WeightUnit,
     pub rest_alerts: bool,
     pub effort_scale: EffortScale,
+    pub auto_start_rest: bool,
+    pub rest_live_activity: bool,
+    /// Lock Screen rest surfaces may name the exercise (ADR 0008).
+    pub lock_screen_detail: bool,
+    pub rest_defaults: Vec<RestDefault>,
     pub exercises: Vec<Exercise>,
     /// Usage for exercises that routines or workouts reference.
     pub usage: Vec<ExerciseUsage>,
@@ -514,6 +586,7 @@ impl Workout {
             )
         });
         let volume_kg = value.volume_kg();
+        let manual_rest_seconds = value.manual_rest_seconds();
         Self {
             id: value.id,
             routine_id: value.routine_id,
@@ -521,6 +594,10 @@ impl Workout {
             started_ms: value.started_ms,
             finished_ms: value.finished_ms,
             rest_end_ms: value.rest_end_ms,
+            rest_start_ms: value.rest_start_ms,
+            rest_set_id: value.rest_set_id,
+            manual_rest_seconds,
+            pauses: value.pauses.into_iter().map(Into::into).collect(),
             completed_sets,
             volume_kg,
             note: value.note,
@@ -608,6 +685,18 @@ fn snapshot(database: &Database) -> Result<Snapshot, RookError> {
         unit: archive.settings.unit.into(),
         rest_alerts: archive.settings.rest_alerts,
         effort_scale: archive.settings.effort_scale.into(),
+        auto_start_rest: archive.settings.auto_start_rest,
+        rest_live_activity: archive.settings.rest_live_activity,
+        lock_screen_detail: archive.settings.lock_screen_detail,
+        rest_defaults: archive
+            .settings
+            .rest_defaults
+            .iter()
+            .map(|(exercise_id, seconds)| RestDefault {
+                exercise_id: exercise_id.clone(),
+                seconds: *seconds,
+            })
+            .collect(),
         exercises,
         usage,
         routines,
@@ -921,9 +1010,43 @@ impl RookEngine {
         })
     }
 
-    pub fn adjust_rest(&self, additional_seconds: u32) -> Result<Snapshot, RookError> {
+    /// Shortens (negative) or extends the running rest.
+    pub fn adjust_rest(&self, delta_seconds: i32) -> Result<Snapshot, RookError> {
         self.with_database(|database| {
-            database.adjust_rest(additional_seconds)?;
+            database.adjust_rest(delta_seconds)?;
+            snapshot(database)
+        })
+    }
+
+    pub fn start_rest(&self) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.start_rest()?;
+            snapshot(database)
+        })
+    }
+
+    /// Sets a workout row's rest and remembers it for that exercise.
+    pub fn set_exercise_rest(
+        &self,
+        workout_exercise_id: String,
+        seconds: u32,
+    ) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.set_exercise_rest(&workout_exercise_id, seconds)?;
+            snapshot(database)
+        })
+    }
+
+    pub fn pause_workout(&self) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.pause_workout()?;
+            snapshot(database)
+        })
+    }
+
+    pub fn resume_workout(&self) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.resume_workout()?;
             snapshot(database)
         })
     }
@@ -956,18 +1079,10 @@ impl RookEngine {
         })
     }
 
-    pub fn update_settings(
-        &self,
-        unit: WeightUnit,
-        rest_alerts: bool,
-        effort_scale: EffortScale,
-    ) -> Result<Snapshot, RookError> {
+    /// Changes only the preferences set in `patch`.
+    pub fn update_preferences(&self, patch: PreferencesPatch) -> Result<Snapshot, RookError> {
         self.with_database(|database| {
-            database.update_settings(core::Settings {
-                unit: unit.into(),
-                rest_alerts,
-                effort_scale: effort_scale.into(),
-            })?;
+            database.update_preferences(patch.into())?;
             snapshot(database)
         })
     }
@@ -1040,6 +1155,19 @@ impl RookEngine {
 pub fn validate_backup(ciphertext: Vec<u8>, passphrase: String) -> Result<(), RookError> {
     rook_db::decrypt_backup(&ciphertext, passphrase)?;
     Ok(())
+}
+
+/// Workout time excluding pauses, up to `now_ms` or the finish; the one
+/// duration rule the active clock and history share.
+#[uniffi::export]
+pub fn active_ms(
+    started_ms: i64,
+    finished_ms: Option<i64>,
+    pauses: Vec<Pause>,
+    now_ms: i64,
+) -> i64 {
+    let pauses: Vec<core::Pause> = pauses.into_iter().map(Into::into).collect();
+    core::active_ms(started_ms, finished_ms, &pauses, now_ms)
 }
 
 /// Character limits Rust enforces for notes, for display only.

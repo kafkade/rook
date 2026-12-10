@@ -18,7 +18,9 @@ after rest. History informs inputs without issuing training prescriptions.
 
 FIRST VIEWPORT: Native inline workout navigation with Close and Finish;
 routine title and completion count; small completed-set route markers;
-rest deadline with Skip and +30; exercise title and editable set rows
+rest deadline centered between −15 and +15 with Skip rest below (#23), or
+the paused block with Resume when paused from the toolbar (#25); exercise
+title and editable set rows
 tailored to the exercise's measure (load/reps, ± load, reps, time, distance
 with a unit menu) beside previous values. A workout remains resumable after dismissal.
 A workout started empty shows its time-of-day title and one invitation to
@@ -34,6 +36,9 @@ Its recaptured verdict is ship for the resolved fix, not a new whole-surface
 audit. General-purpose agents substituted for the unavailable named finish
 reviewer and documenter. DESIGN.md and .impeccable/design.json record the built
 native system; the original programmatic icon carries embedded provenance.
+Rest v2, pause, and the Lock Screen Live Activity (#23–#25) follow user-picked
+mockups B, R1, P2, and L1; captured in light, dark, accessibility XXXL, the
+Dynamic Island, and the simulator Lock Screen.
 Native tests pass. The keyboard-edit frame warning, physical-device testing,
 and VoiceOver verification remain documented limitations.
 The #20 measure rows were captured in light, dark, and accessibility XXXL; the

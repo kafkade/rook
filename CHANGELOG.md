@@ -58,8 +58,26 @@
   workout's record stays as it was. Workouts with archived or retired
   exercises can't be saved as routines until those are restored or replaced. Backups are now archive version 6;
   older backups still restore.
+- Rest timer v2: change an exercise's rest from its ··· menu during a workout
+  (Off to 5:00); rook remembers it for that exercise when you next add it to a
+  workout or a new routine entry. Adjust running rest by −15 or +15 seconds or
+  skip it. "Start rest automatically" (on by default) can be turned off, with a
+  Start rest button instead.
+- The rest countdown appears on the Lock Screen and in the Dynamic Island as
+  a Live Activity (Settings › Rest on Lock Screen, on by default). It and the
+  rest alert say only "Rest" unless you turn on "Show exercise on Lock
+  Screen". It ends when rest is skipped or the workout finishes or is
+  discarded; if rook isn't running at the deadline it shows "Rest finished"
+  until you next open rook.
+- Pause and resume a workout from the toolbar. Paused time is excluded from
+  the elapsed clock and from Duration in History, which also shows time
+  paused. Pausing ends rest; completing a set resumes. Backups are now archive
+  version 7 and include pauses and rest settings; older backups still restore.
 
 ### Changed
+
+- The rest controls are −15 and +15 seconds beside the countdown with Skip
+  rest below, replacing +30 sec and Skip.
 
 - Buttons, links, progress, and completed sets use rook's brand blue instead
   of amber, matching the app icon in light and dark mode.

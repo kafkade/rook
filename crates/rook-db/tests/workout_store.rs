@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::Path;
 
 use age::secrecy::SecretString;
-use rook_core::{Archive, ExerciseDraft, Settings, WeightUnit};
+use rook_core::{Archive, ExerciseDraft, PreferencesPatch, WeightUnit};
 use rook_db::Database;
 
 fn kg(value: f64, reps: u32) -> rook_core::SetPatch {
@@ -192,10 +192,13 @@ fn encrypted_backup_restores_on_a_replacement_device_with_a_different_database_k
         .update_set(&set, kg(60.0, 8), Some(true))
         .expect("set");
     original
-        .update_settings(Settings {
-            unit: WeightUnit::Lb,
-            rest_alerts: true,
-            effort_scale: rook_core::EffortScale::Rir,
+        .update_preferences(PreferencesPatch {
+            unit: Some(WeightUnit::Lb),
+            rest_alerts: Some(true),
+            effort_scale: Some(rook_core::EffortScale::Rir),
+            auto_start_rest: Some(false),
+            rest_live_activity: Some(false),
+            lock_screen_detail: Some(true),
         })
         .expect("settings");
     let expected = original.archive().expect("archive");
@@ -545,4 +548,107 @@ fn saving_a_workout_as_a_routine_writes_only_a_new_routine() {
     let mut store = reopen(store, &path);
     store.discard_workout().expect("discard");
     assert_eq!(store.archive().expect("archive").workouts, before.workouts);
+}
+
+#[test]
+fn rest_preferences_pauses_and_remembered_rest_persist_through_reopen_and_backup() {
+    let directory = TempDir::new().expect("temporary fixture directory");
+    let path = directory.path().join("rook.sqlite");
+    let mut store = database(&path);
+    let routine_id = routine(&mut store);
+    store
+        .update_preferences(PreferencesPatch {
+            auto_start_rest: Some(false),
+            ..Default::default()
+        })
+        .expect("auto-start off");
+    store
+        .update_preferences(PreferencesPatch {
+            lock_screen_detail: Some(true),
+            ..Default::default()
+        })
+        .expect("detail on");
+    let settings = store.archive().expect("archive").settings;
+    assert!(!settings.auto_start_rest && settings.lock_screen_detail);
+    assert!(
+        settings.rest_live_activity,
+        "untouched preferences keep their values"
+    );
+
+    store.start_workout(&routine_id).expect("start");
+    let workout = store.archive().expect("archive").workouts[0].clone();
+    let row = workout.exercises[0].clone();
+    store.set_exercise_rest(&row.id, 120).expect("rest");
+    store
+        .update_set(&row.sets[0].id, kg(60.0, 8), Some(true))
+        .expect("complete");
+    let active = store.archive().expect("archive").workouts[0].clone();
+    assert_eq!(
+        active.rest_end_ms, None,
+        "auto-start off leaves rest to the lifter"
+    );
+    assert!(store.adjust_rest(-15).is_err(), "nothing to adjust");
+    store.start_rest().expect("manual start");
+    let resting = store.archive().expect("archive").workouts[0].clone();
+    let start = resting.rest_start_ms.expect("rest start");
+    assert_eq!(resting.rest_end_ms, Some(start + 120_000));
+    store.adjust_rest(-15).expect("shorten");
+    assert_eq!(
+        store.archive().expect("archive").workouts[0].rest_end_ms,
+        Some(start + 105_000)
+    );
+
+    store.pause_workout().expect("pause");
+    store.close().map_err(|(_, error)| error).expect("close");
+    let mut store = database(&path);
+    let paused = store.archive().expect("archive").workouts[0].clone();
+    assert!(paused.is_paused(), "a pause survives relaunch");
+    assert_eq!(paused.rest_end_ms, None, "pausing ended rest");
+    store
+        .update_set(&row.sets[1].id, kg(60.0, 8), Some(true))
+        .expect("complete while paused");
+    assert!(
+        !store.archive().expect("archive").workouts[0].is_paused(),
+        "completing a set resumes"
+    );
+    store.pause_workout().expect("pause again");
+    store.finish_workout().expect("finish while paused");
+    let finished = store.archive().expect("archive").workouts[0].clone();
+    let end = finished.finished_ms.expect("finished");
+    assert_eq!(finished.pauses.len(), 2);
+    assert!(finished.pauses.iter().all(|pause| pause.end_ms.is_some()));
+    assert!(finished.active_ms(end) <= end - finished.started_ms);
+
+    // The exercise's remembered rest is used when it is added to a new workout.
+    store
+        .start_empty_workout("Synthetic ad hoc")
+        .expect("empty");
+    let added = store
+        .add_workout_exercise(&row.exercise_id)
+        .expect("add exercise");
+    let active = store
+        .archive()
+        .expect("archive")
+        .workouts
+        .into_iter()
+        .find(|workout| workout.finished_ms.is_none())
+        .expect("active");
+    let added = active
+        .exercises
+        .iter()
+        .find(|exercise| exercise.id == added)
+        .expect("row");
+    assert_eq!(added.rest_seconds, 120);
+
+    let expected = store.archive().expect("archive");
+    let backup = store.export_backup(PASSPHRASE.into()).expect("backup");
+    let mut restored = database(&directory.path().join("restored.sqlite"));
+    restored
+        .restore_backup(backup, PASSPHRASE.into(), true)
+        .expect("restore");
+    assert_eq!(
+        restored.archive().expect("archive"),
+        expected,
+        "pauses and rest settings restore"
+    );
 }

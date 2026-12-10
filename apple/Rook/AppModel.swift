@@ -10,6 +10,13 @@ struct RookIssue: Identifiable {
     let message: String
 }
 
+/// A scheduled (or deliberately absent) rest notification.
+struct RestNotice: Equatable {
+    var end: Date?
+    var enabled: Bool
+    var label: String?
+}
+
 struct PreviewedMerge: Identifiable {
     let preview: MergePreview
     let epoch: UInt64
@@ -78,6 +85,7 @@ final class RookModel: ObservableObject {
     private(set) var edits: [String: SetEdit] = [:]
     private let repository: RookRepository
     private let notifications: any RestNotifications
+    private let activities: any RestActivities
     private var sessionEpoch: UInt64 = 0 {
         // Redirects describe merges in one store session; a restore starts a new one.
         didSet { if sessionEpoch != oldValue { mergeRedirects = [:] } }
@@ -89,10 +97,17 @@ final class RookModel: ObservableObject {
     private var latestSequence: UInt64 = 0
     private var draftTask: Task<Void, Never>?
     private var flushTail: Task<Void, Never>?
-    private var scheduledRest: Int64?
-    private var scheduledAlerts = false
+    /// Last successfully applied state of each Lock Screen surface.
+    private var scheduledNotice: RestNotice?
+    private var shownActivity: RestSurface?
+    /// The newest committed store state the rest surfaces followed.
+    private var restVersion: (epoch: UInt64, sequence: UInt64) = (0, 0)
     private var restTask: Task<String?, Never>?
+    private var deadlineTask: Task<Void, Never>?
     private var restSuspended = false
+    /// While Finish or Discard runs, rest surfaces stay cleared even if an
+    /// activation reconciles against the still-active workout.
+    private var restHeld = false
 
     #if DEBUG
     @Published private(set) var testBoundary: String?
@@ -100,9 +115,14 @@ final class RookModel: ObservableObject {
     private var ranTestRestore = false
     #endif
 
-    init(repository: RookRepository = RookRepository(), notifications: any RestNotifications = SystemRestNotifications()) {
+    init(
+        repository: RookRepository = RookRepository(),
+        notifications: any RestNotifications = SystemRestNotifications(),
+        activities: any RestActivities = SystemRestActivities()
+    ) {
         self.repository = repository
         self.notifications = notifications
+        self.activities = activities
         #if DEBUG
         testSubscription = NotificationCenter.default.publisher(for: .init("RookRecoveryTestBoundary"))
             .receive(on: DispatchQueue.main)
@@ -150,7 +170,7 @@ final class RookModel: ObservableObject {
             } else {
                 recoveryUncertain = false
                 apply(update)
-                let warning = await syncRestAlert(force: true)
+                let warning = await syncRest(update, force: true)
                 if !privacyCover, !update.warnings.isEmpty || warning != nil {
                     issue = RookIssue(title: "Recovery needs attention", message: (update.warnings + [warning].compactMap { $0 }).joined(separator: "\n"))
                 } else if !privacyCover, update.recovery == .notApplied {
@@ -281,11 +301,12 @@ final class RookModel: ObservableObject {
     /// `discarding` names set drafts the command removes: they are not saved
     /// first and are dropped only once the command succeeds. Failures are
     /// reported as issues unless `failure` handles them.
+    /// `reserved` means the caller already holds `busy` and releases it.
     private func performUpdate(
         _ command: EngineCommand, previewEpoch: UInt64? = nil, discarding: Set<String> = [],
-        failure: ((Error) -> Void)? = nil
+        reserved: Bool = false, failure: ((Error) -> Void)? = nil
     ) async -> StoreUpdate? {
-        guard !busy, !privacyCover, !restoring, !recoveryUncertain else { return nil }
+        guard reserved || !busy, !privacyCover, !restoring, !recoveryUncertain else { return nil }
         busy = true
         draftTask?.cancel()
         let expected = sessionEpoch
@@ -298,11 +319,12 @@ final class RookModel: ObservableObject {
             let update = try await repository.perform(command, expectedEpoch: expected)
             for id in discarding { edits.removeValue(forKey: id) }
             apply(update)
-            if let warning = await syncRestAlert() { report(StorageFailure.message(warning)) }
-            busy = false
+            // Follow the committed state even if a privacy cover withheld it from the UI.
+            if let warning = await syncRest(update) { report(StorageFailure.message(warning)) }
+            if !reserved { busy = false }
             return update
         } catch {
-            busy = false
+            if !reserved { busy = false }
             if let failure { failure(error) } else { report(error) }
             return nil
         }
@@ -334,7 +356,26 @@ final class RookModel: ObservableObject {
         guard !busy, let active = snapshot?.active else { return }
         let offer = active.routineId == nil ? active.id : nil
         pendingRoutineOffer = offer
-        if !(await perform(.finish)), pendingRoutineOffer == offer { pendingRoutineOffer = nil }
+        if !(await endingWorkout(.finish)), pendingRoutineOffer == offer { pendingRoutineOffer = nil }
+    }
+
+    func discardWorkout() async {
+        guard !busy else { return }
+        _ = await endingWorkout(.discard)
+    }
+
+    /// Finish and Discard clear the Lock Screen first, so no rest surface can
+    /// outlive the workout if rook stops right after the write.
+    private func endingWorkout(_ command: EngineCommand) async -> Bool {
+        guard !busy, !restHeld else { return false }
+        busy = true
+        restHeld = true
+        defer { busy = false }
+        await clearRestSurfaces()
+        let finished = await performUpdate(command, reserved: true) != nil
+        restHeld = false
+        if !finished { _ = await syncRest(snapshot, force: true) }
+        return finished
     }
 
     /// Called when the workout cover has closed.
@@ -437,52 +478,144 @@ final class RookModel: ObservableObject {
         do {
             try await flushEdits(expectedEpoch: expected)
             guard !privacyCover, expected == sessionEpoch else { throw StorageFailure.stale }
-            apply(try await repository.perform(.settings(unit, enabled, snapshot?.effortScale ?? .off), expectedEpoch: expected))
-            if let warning = await syncRestAlert() { report(StorageFailure.message(warning)) }
+            let update = try await repository.perform(.preferences(PreferencesPatch(restAlerts: enabled)), expectedEpoch: expected)
+            apply(update)
+            if let warning = await syncRest(update) { report(StorageFailure.message(warning)) }
         } catch { report(error) }
     }
 
-    private func syncRestAlert(force: Bool = false) async -> String? {
+    /// Brings the rest notification and Live Activity in line with a committed
+    /// store update; older updates than the last one followed are ignored.
+    private func syncRest(_ update: StoreUpdate, force: Bool = false) async -> String? {
+        await syncRest(update.snapshot, version: (update.epoch, update.sequence), force: force)
+    }
+
+    private func syncRest(
+        _ snapshot: Snapshot?, version: (epoch: UInt64, sequence: UInt64)? = nil, force: Bool = false
+    ) async -> String? {
         let previous = restTask
         let expected = sessionEpoch
-        let end = snapshot?.active?.restEndMs
-        let enabled = snapshot?.restAlerts == true
+        let targets = RestTargets.from(snapshot)
         let task = Task { @MainActor [weak self] () -> String? in
             _ = await previous?.value
-            guard let self, expected == self.sessionEpoch, !self.restSuspended, !self.privacyCover else { return nil }
-            return await self.scheduleRest(end: end, enabled: enabled, force: force)
+            guard let self, expected == self.sessionEpoch, !self.restSuspended else { return nil }
+            var targets = targets
+            if self.restHeld { targets.surface = nil }
+            // While covered, Lock Screen content may only end or become generic.
+            if self.privacyCover { targets.surface = targets.surface.map { RestSurface(start: $0.start, end: $0.end, label: nil) } }
+            if let version {
+                guard version.epoch > self.restVersion.epoch
+                    || (version.epoch == self.restVersion.epoch && version.sequence >= self.restVersion.sequence)
+                else { return nil }
+                self.restVersion = version
+            }
+            let warning = await self.scheduleNotice(targets, force: force)
+            await self.showActivity(targets, force: force)
+            self.watchDeadline(targets.surface, version: self.restVersion)
+            return warning
         }
         restTask = task
         return await task.value
     }
 
+    /// Ends both Lock Screen surfaces, in order with other rest updates.
+    private func clearRestSurfaces() async {
+        let previous = restTask
+        let task = Task { @MainActor [weak self] () -> String? in
+            _ = await previous?.value
+            guard let self else { return nil }
+            _ = await self.scheduleNotice(.none, force: true)
+            await self.showActivity(.none, force: true)
+            self.deadlineTask?.cancel()
+            return nil
+        }
+        restTask = task
+        _ = await task.value
+    }
+
     private func withdrawRest() async {
         restSuspended = true
         _ = await restTask?.value
+        deadlineTask?.cancel()
         await notifications.withdraw()
-        scheduledRest = nil
-        scheduledAlerts = false
+        await activities.endAll()
+        scheduledNotice = nil
+        shownActivity = nil
     }
 
-    private func scheduleRest(end: Int64?, enabled: Bool, force: Bool) async -> String? {
-        guard force || end != scheduledRest || enabled != scheduledAlerts else { return nil }
-        scheduledRest = end
-        scheduledAlerts = enabled
+    private func scheduleNotice(_ targets: RestTargets, force: Bool) async -> String? {
+        let notice = RestNotice(end: targets.surface?.end, enabled: targets.alerts, label: targets.surface?.label)
+        guard force || notice != scheduledNotice else { return nil }
+        scheduledNotice = notice
         await notifications.withdraw()
-        guard enabled, let end else { return nil }
-        let interval = RookNumber.date(end).timeIntervalSinceNow
-        guard interval > 0 else { return nil }
+        guard notice.enabled, let end = notice.end, end.timeIntervalSinceNow > 0 else { return nil }
         guard await notifications.authorized() else {
             return "Your journal is saved, but rest notifications are disabled in iPhone Settings."
         }
+        // Measured after the permission check, so a slow check cannot delay the alert.
+        let interval = end.timeIntervalSinceNow
+        guard interval > 0 else { return nil }
+        // The cover may have appeared during the awaits above: stay generic then.
+        let detail = privacyCover ? nil : notice.label
+        scheduledNotice?.label = detail
         do {
-            try await notifications.schedule(after: interval)
+            try await notifications.schedule(after: interval, detail: detail)
         } catch {
-            scheduledRest = nil
-            scheduledAlerts = false
+            scheduledNotice = nil
             return "Your journal is saved, but the rest alert could not be scheduled. \(error.localizedDescription)"
         }
         return nil
+    }
+
+    /// The Live Activity is optional: failures leave the in-app timer and
+    /// notification unaffected and are retried at the next change or launch.
+    private func showActivity(_ targets: RestTargets, force: Bool) async {
+        let wanted = targets.activity ? targets.surface : nil
+        guard force || wanted != shownActivity else { return }
+        guard var wanted else {
+            await activities.endAll()
+            shownActivity = nil
+            return
+        }
+        if privacyCover { wanted = RestSurface(start: wanted.start, end: wanted.end, label: nil) }
+        // While covered rook can update a presented activity but not start one;
+        // the next activation reconciles with force.
+        let allowRequest = !privacyCover
+        do {
+            try await activities.show(wanted, allowRequest: allowRequest)
+            // A cover that appeared during submission gets a generic correction.
+            if privacyCover, wanted.label != nil {
+                wanted = RestSurface(start: wanted.start, end: wanted.end, label: nil)
+                try await activities.show(wanted, allowRequest: false)
+            }
+            shownActivity = await activities.isPresenting() ? wanted : nil
+        } catch {
+            shownActivity = nil
+        }
+    }
+
+    /// Ends the Live Activity at the deadline while rook is running; a
+    /// suspended app catches up when it next becomes active. The delivered
+    /// notification is left to the OS. Only fires if no newer committed state
+    /// replaced this rest.
+    private func watchDeadline(_ surface: RestSurface?, version: (epoch: UInt64, sequence: UInt64)) {
+        deadlineTask?.cancel()
+        guard let surface else { return }
+        deadlineTask = Task { @MainActor [weak self] in
+            let wait = surface.end.timeIntervalSinceNow
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            guard !Task.isCancelled, let self else { return }
+            let previous = self.restTask
+            let task = Task { @MainActor [weak self] () -> String? in
+                _ = await previous?.value
+                guard let self, self.restVersion == version, self.shownActivity?.end == surface.end else { return nil }
+                await self.activities.endAll()
+                self.shownActivity = nil
+                return nil
+            }
+            self.restTask = task
+            _ = await task.value
+        }
     }
 
     func export(passphrase: String) async -> Data? {
@@ -521,7 +654,7 @@ final class RookModel: ObservableObject {
                     if update.recovery == .restored { edits.removeAll(); editGeneration += 1 }
                     apply(update)
                 }
-                if let warning = await syncRestAlert(force: true) {
+                if let warning = await syncRest(update?.snapshot ?? snapshot, force: true) {
                     report(StorageFailure.message("\(message)\n\(warning)"))
                 } else { report(StorageFailure.message(message)) }
             case .needsRecovery(let message):
@@ -542,7 +675,7 @@ final class RookModel: ObservableObject {
                 recoveryUncertain = false
                 apply(update)
                 restSuspended = false
-                if let warning = await syncRestAlert(force: true) {
+                if let warning = await syncRest(update, force: true) {
                     report(StorageFailure.message("\(failure.localizedDescription)\n\(warning)"))
                 } else { report(failure) }
                 return .notApplied(update, failure.localizedDescription)
@@ -561,7 +694,7 @@ final class RookModel: ObservableObject {
         guard !privacyCover else { pendingCompletion = update; return }
         apply(update)
         var warnings = update.warnings
-        if let warning = await syncRestAlert(force: true) { warnings.append(warning) }
+        if let warning = await syncRest(update, force: true) { warnings.append(warning) }
         guard !privacyCover else { pendingCompletion = update; return }
         pendingCompletion = nil
         showsRestore = false
@@ -581,7 +714,15 @@ final class RookModel: ObservableObject {
     }
 
     func testRestAlert(end: Int64, enabled: Bool) async -> String? {
-        await scheduleRest(end: end, enabled: enabled, force: true)
+        await scheduleNotice(
+            RestTargets(surface: RestSurface(start: nil, end: RookNumber.date(end), label: nil), alerts: enabled, activity: false),
+            force: true
+        )
+    }
+
+    /// Syncs the Lock Screen surfaces with the stored state, as an activation would.
+    func testSyncRest() async -> String? {
+        await syncRest(snapshot, force: true)
     }
 
     private func runTestRestore() async throws {

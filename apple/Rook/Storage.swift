@@ -130,12 +130,16 @@ enum EngineCommand: Sendable {
     case addSet(String)
     case setCompleted(String, Bool)
     case removeSet(String)
-    case adjustRest(UInt32)
+    case adjustRest(Int32)
     case skipRest
+    case startRest
+    case setExerciseRest(String, UInt32)
+    case pause
+    case resume
     case finish
     case discard
     case deleteWorkout(String)
-    case settings(WeightUnit, Bool, EffortScale)
+    case preferences(PreferencesPatch)
     case setKind(String, SetKind)
     case setEffort(String, Effort?)
     case setNote(String, String?)
@@ -423,13 +427,17 @@ actor RookRepository {
         case .addSet(let id): snapshot = try engine.addSet(exerciseId: id)
         case .setCompleted(let id, let completed): snapshot = try engine.setCompleted(setId: id, completed: completed)
         case .removeSet(let id): snapshot = try engine.removeSet(setId: id)
-        case .adjustRest(let seconds): snapshot = try engine.adjustRest(additionalSeconds: seconds)
+        case .adjustRest(let seconds): snapshot = try engine.adjustRest(deltaSeconds: seconds)
         case .skipRest: snapshot = try engine.skipRest()
+        case .startRest: snapshot = try engine.startRest()
+        case .setExerciseRest(let id, let seconds):
+            snapshot = try engine.setExerciseRest(workoutExerciseId: id, seconds: seconds)
+        case .pause: snapshot = try engine.pauseWorkout()
+        case .resume: snapshot = try engine.resumeWorkout()
         case .finish: snapshot = try engine.finishWorkout()
         case .discard: snapshot = try engine.discardWorkout()
         case .deleteWorkout(let id): snapshot = try engine.deleteWorkout(id: id)
-        case .settings(let unit, let alerts, let effort):
-            snapshot = try engine.updateSettings(unit: unit, restAlerts: alerts, effortScale: effort)
+        case .preferences(let patch): snapshot = try engine.updatePreferences(patch: patch)
         case .setKind(let id, let kind): snapshot = try engine.setSetKind(setId: id, kind: kind)
         case .setEffort(let id, let effort): snapshot = try engine.setSetEffort(setId: id, effort: effort)
         case .setNote(let id, let note): snapshot = try engine.setSetNote(setId: id, note: note)

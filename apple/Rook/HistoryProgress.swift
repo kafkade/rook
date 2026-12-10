@@ -58,7 +58,10 @@ struct WorkoutHistoryDetail: View {
             Section {
                 LabeledContent("Started", value: RookNumber.date(workout.startedMs).formatted(date: .abbreviated, time: .shortened))
                 if let end = workout.finishedMs {
-                    LabeledContent("Duration", value: RookNumber.clock(Double(end - workout.startedMs) / 1000))
+                    LabeledContent("Duration", value: RookNumber.clock(workout.activeSeconds(at: RookNumber.date(end))))
+                    if workout.pausedSeconds >= 1 {
+                        LabeledContent("Paused", value: RookNumber.clock(workout.pausedSeconds))
+                    }
                 }
                 LabeledContent("Completed sets", value: String(workout.completedSets))
                 LabeledContent("Working volume", value: "\(RookNumber.weight(workout.volumeKg, unit: model.unit)) \(model.unitLabel)")
