@@ -25,12 +25,21 @@ xcodebuild -project apple/Rook.xcodeproj -scheme Rook -configuration Release \
   build CODE_SIGNING_ALLOWED=NO -quiet
 # Debug-only test controls (isolated stores, fixtures, restore boundaries) must
 # not be compiled into Release.
-RELEASE_BINARY=target/ci-device/Build/Products/Release-iphoneos/Rook.app/Rook
-[[ -s "$RELEASE_BINARY" ]] || { printf 'Missing Release binary %s\n' "$RELEASE_BINARY" >&2; exit 1; }
-if grep -a -q -E 'ROOK_(TEST|FIXTURE|RESTORE_TEST)|RookRecoveryTestBoundary' "$RELEASE_BINARY"; then
-  printf 'The Release binary contains debug-only test controls.\n' >&2
-  exit 1
-fi
+RELEASE_APP=target/ci-device/Build/Products/Release-iphoneos/Rook.app
+EXTENSION="$RELEASE_APP/PlugIns/RookRestActivity.appex"
+for RELEASE_BINARY in "$RELEASE_APP/Rook" "$EXTENSION/RookRestActivity"; do
+  [[ -s "$RELEASE_BINARY" ]] || { printf 'Missing Release binary %s\n' "$RELEASE_BINARY" >&2; exit 1; }
+  if grep -a -q -E 'ROOK_(TEST|FIXTURE|RESTORE_TEST)|RookRecoveryTestBoundary' "$RELEASE_BINARY"; then
+    printf 'The Release binary %s contains debug-only test controls.\n' "$RELEASE_BINARY" >&2
+    exit 1
+  fi
+done
+# The rest Live Activity (#24) needs the host opt-in and an embedded WidgetKit extension.
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :NSSupportsLiveActivities' "$RELEASE_APP/Info.plist")" == true ]] \
+  || { printf 'The Release app does not declare NSSupportsLiveActivities.\n' >&2; exit 1; }
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$EXTENSION/Info.plist")" \
+  == com.apple.widgetkit-extension ]] \
+  || { printf 'The rest Live Activity extension is not a WidgetKit extension.\n' >&2; exit 1; }
 xcodebuild -project apple/Rook.xcodeproj -scheme RookMac \
   -destination 'generic/platform=macOS' -derivedDataPath target/ci-mac \
   build CODE_SIGNING_ALLOWED=NO -quiet

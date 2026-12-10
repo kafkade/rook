@@ -6,6 +6,16 @@ struct RookApp: App {
     @StateObject private var model = RookModel()
     @Environment(\.scenePhase) private var phase
 
+    init() {
+        #if DEBUG
+        // UI tests may skip UIKit animations so waits for idle stay short (#122).
+        let environment = ProcessInfo.processInfo.environment
+        if environment["ROOK_TEST_ID"] != nil, environment["ROOK_TEST_ANIMATIONS"] == "off" {
+            UIView.setAnimationsEnabled(false)
+        }
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
             RookRoot().environmentObject(model).tint(RookColor.accent)

@@ -13,7 +13,7 @@ UI. Extensions should preserve the offline workout loop and data ownership.
 | `RookKit` | Generated Swift/C transport and a real Rust-backed integration test |
 | `RookRepository` | Serial Swift actor; Keychain, protected store generations, bounded backup reads, epoch-checked engine operations |
 | `RecoveryFiles` | Bounded metadata, protected paths, atomic selector writes, synchronization, and provenance-checked cleanup |
-| `RookModel` | Main-actor presentation, pending edits, sequencing, lifecycle, error presentation, rest notifications |
+| `RookModel` | Main-actor presentation, pending edits, sequencing, lifecycle, error presentation, rest notifications and Live Activity |
 | SwiftUI views | Native presentation, accessible controls, Charts, and explicit user actions |
 
 Generated Swift comes from Rust metadata and `crates/rook-ffi/uniffi.toml`.
@@ -122,6 +122,25 @@ exercise's latest session, which need not be the saved one. Schema 7 and
 archive version 6 add no tables and change no existing records; they mark
 data that older binaries must refuse. Version 5 archives read unchanged.
 
+Rest and pause rules live in `rook-core/src/session.rs` (#23, #25). Completing a
+set records it as the rest trigger (`rest_set_id`), resumes a paused workout,
+and, when the `auto_start_rest` setting is on, starts its row's rest:
+`rest_start_ms` and `rest_end_ms`. Unchecking or deleting the trigger set ends
+that rest; other sets do not. ±15 adjusts only a running rest and ends it when
+the new deadline has passed; a manual start uses the trigger row's rest.
+Pausing appends an open `Pause { start_ms, end_ms }` and ends rest; Resume,
+completing a set, or Finish closes it. Every new boundary is clamped to the
+latest stored one, so a clock set backwards cannot produce an invalid record.
+`active_ms` (exposed to Swift) is the one duration rule for the live clock and
+History. Changing a row's rest in a workout also stores it in
+`settings.rest_defaults` by exercise ID, used for ad-hoc adds and new routine
+entries; merges move a source's default to the target unless it has its own
+(smallest source ID wins). Preferences change field by field
+(`PreferencesPatch`), so concurrent toggles never overwrite each other.
+Schema 8 and archive version 7 add these optional fields without tables;
+version 6 archives read unchanged, and their rest deadlines without a start or
+trigger stay valid.
+
 Schema 4 adds no tables: it marks stores whose routines and workouts may
 reference bundled `rook:` IDs, so older binaries refuse them as newer instead
 of failing validation. Archive version 3 does the same for backups; version 2
@@ -141,9 +160,20 @@ Selected-store receipt/snapshot verification precedes original release.
 Malformed metadata never authorizes deletion or blank-store initialization.
 
 Rest is a persisted UTC deadline. The app does not rely on continuous background
-execution. Optional generic local notifications are separate from database/key
-availability while locked. Notification scheduling is ordered and drained
-before restore; its failures are warnings rather than data failures.
+execution. Optional local notifications and the rest Live Activity are
+separate from database/key availability while locked: the unlocked app hands
+them the deadline and, only with the Lock Screen detail setting, the exercise
+name. The `RookRestActivity` widget extension renders system timer views and
+reads no store, Keychain, or App Group. `RookModel` drives both surfaces from
+every committed store update (ordered by epoch and sequence, even when a
+privacy cover withholds it from the UI) on one serialized task chain, with
+independent per-surface state. Finish and Discard end them before the write;
+each activation reconciles them with force; while covered rook may update or
+end an activity but not start one. A rest that expires while rook is
+suspended shows "Rest finished" until rook runs again. Notification
+scheduling is ordered and drained before restore; its failures are warnings
+rather than data failures; Live Activity failures are silent because the
+in-app timer remains.
 
 See [SECURITY.md](../SECURITY.md) for Keychain accessibility, file protection,
 backup format/limits, replacement semantics, and loss boundaries. Do not

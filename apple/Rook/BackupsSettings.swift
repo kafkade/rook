@@ -29,11 +29,7 @@ struct SettingsView: View {
                 Picker("Weight unit", selection: Binding(
                     get: { model.unit },
                     set: { value in
-                        Task {
-                            _ = await model.perform(.settings(
-                                value, model.snapshot?.restAlerts == true, model.snapshot?.effortScale ?? .off
-                            ))
-                        }
+                        Task { _ = await model.perform(.preferences(PreferencesPatch(unit: value))) }
                     }
                 )) {
                     Text("Kilograms").tag(WeightUnit.kg)
@@ -42,7 +38,7 @@ struct SettingsView: View {
                 Picker("Effort", selection: Binding(
                     get: { model.snapshot?.effortScale ?? .off },
                     set: { value in
-                        Task { _ = await model.perform(.settings(model.unit, model.snapshot?.restAlerts == true, value)) }
+                        Task { _ = await model.perform(.preferences(PreferencesPatch(effortScale: value))) }
                     }
                 )) {
                     Text("Off").tag(EffortScale.off)
@@ -50,14 +46,26 @@ struct SettingsView: View {
                     Text("RIR").tag(EffortScale.rir)
                 }
                 .accessibilityIdentifier("effort-scale")
+            } header: {
+                Text("Training")
+            } footer: {
+                Text("Effort is optional and never inferred.")
+            }
+            .listRowBackground(RookColor.surface)
+            Section {
+                Toggle("Start rest automatically", isOn: preference(\.autoStartRest) { PreferencesPatch(autoStartRest: $0) })
+                    .accessibilityIdentifier("auto-start-rest")
                 Toggle("Rest alerts", isOn: Binding(
                     get: { model.snapshot?.restAlerts == true },
                     set: { value in Task { await model.changeAlerts(value) } }
                 ))
+                Toggle("Rest on Lock Screen", isOn: preference(\.restLiveActivity) { PreferencesPatch(restLiveActivity: $0) })
+                Toggle("Show exercise on Lock Screen", isOn: preference(\.lockScreenDetail) { PreferencesPatch(lockScreenDetail: $0) })
+                    .accessibilityIdentifier("lock-screen-detail")
             } header: {
-                Text("Training")
+                Text("Rest timer")
             } footer: {
-                Text("Effort is optional and never inferred. Rest deadlines are saved. Optional notifications use a generic message when rook is in the background.")
+                Text("Rest deadlines are saved, so the timer survives locking and relaunch. The Lock Screen countdown and rest alerts say only “Rest” unless you choose to show the exercise.")
             }
             .listRowBackground(RookColor.surface)
             Section {
@@ -94,6 +102,15 @@ struct SettingsView: View {
         }
         .rookList().navigationTitle("Settings")
         .disabled(model.busy)
+    }
+
+    private func preference(
+        _ value: KeyPath<Snapshot, Bool>, patch: @escaping (Bool) -> PreferencesPatch
+    ) -> Binding<Bool> {
+        Binding(
+            get: { model.snapshot?[keyPath: value] ?? false },
+            set: { new in Task { _ = await model.perform(.preferences(patch(new))) } }
+        )
     }
 }
 

@@ -9,6 +9,7 @@ private actor TestRestNotifications: RestNotifications {
     private var hold: Bool
     private var continuation: CheckedContinuation<Void, Never>?
     private var events: [String] = []
+    private var details: [String?] = []
 
     init(fails: Bool = false, hold: Bool = false) {
         self.fails = fails
@@ -17,8 +18,9 @@ private actor TestRestNotifications: RestNotifications {
 
     func authorized() async -> Bool { true }
 
-    func schedule(after interval: TimeInterval) async throws {
+    func schedule(after interval: TimeInterval, detail: String?) async throws {
         events.append("attempt")
+        details.append(detail)
         if hold {
             hold = false
             await withCheckedContinuation { continuation = $0 }
@@ -29,7 +31,30 @@ private actor TestRestNotifications: RestNotifications {
 
     func withdraw() async { events.append("withdraw") }
     func recorded() -> [String] { events }
+    func recordedDetails() -> [String?] { details }
     func release() { continuation?.resume(); continuation = nil }
+}
+
+/// Records Live Activity requests; content never reaches a real activity.
+private actor TestRestActivities: RestActivities {
+    private var shown: RestSurface?
+    private(set) var events: [String] = []
+
+    func isPresenting() async -> Bool { shown != nil }
+
+    func show(_ surface: RestSurface, allowRequest: Bool) async throws {
+        guard shown != nil || allowRequest else { return }
+        shown = surface
+        events.append("show:\(surface.label ?? "generic")")
+    }
+
+    func endAll() async {
+        shown = nil
+        events.append("end")
+    }
+
+    func current() -> RestSurface? { shown }
+    func recorded() -> [String] { events }
 }
 
 /// Holds one repository write until released, so a test can type while it is in flight.
@@ -97,7 +122,7 @@ final class RecoveryTests: XCTestCase {
         let resumed = try XCTUnwrap(engine.startWorkout(routineId: routine.id).active)
         let resumedSet = try XCTUnwrap(resumed.exercises.first?.sets.first)
         _ = try engine.setCompleted(setId: resumedSet.id, completed: true)
-        _ = try engine.updateSettings(unit: .lb, restAlerts: alerts, effortScale: .off)
+        _ = try engine.updatePreferences(patch: PreferencesPatch(unit: .lb, restAlerts: alerts, effortScale: .off))
         let data = try engine.exportBackup(passphrase: phrase)
         try engine.close()
         try RecoveryFiles(root: fixture.root).remove(path)
@@ -316,7 +341,7 @@ final class RecoveryTests: XCTestCase {
         try assertMatches(fixture, before)
         let next = try await fixture.repository.beginRestore(expectedEpoch: epoch)
         _ = try await fixture.repository.cancelRestore(expectedEpoch: next)
-        _ = try await fixture.repository.perform(.settings(.lb, false, .off), expectedEpoch: next)
+        _ = try await fixture.repository.perform(.preferences(PreferencesPatch(unit: .lb, restAlerts: false)), expectedEpoch: next)
     }
 
     func testStaleEpochCannotMutateRestoredSameIDSet() async throws {
@@ -441,7 +466,7 @@ final class RecoveryTests: XCTestCase {
         let active = try await fixture.repository.perform(.startWorkout(routine.id), expectedEpoch: 0)
         let set = try XCTUnwrap(active.snapshot.active?.exercises.first?.sets.first)
         _ = try await fixture.repository.perform(.setCompleted(set.id, true), expectedEpoch: 0)
-        _ = try await fixture.repository.perform(.settings(.kg, true, .off), expectedEpoch: 0)
+        _ = try await fixture.repository.perform(.preferences(PreferencesPatch(unit: .kg, restAlerts: true)), expectedEpoch: 0)
         let data = try backup(fixture, alerts: true)
         let file = fixture.root.appendingPathComponent("backup.rook.age")
         try data.write(to: file)
@@ -461,5 +486,75 @@ final class RecoveryTests: XCTestCase {
         let events = await notifications.recorded()
         XCTAssertEqual(events, ["withdraw", "attempt", "add", "withdraw", "withdraw", "attempt", "add"])
         try assertMatches(fixture, data)
+    }
+
+    func testLockScreenRestSurfacesFollowPrivacyAndEndWithTheWorkout() async throws {
+        let fixture = try await fixture()
+        let original = try await seedOriginal(fixture)
+        let routine = try XCTUnwrap(original.snapshot.routines.first)
+        let active = try await fixture.repository.perform(.startWorkout(routine.id), expectedEpoch: 0)
+        let set = try XCTUnwrap(active.snapshot.active?.exercises.first?.sets.first)
+        _ = try await fixture.repository.perform(.setCompleted(set.id, true), expectedEpoch: 0)
+        _ = try await fixture.repository.perform(.preferences(PreferencesPatch(restAlerts: true)), expectedEpoch: 0)
+        let notifications = TestRestNotifications()
+        let activities = TestRestActivities()
+        let model = RookModel(repository: fixture.repository, notifications: notifications, activities: activities)
+        await model.open()
+        var surface = await activities.current()
+        XCTAssertNotNil(surface, "Resting shows the Live Activity by default")
+        XCTAssertNil(surface?.label, "Default Lock Screen content names no exercise")
+        XCTAssertNotNil(surface?.start)
+        var details = await notifications.recordedDetails()
+        XCTAssertEqual(details, [nil], "Default rest alerts name no exercise")
+
+        var done = await model.perform(.preferences(PreferencesPatch(lockScreenDetail: true)))
+        XCTAssertTrue(done)
+        surface = await activities.current()
+        XCTAssertEqual(surface?.label, "Synthetic press", "Opting in names the exercise")
+        details = await notifications.recordedDetails()
+        XCTAssertEqual(details.last, "Synthetic press")
+
+        // Under the privacy cover, Lock Screen content may only end or turn generic.
+        model.sceneChanged(.inactive)
+        _ = await model.testSyncRest()
+        surface = await activities.current()
+        XCTAssertNotNil(surface)
+        XCTAssertNil(surface?.label, "Covered updates never add the exercise name")
+        model.sceneChanged(.active)
+        for _ in 0..<100 {
+            if await activities.current()?.label != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        surface = await activities.current()
+        XCTAssertEqual(surface?.label, "Synthetic press", "Activation restores the opted-in name")
+
+        done = await model.perform(.preferences(PreferencesPatch(restLiveActivity: false)))
+        XCTAssertTrue(done)
+        surface = await activities.current()
+        XCTAssertNil(surface, "Turning the Live Activity off ends it")
+        done = await model.perform(.preferences(PreferencesPatch(restLiveActivity: true)))
+        XCTAssertTrue(done)
+        surface = await activities.current()
+        XCTAssertNotNil(surface)
+
+        done = await model.perform(.pause)
+        XCTAssertTrue(done)
+        surface = await activities.current()
+        XCTAssertNil(surface, "Pausing ends the Live Activity")
+        done = await model.perform(.resume)
+        XCTAssertTrue(done)
+        done = await model.perform(.setCompleted(set.id, false))
+        XCTAssertTrue(done)
+        done = await model.perform(.setCompleted(set.id, true))
+        XCTAssertTrue(done)
+        surface = await activities.current()
+        XCTAssertNotNil(surface, "A new rest shows it again")
+
+        await model.finishWorkout()
+        XCTAssertNil(model.snapshot?.active)
+        surface = await activities.current()
+        XCTAssertNil(surface, "No Live Activity outlives the workout")
+        let events = await notifications.recorded()
+        XCTAssertEqual(events.last, "withdraw", "No rest alert outlives the workout")
     }
 }

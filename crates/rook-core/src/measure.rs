@@ -901,6 +901,9 @@ mod tests {
             started_ms,
             finished_ms: Some(started_ms + 1),
             rest_end_ms: None,
+            rest_start_ms: None,
+            rest_set_id: None,
+            pauses: Vec::new(),
             exercises: vec![crate::WorkoutExercise {
                 id: crate::new_id(),
                 template_id: crate::new_id(),
@@ -957,6 +960,9 @@ mod tests {
             started_ms,
             finished_ms: Some(started_ms + 1),
             rest_end_ms: None,
+            rest_start_ms: None,
+            rest_set_id: None,
+            pauses: Vec::new(),
             exercises,
             note: None,
         }

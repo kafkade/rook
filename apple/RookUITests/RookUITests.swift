@@ -193,43 +193,57 @@ final class RookUITests: XCTestCase {
     }
 
     @MainActor
+    func testExerciseCreatedFromTheEditorPickerStaysLinked() throws {
+        // Split from the merge test (#122): creation from the picker, then save.
+        let app = XCUIApplication()
+        app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
+        app.launchEnvironment["ROOK_TEST_ANIMATIONS"] = "off"
+        app.launch()
+        XCTAssertTrue(app.buttons["create-first-routine"].appears(within: 20))
+        app.buttons["create-first-routine"].tap()
+        let routineName = app.textFields["routine-name"]
+        XCTAssertTrue(routineName.appears(within: 10))
+        routineName.tap()
+        routineName.typeText("Synthetic made")
+        app.buttons["choose-exercise"].firstMatch.tap()
+        searchPicker(app, for: "Synthetic curl")
+        app.buttons["create-exercise"].tap()
+        XCTAssertTrue(app.buttons["save-exercise"].appears(within: 10))
+        app.buttons["save-exercise"].tap()
+        XCTAssertTrue(exerciseName("Synthetic curl", in: app).appears(within: 10), "The new exercise is linked to the entry")
+        app.buttons["save-routine"].tap()
+        XCTAssertTrue(app.buttons["save-routine"].disappears(within: 10), "The routine saved")
+        XCTAssertTrue(app.staticTexts["Synthetic made"].appears(within: 10))
+    }
+
+    @MainActor
     func testMergingFromAnOpenRoutineEditorKeepsItsEntryLinked() throws {
-        // Seeds "Synthetic curl new"; Settings creation is covered by
-        // testCustomExercisesAreCreatedMergedAndArchivedWithHistoryKept.
-        let app = launch(fixture: "custom-exercise")
+        // Seeds "0 Synthetic curl old" and "0 Synthetic curl new", which pickers list
+        // first; creating from the picker is covered by
+        // testExerciseCreatedFromTheEditorPickerStaysLinked.
+        let app = launch(fixture: "editor-merge", animations: false)
         XCTAssertTrue(app.buttons["create-first-routine"].appears(within: 20))
         app.buttons["create-first-routine"].tap()
         let routineName = app.textFields["routine-name"]
         XCTAssertTrue(routineName.appears(within: 10))
         routineName.tap()
         routineName.typeText("Synthetic open")
-        // An exercise created from the editor's picker stays linked to the entry.
+        // A new, unsaved entry links the exercise that is then merged away.
+        let old = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "0 Synthetic curl old")).firstMatch
         app.buttons["choose-exercise"].firstMatch.tap()
-        searchPicker(app, for: "Synthetic curl old")
-        app.buttons["create-exercise"].tap()
-        XCTAssertTrue(app.buttons["save-exercise"].appears(within: 10))
-        app.buttons["save-exercise"].tap()
-        let old = NSPredicate(format: "label BEGINSWITH %@", "Synthetic curl old")
-        XCTAssertTrue(exerciseName("Synthetic curl old", in: app).appears(within: 10))
+        XCTAssertTrue(old.appears(within: 10))
+        old.tap()
+        XCTAssertTrue(exerciseName("0 Synthetic curl old", in: app).appears(within: 10))
 
         app.buttons["choose-exercise"].firstMatch.tap()
-        searchPicker(app, for: "Synthetic curl old")
-        let row = app.buttons.matching(old).firstMatch
-        XCTAssertTrue(row.appears(within: 10))
-        row.swipeLeft()
+        XCTAssertTrue(old.appears(within: 10))
+        old.swipeLeft()
         app.buttons["Edit"].firstMatch.tap()
         XCTAssertTrue(app.buttons["merge-into"].appears(within: 10))
         app.buttons["merge-into"].tap()
         app.buttons["choose-merge-target"].tap()
-        // The routine editor's picker stays beneath; type into the newest search field.
-        let fields = app.searchFields.matching(NSPredicate(format: "value != %@", "Synthetic curl old"))
-        let search = fields.element(boundBy: max(fields.count - 1, 0))
-        XCTAssertTrue(search.appears(within: 10))
-        search.tap()
-        search.typeText("Synthetic curl new")
-        let target = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Synthetic curl new")).firstMatch
-        XCTAssertTrue(target.appears(within: 10))
-        target.tap()
+        // The editor's picker beneath lists it too; tap the merge target picker's row.
+        tapHittable(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "0 Synthetic curl new")), "The merge target is listed")
         XCTAssertTrue(app.staticTexts["What moves"].appears(within: 10))
         reveal(app.buttons["confirm-merge"], in: app)
         app.buttons["confirm-merge"].tap()
@@ -238,40 +252,73 @@ final class RookUITests: XCTestCase {
         confirm.tap()
 
         let cancel = app.navigationBars["Choose exercise"].buttons["Cancel"]
-        let closes = app.buttons.matching(identifier: "Close")
-        // The pickers beneath may still be searching, which shows Close instead of
-        // Cancel. Poll without failing waits: each failed wait costs seconds of
-        // debug capture, which pushed this test past its time allowance.
-        func until(_ condition: @escaping () -> Bool) {
-            let met = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-            XCTAssertEqual(XCTWaiter().wait(for: [met], timeout: 10), .completed)
-        }
-        until { cancel.exists || closes.count > 0 }
-        for _ in 0..<3 where !cancel.exists {
-            let before = closes.count
-            closes.firstMatch.tap()
-            until { cancel.exists || closes.count < before }
-        }
-        XCTAssertTrue(cancel.appears(within: 5))
+        XCTAssertTrue(cancel.appears(within: 10))
         cancel.tap()
-        XCTAssertTrue(exerciseName("Synthetic curl new", in: app).appears(within: 10), "The open draft follows the merge")
+        XCTAssertTrue(exerciseName("0 Synthetic curl new", in: app).appears(within: 10), "The open draft follows the merge")
         app.buttons["save-routine"].tap()
+        XCTAssertTrue(app.buttons["save-routine"].disappears(within: 10), "The routine saved with the merged exercise")
         XCTAssertTrue(app.staticTexts["Synthetic open"].appears(within: 10))
 
         app.tabBars.buttons["Settings"].tap()
         reveal(app.buttons["manage-exercises"], in: app)
         app.buttons["manage-exercises"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["exercise-row-Synthetic curl new"].firstMatch.appears(within: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["exercise-row-0 Synthetic curl new"].firstMatch.appears(within: 10))
         XCTAssertFalse(
-            app.descendants(matching: .any)["exercise-row-Synthetic curl old"].firstMatch.exists,
+            app.descendants(matching: .any)["exercise-row-0 Synthetic curl old"].firstMatch.exists,
             "Saving the open routine must not recreate the merged exercise"
         )
     }
 
     @MainActor
+    func testRestAdjustsAndPausingStopsTheWorkoutClock() throws {
+        // Seeds the example routine with its first set completed, so rest is running.
+        let app = launch(fixture: "resting-workout", animations: false)
+        XCTAssertTrue(app.buttons["start-workout"].appears(within: 20) || app.buttons["resume-workout"].exists)
+        (app.buttons["resume-workout"].exists ? app.buttons["resume-workout"] : app.buttons["start-workout"]).tap()
+        let clock = app.staticTexts["rest-clock"]
+        XCTAssertTrue(clock.appears(within: 10), "Completing a set started rest")
+        func seconds() -> Int {
+            let parts = clock.label.split(separator: ":").compactMap { Int($0) }
+            return parts.count == 2 ? parts[0] * 60 + parts[1] : -1
+        }
+        let before = seconds()
+        app.buttons["rest-plus"].tap()
+        XCTAssertGreaterThanOrEqual(seconds(), before + 10, "+15 extends rest")
+        app.buttons["rest-minus"].tap()
+        app.buttons["rest-minus"].tap()
+        XCTAssertLessThanOrEqual(seconds(), before - 10, "−15 shortens rest")
+        // Pause, rest, and completion rules are covered in Rust; this checks the controls.
+        app.buttons["skip-rest"].tap()
+        XCTAssertTrue(clock.disappears(within: 10), "Skip ends rest")
+
+        tapHittable(app.buttons.matching(identifier: "exercise-actions-0"), "The exercise menu opens")
+        tapHittable(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Rest timer")), "Rest timer is offered")
+        tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "2:00")), "Rest choices are offered")
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Rest 2:00")).firstMatch.appears(within: 10),
+            "The footer shows the chosen rest"
+        )
+        app.buttons["complete-0-1"].tap()
+        XCTAssertTrue(clock.appears(within: 10))
+        XCTAssertGreaterThan(seconds(), 100, "The next rest uses the chosen time")
+
+        app.buttons["pause-workout"].tap()
+        let paused = app.staticTexts["paused-clock"]
+        XCTAssertTrue(paused.appears(within: 10))
+        XCTAssertFalse(clock.exists, "Pausing ends rest")
+        app.buttons["complete-0-2"].tap()
+        XCTAssertTrue(paused.disappears(within: 10), "Completing a set resumes the workout")
+        XCTAssertTrue(clock.appears(within: 10))
+        app.buttons["pause-workout"].tap()
+        XCTAssertTrue(paused.appears(within: 10))
+        app.buttons["resume-workout-clock"].tap()
+        XCTAssertTrue(paused.disappears(within: 10), "Resume closes the pause")
+    }
+
+    @MainActor
     func testSetKindEffortAndNotesAreRecordedWhileLogging() throws {
         // Seeds the example routine with RPE tracking on.
-        let app = launch(fixture: "example-rpe")
+        let app = launch(fixture: "example-rpe", animations: false)
         XCTAssertTrue(app.buttons["start-workout"].appears(within: 20))
         app.buttons["start-workout"].tap()
 
@@ -293,6 +340,7 @@ final class RookUITests: XCTestCase {
         addNote.tap()
         let editor = app.textViews["note-editor"]
         XCTAssertTrue(editor.appears(within: 10))
+        editor.tap()
         editor.typeText("Synthetic grip")
         app.buttons["save-note"].tap()
         XCTAssertTrue(
@@ -302,12 +350,12 @@ final class RookUITests: XCTestCase {
 
         app.buttons["workout-note"].tap()
         XCTAssertTrue(editor.appears(within: 10))
+        editor.tap()
         editor.typeText("Synthetic session")
         app.buttons["save-note"].tap()
         XCTAssertTrue(app.staticTexts["Synthetic session"].appears(within: 10))
 
         app.buttons["complete-0-0"].tap()
-        app.buttons["complete-0-1"].tap()
         app.buttons["finish-workout"].tap()
         XCTAssertTrue(app.tabBars.buttons["History"].appears(within: 10))
         app.tabBars.buttons["History"].tap()
@@ -463,6 +511,56 @@ final class RookUITests: XCTestCase {
     }
 
     @MainActor
+    func testCaptureRestTimerPauseAndLockScreen() throws {
+        // Seeds a running rest; captures block B, the rest timer menu, the Live
+        // Activity, the paused block, and large text for design review.
+        let app = XCUIApplication()
+        app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
+        app.launchEnvironment["ROOK_FIXTURE"] = "resting-workout"
+        app.launchEnvironment["ROOK_TEST_ANIMATIONS"] = "off"
+        app.launchEnvironment["ROOK_TEST_APPEARANCE"] = "light"
+        app.launch()
+        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
+        app.buttons["resume-workout"].tap()
+        XCTAssertTrue(app.staticTexts["rest-clock"].appears(within: 10))
+        capture(app, name: "rest-light")
+        tapHittable(app.buttons.matching(identifier: "exercise-actions-0"), "The exercise menu opens")
+        tapHittable(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Rest timer")), "Rest timer is offered")
+        settle()
+        capture(app, name: "rest-menu-light")
+        tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "2:00")), "Rest choices are offered")
+        XCUIDevice.shared.press(.home)
+        settle()
+        capture(XCUIScreen.main, name: "rest-island")
+        // Locking leaves the simulator locked for later tests, so the Lock Screen
+        // capture runs only on request (TEST_RUNNER_ROOK_CAPTURE_LOCK_SCREEN=1).
+        let lock = NSSelectorFromString("pressLockButton")
+        if ProcessInfo.processInfo.environment["ROOK_CAPTURE_LOCK_SCREEN"] == "1",
+           XCUIDevice.shared.responds(to: lock) {
+            XCUIDevice.shared.perform(lock)
+            sleep(2)
+            capture(XCUIScreen.main, name: "rest-lock-screen")
+            return
+        }
+        app.terminate()
+        app.launchEnvironment["ROOK_TEST_APPEARANCE"] = "dark"
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
+        app.buttons["resume-workout"].tap()
+        XCTAssertTrue(app.staticTexts["rest-clock"].appears(within: 10))
+        capture(app, name: "rest-large-dark")
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
+        app.buttons["resume-workout"].tap()
+        app.buttons["pause-workout"].tap()
+        XCTAssertTrue(app.staticTexts["paused-clock"].appears(within: 10))
+        capture(app, name: "paused-dark")
+    }
+
+    @MainActor
     func testEmptyWorkoutIsBuiltLiveSurvivesRelaunchAndSavesAsARoutine() throws {
         let app = XCUIApplication()
         let store = UUID().uuidString
@@ -565,10 +663,12 @@ final class RookUITests: XCTestCase {
 
     /// Launches an isolated store seeded with a named synthetic fixture (see TestFixtures.swift).
     @MainActor
-    private func launch(fixture: String) -> XCUIApplication {
+    /// `animations: false` skips UIKit animations to keep long flows fast (#122).
+    private func launch(fixture: String, animations: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
         app.launchEnvironment["ROOK_FIXTURE"] = fixture
+        if !animations { app.launchEnvironment["ROOK_TEST_ANIMATIONS"] = "off" }
         app.launch()
         return app
     }
@@ -617,7 +717,15 @@ final class RookUITests: XCTestCase {
     }
 
     private func capture(_ app: XCUIApplication, name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        capture(app.screenshot(), name: name)
+    }
+
+    private func capture(_ screen: XCUIScreen, name: String) {
+        capture(screen.screenshot(), name: name)
+    }
+
+    private func capture(_ screenshot: XCUIScreenshot, name: String) {
+        let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)

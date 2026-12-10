@@ -80,6 +80,8 @@ That limit is acceptable here because every record is disposable.
 5. If Xcode shows **Register Device**, click it. If Xcode reports that the
    bundle identifier is unavailable, stop and report the exact message; do not
    choose a replacement identifier ad hoc.
+   Repeat for the **RookRestActivity** target (the rest Live Activity
+   extension, `dev.rook.prototype.RestActivity`) with the same team.
 6. Read your team ID into a shell variable, without recording it elsewhere:
 
    ```sh
@@ -143,6 +145,9 @@ Use only disposable synthetic records.
 | Edit a valid set, background, lock, unlock, and reopen | The edit persists; no false save acknowledgement |
 | Leave invalid partial input, then background and lock | No success claim; no invalid value written |
 | Start rest, lock through its deadline, then reopen | The original deadline is preserved, not restarted |
+| Start rest and lock (Live Activity on, detail off) | Lock Screen and Dynamic Island show only "Rest", an accurate countdown, and its end time; "Rest finished" after the deadline |
+| Turn on "Show exercise on Lock Screen", start rest, lock | The exercise name appears; turning it off removes it on the next change |
+| Finish or discard while resting; force-quit while resting, then reopen | The activity ends at Finish/Discard; after force-quit it is reconciled on reopen |
 | Open the app switcher during a workout and during restore | Private content is covered, including the snapshot |
 | Interrupt a restore before activation | The original remains usable or explicit recovery is required; no empty fallback |
 | Interrupt a restore after activation | The selected restored store verifies on reopen; no candidate is promoted automatically |

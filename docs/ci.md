@@ -202,6 +202,21 @@ A local pass on a newer Xcode does not guarantee one on CI's pinned Xcode 26.6:
   UI tests wait with `appears(within:)` and `disappears(within:)`, which poll
   every 0.2 seconds; `waitForExistence` first checks after a full second even
   when the element is already present.
+- **Animations off for long flows (#122).** Tests launched with
+  `ROOK_TEST_ANIMATIONS=off` (Debug only, with `ROOK_TEST_ID`) disable UIKit
+  animations, so each wait for idle after a menu or sheet stays short. With it,
+  `testMergingFromAnOpenRoutineEditorKeepsItsEntryLinked` went from about 39 s
+  to 13 s locally and `testSetKindEffortAndNotesAreRecordedWhileLogging` from
+  29 s to 13 s. The merge test was split: picker creation is now
+  `testExerciseCreatedFromTheEditorPickerStaysLinked`, and the merge test seeds
+  both exercises (`editor-merge`, names sorting first so pickers need no
+  search). Tests that set this must tap a text
+  view before typing, since focus no longer arrives during an animation.
+- **Lock Screen capture is opt-in.** `testCaptureRestTimerPauseAndLockScreen`
+  captures the Dynamic Island; it locks the simulator for a Lock Screen capture
+  only with `TEST_RUNNER_ROOK_CAPTURE_LOCK_SCREEN=1`, because the simulator
+  stays locked and later tests then cannot open protected storage. Reboot the
+  simulator after such a run.
 - **Shared simulator.** Other projects' UI tests on the same simulator cause
   unrelated failures; pass a dedicated simulator with `SIMULATOR_UDID`.
 

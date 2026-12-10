@@ -12,6 +12,8 @@ private struct ExerciseForm: Identifiable {
     var reps = "8"
     var weight = "0"
     var rest = 90
+    /// Set once the user changes the rest stepper; picks then keep their value.
+    var restEdited = false
     var originalWeightKg: Double?
     var initialWeight = "0"
     var time = "1:00"
@@ -107,6 +109,12 @@ struct RoutineEditor: View {
             ExercisePicker { selected in
                 guard let index = exercises.firstIndex(where: { $0.id == picking }) else { return }
                 exercises[index].exerciseID = selected.id
+                // A new entry follows the picked exercise's remembered rest (or the
+                // default) until the user sets the rest themselves.
+                if exercises[index].storedID == nil, !exercises[index].restEdited {
+                    let remembered = model.snapshot?.restDefaults.first { $0.exerciseId == selected.id }
+                    exercises[index].rest = remembered.map { Int($0.seconds) } ?? 90
+                }
                 exercises[index].boundName = selected.name
                 exercises[index].name = selected.name
                 exercises[index].stashedTargets = [:]
@@ -150,7 +158,12 @@ struct RoutineEditor: View {
             Stepper("Sets: \(exercise.wrappedValue.sets)", value: exercise.sets, in: 1...100)
             targetFields(exercise)
             Stepper(
-                "Rest: \(exercise.wrappedValue.rest) sec", value: exercise.rest, in: 0...3600, step: 15
+                "Rest: \(exercise.wrappedValue.rest) sec",
+                value: Binding(
+                    get: { exercise.wrappedValue.rest },
+                    set: { exercise.wrappedValue.rest = $0; exercise.wrappedValue.restEdited = true }
+                ),
+                in: 0...3600, step: 15
             )
             if exercises.count > 1 {
                 Button("Remove exercise", role: .destructive) {

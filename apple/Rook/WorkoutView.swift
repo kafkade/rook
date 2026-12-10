@@ -18,7 +18,7 @@ struct ActiveWorkoutView: View {
                             Text(workout.routineName).font(.title.bold())
                             TimelineView(.periodic(from: .now, by: 1)) { context in
                                 HStack {
-                                    Text("\(RookNumber.clock(context.date.timeIntervalSince(RookNumber.date(workout.startedMs)))) elapsed")
+                                    Text("\(RookNumber.clock(workout.activeSeconds(at: context.date))) elapsed")
                                     Spacer()
                                     Text("\(workout.completedSets) / \(workout.exercises.reduce(0) { $0 + $1.sets.count }) sets")
                                 }
@@ -40,24 +40,7 @@ struct ActiveWorkoutView: View {
                         }
                         .accessibilityIdentifier("workout-note")
                     }.listRowBackground(RookColor.surface)
-                    if let end = workout.restEndMs {
-                        Section {
-                            TimelineView(.periodic(from: .now, by: 1)) { context in
-                                let remaining = RookNumber.date(end).timeIntervalSince(context.date)
-                                ViewThatFits(in: .horizontal) {
-                                    HStack {
-                                        restText(remaining)
-                                        Spacer()
-                                        restButtons
-                                    }
-                                    VStack(alignment: .leading, spacing: 12) {
-                                        restText(remaining)
-                                        restButtons
-                                    }
-                                }.padding(.vertical, 4)
-                            }
-                        }.listRowBackground(RookColor.surface)
-                    }
+                    RestSection(workout: workout)
                     ForEach(Array(workout.exercises.enumerated()), id: \.element.id) { position, exercise in
                         Section {
                             if exercise.note != nil {
@@ -103,7 +86,9 @@ struct ActiveWorkoutView: View {
                                 remove: { removing = exercise }
                             )
                         } footer: {
-                            Text("Rest \(exercise.restSeconds) sec · Changes save when valid. Complete a set to start rest.")
+                            Text(exercise.restSeconds == 0
+                                 ? "Rest off · Changes save when valid."
+                                 : "Rest \(RestChoices.label(exercise.restSeconds)) · Changes save when valid. Complete a set to start rest.")
                                 .foregroundStyle(RookColor.secondary)
                         }
                         .listRowBackground(RookColor.surface)
@@ -146,6 +131,13 @@ struct ActiveWorkoutView: View {
                 Button("Finish") { Task { await model.finishWorkout() } }
                     .disabled(model.busy).accessibilityIdentifier("finish-workout")
             }
+            if let workout = model.snapshot?.active, !workout.isPaused {
+                // A plain secondary action beside Finish; Resume lives in the paused block.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Pause workout", systemImage: "pause") { Task { _ = await model.perform(.pause) } }
+                        .disabled(model.busy).accessibilityIdentifier("pause-workout")
+                }
+            }
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
                 Button("Done") {
@@ -176,27 +168,146 @@ struct ActiveWorkoutView: View {
         }
         .alert("Discard this workout?", isPresented: $discard) {
             Button("Keep workout", role: .cancel) {}
-            Button("Discard", role: .destructive) { Task { _ = await model.perform(.discard) } }
+            Button("Discard", role: .destructive) { Task { await model.discardWorkout() } }
         } message: {
             Text("The active session and its sets will be removed. Your routines and completed history will stay.")
         }
     }
+}
 
-    private func restText(_ seconds: TimeInterval) -> some View {
+/// The rest countdown (block B), the paused block, or a manual rest start:
+/// one slot under the summary, since pausing ends rest.
+private struct RestSection: View {
+    @EnvironmentObject private var model: RookModel
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let workout: Workout
+
+    var body: some View {
+        if workout.isPaused {
+            Section { paused }.listRowBackground(RookColor.surface)
+        } else if workout.restEndMs != nil || manualSeconds != nil {
+            // Decided on every tick, so an expired manual rest offers Start rest by itself.
+            Section {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    slot(at: context.date)
+                }
+            }.listRowBackground(RookColor.surface)
+        }
+    }
+
+    private var manualSeconds: UInt32? {
+        model.snapshot?.autoStartRest == false ? workout.manualRestSeconds : nil
+    }
+
+    @ViewBuilder
+    private func slot(at date: Date) -> some View {
+        let end = workout.restEndMs.map(RookNumber.date)
+        if let end, end > date || manualSeconds == nil {
+            countdown(end.timeIntervalSince(date))
+        } else if let seconds = manualSeconds {
+            Button {
+                Task { _ = await model.perform(.startRest) }
+            } label: {
+                Label("Start rest · \(RestChoices.label(seconds))", systemImage: "timer")
+                    .frame(maxWidth: .infinity, minHeight: 32)
+            }
+            .buttonStyle(.bordered).accessibilityIdentifier("start-rest")
+        }
+    }
+
+    private var paused: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    pausedText(context.date)
+                    Spacer()
+                    resume
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    pausedText(context.date)
+                    resume
+                }
+            }.padding(.vertical, 4)
+        }
+    }
+
+    private func pausedText(_ date: Date) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(seconds > 0 ? "Rest" : "Rest finished").font(.subheadline).foregroundStyle(RookColor.secondary)
-            Text(RookNumber.clock(seconds)).font(.title.bold().monospacedDigit())
+            Text("Workout paused").font(.subheadline).foregroundStyle(RookColor.secondary)
+            Text(RookNumber.clock(workout.activeSeconds(at: date))).font(.title.bold().monospacedDigit())
+                .accessibilityIdentifier("paused-clock")
+        }
+    }
+
+    private var resume: some View {
+        Button {
+            Task { _ = await model.perform(.resume) }
+        } label: {
+            Label("Resume", systemImage: "play.fill").frame(minHeight: 32)
+        }
+        .rookPrimary().accessibilityIdentifier("resume-workout-clock")
+    }
+
+    /// Block B: −15 and +15 flank the clock; Skip rest spans the width below.
+    /// At accessibility sizes the adjustments sit under the clock.
+    @ViewBuilder
+    private func countdown(_ remaining: TimeInterval) -> some View {
+        VStack(spacing: 12) {
+            if remaining <= 0 {
+                // Rest is over; only Skip clears it (or the next completed set).
+                clock(remaining).frame(maxWidth: .infinity, alignment: typeSize.isAccessibilitySize ? .leading : .center)
+            } else if typeSize.isAccessibilitySize {
+                clock(remaining).frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 12) { adjust(-15); adjust(15) }
+            } else {
+                HStack {
+                    adjust(-15)
+                    Spacer()
+                    clock(remaining)
+                    Spacer()
+                    adjust(15)
+                }
+            }
+            Button {
+                Task { _ = await model.perform(.skipRest) }
+            } label: {
+                Text("Skip rest").frame(maxWidth: .infinity, minHeight: 32)
+            }
+            .buttonStyle(.bordered).accessibilityIdentifier("skip-rest")
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func clock(_ remaining: TimeInterval) -> some View {
+        VStack(alignment: typeSize.isAccessibilitySize ? .leading : .center, spacing: 3) {
+            Text(remaining > 0 ? "Rest" : "Rest finished").font(.subheadline).foregroundStyle(RookColor.secondary)
+            Text(RookNumber.clock(remaining)).font(.title.bold().monospacedDigit())
                 .accessibilityIdentifier("rest-clock")
         }
     }
 
-    private var restButtons: some View {
-        HStack {
-            Button("+30 sec") { Task { _ = await model.perform(.adjustRest(30)) } }
-                .buttonStyle(.bordered).frame(minHeight: 44)
-            Button("Skip") { Task { _ = await model.perform(.skipRest) } }
-                .buttonStyle(.bordered).frame(minHeight: 44)
+    private func adjust(_ seconds: Int32) -> some View {
+        Button {
+            Task { _ = await model.perform(.adjustRest(seconds)) }
+        } label: {
+            Text(seconds < 0 ? "−15" : "+15").monospacedDigit().frame(minWidth: 44, minHeight: 32)
         }
+        .buttonStyle(.bordered)
+        .accessibilityLabel(seconds < 0 ? "Subtract 15 seconds" : "Add 15 seconds")
+        .accessibilityIdentifier(seconds < 0 ? "rest-minus" : "rest-plus")
+    }
+}
+
+/// Rest timer choices offered in each exercise's menu.
+enum RestChoices {
+    static let standard: [UInt32] = [0, 30, 45, 60, 90, 120, 150, 180, 240, 300]
+
+    static func options(including current: UInt32) -> [UInt32] {
+        standard.contains(current) ? standard : (standard + [current]).sorted()
+    }
+
+    static func label(_ seconds: UInt32) -> String {
+        seconds == 0 ? String(localized: "Off") : String(format: "%lld:%02lld", Int64(seconds / 60), Int64(seconds % 60))
     }
 }
 
@@ -237,6 +348,23 @@ private struct ExerciseHeader: View {
 
     private var actions: some View {
         Menu {
+            Menu {
+                Picker("Rest timer", selection: Binding(
+                    get: { exercise.restSeconds },
+                    set: { value in
+                        Task { _ = await model.perform(.setExerciseRest(exercise.id, value)) }
+                    }
+                )) {
+                    ForEach(RestChoices.options(including: exercise.restSeconds), id: \.self) { seconds in
+                        Text(RestChoices.label(seconds)).tag(seconds)
+                    }
+                }
+            } label: {
+                Label("Rest timer", systemImage: "timer")
+                Text(RestChoices.label(exercise.restSeconds))
+            }
+            .accessibilityIdentifier("rest-timer-\(position)")
+            Divider()
             Button("Move up", systemImage: "arrow.up") { move(to: position - 1) }
                 .disabled(position == 0)
             Button("Move down", systemImage: "arrow.down") { move(to: position + 1) }

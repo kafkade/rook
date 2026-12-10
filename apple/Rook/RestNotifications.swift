@@ -3,7 +3,8 @@ import UserNotifications
 
 protocol RestNotifications: Sendable {
     func authorized() async -> Bool
-    func schedule(after interval: TimeInterval) async throws
+    /// `detail` names the exercise only when the user opted in (ADR 0008).
+    func schedule(after interval: TimeInterval, detail: String?) async throws
     func withdraw() async
 }
 
@@ -13,10 +14,11 @@ struct SystemRestNotifications: RestNotifications {
         return settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
     }
 
-    func schedule(after interval: TimeInterval) async throws {
+    func schedule(after interval: TimeInterval, detail: String?) async throws {
         let content = UNMutableNotificationContent()
-        content.title = "Rest finished"
-        content.body = "Return when you're ready."
+        content.title = String(localized: "Rest finished")
+        content.body = detail.map { String(localized: "\($0) · Return when you're ready.") }
+            ?? String(localized: "Return when you're ready.")
         content.sound = .default
         try await UNUserNotificationCenter.current().add(UNNotificationRequest(
             identifier: "rook.rest", content: content,

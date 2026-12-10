@@ -18,6 +18,8 @@ REQUIRED_NATIVE_TESTS = {
     "RookUITests/testLibraryPickerSearchesAliasesAndLinksAnExercise()",
     "RookUITests/testCustomExercisesAreCreatedMergedAndArchivedWithHistoryKept()",
     "RookUITests/testMergingFromAnOpenRoutineEditorKeepsItsEntryLinked()",
+    "RookUITests/testExerciseCreatedFromTheEditorPickerStaysLinked()",
+    "RookUITests/testRestAdjustsAndPausingStopsTheWorkoutClock()",
     "RookUITests/testSetKindEffortAndNotesAreRecordedWhileLogging()",
     "RookUITests/testTimedAndAssistedSetsUseTailoredRowsAndReadBackAsEntered()",
     "RookUITests/testRenamingATimedRowKeepsTheNewRepTargets()",
@@ -47,6 +49,7 @@ REQUIRED_NATIVE_TESTS = {
     "RecoveryTests/testCorruptMetadataRecoveryPreservesUnknownArtifacts()",
     "RecoveryTests/testCoveredCompletionClearsEditsButDefersSuccess()",
     "RecoveryTests/testRevertTypedDuringInFlightWriteStillSaves()",
+    "RecoveryTests/testLockScreenRestSurfacesFollowPrivacyAndEndWithTheWorkout()",
 }
 
 

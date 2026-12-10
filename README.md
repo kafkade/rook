@@ -35,7 +35,14 @@ longest time, or distance, for an exercise across every routine that uses it. In
 the optional example creates a routine structure, not fabricated history or
 recommended working weights.
 
-Settings provides units, optional local rest notifications, and
+Rest starts when you complete a set, using each exercise's rest (changeable
+from its menu and remembered), with −15/+15 and Skip; a Live Activity shows
+the countdown on the Lock Screen and in the Dynamic Island, naming the
+exercise only if you opt in. Workouts can be paused; Duration excludes paused
+time.
+
+Settings provides units, rest timer and Lock Screen preferences, optional
+local rest notifications, and
 passphrase-encrypted backup and restore. Interrupted restore is recognized on
 relaunch: rook opens the selected usable store or requires deliberate backup
 retry, never an automatic blank-store reset. Closed-store recovery retains the
@@ -53,6 +60,8 @@ data success. There is no account, server, analytics, or network prerequisite.
 | `apple/Rook` | SwiftUI, Charts, Keychain, notifications, and presentation state |
 | `apple/RookMac` | Native macOS review and planning app scaffold (ADR 0013); no storage yet |
 | `apple/RookUITests` | Isolated native workflow and appearance tests |
+| `apple/RookRestActivity` | Rest countdown Live Activity widget extension (no store or Keychain access) |
+| `apple/Shared` | Live Activity attributes shared by the app and extension |
 | `apple/RookRecoveryTests` | App-hosted generation, Keychain, interruption, epoch, and outcome tests |
 
 A serial Swift actor calls the synchronous Rust engine off the main actor.

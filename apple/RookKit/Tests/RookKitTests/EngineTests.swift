@@ -78,7 +78,7 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(active.exercises.first?.exerciseId, exercise.id)
         let set = try XCTUnwrap(active.exercises.first?.sets.first)
         XCTAssertEqual(set.kind, .working)
-        XCTAssertEqual(try engine.updateSettings(unit: .kg, restAlerts: false, effortScale: .rpe).effortScale, .rpe)
+        XCTAssertEqual(try engine.updatePreferences(patch: PreferencesPatch(unit: .kg, restAlerts: false, effortScale: .rpe)).effortScale, .rpe)
         _ = try engine.setSetKind(setId: set.id, kind: .warmup)
         _ = try engine.setSetEffort(setId: set.id, effort: .rpe(value: 7.5))
         XCTAssertThrowsError(try engine.setSetEffort(setId: set.id, effort: .rir(value: 11)))

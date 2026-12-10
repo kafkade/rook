@@ -269,6 +269,14 @@ fn fingerprint(
     }) {
         encode(workout)?.hash(&mut hasher);
     }
+    for (id, seconds) in archive
+        .settings
+        .rest_defaults
+        .iter()
+        .filter(|(id, _)| sources.contains(id.as_str()) || *id == target)
+    {
+        (id, seconds).hash(&mut hasher);
+    }
     Ok(format!("{:016x}", hasher.finish()))
 }
 
@@ -369,6 +377,24 @@ pub fn merge_exercises(
         .find(|exercise| exercise.id == target)
         .map_or(MeasureType::WeightReps, |exercise| exercise.measure);
     reset_targets_for(&mut merged, target, target_measure);
+    // The target keeps its own remembered rest; otherwise the source with the
+    // smallest ID wins, the same canonical order the fingerprint uses.
+    let mut ordered: Vec<&str> = set.iter().copied().collect();
+    ordered.sort_unstable();
+    let inherited = ordered
+        .iter()
+        .find_map(|id| merged.settings.rest_defaults.get(*id).copied());
+    merged
+        .settings
+        .rest_defaults
+        .retain(|id, _| !set.contains(id.as_str()));
+    if let Some(seconds) = inherited {
+        merged
+            .settings
+            .rest_defaults
+            .entry(target.to_owned())
+            .or_insert(seconds);
+    }
     for exercise in merged
         .workouts
         .iter_mut()
@@ -493,6 +519,9 @@ mod tests {
             started_ms,
             finished_ms,
             rest_end_ms: None,
+            rest_start_ms: None,
+            rest_set_id: None,
+            pauses: Vec::new(),
             exercises,
             note: None,
         };
