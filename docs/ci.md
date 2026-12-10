@@ -207,7 +207,12 @@ A local pass on a newer Xcode does not guarantee one on CI's pinned Xcode 26.6:
   animations, so each wait for idle after a menu or sheet stays short. With it,
   `testMergingFromAnOpenRoutineEditorKeepsItsEntryLinked` went from about 39 s
   to 13 s locally and `testSetKindEffortAndNotesAreRecordedWhileLogging` from
-  29 s to 13 s. The merge test was split: picker creation is now
+  29 s to 13 s. On hosted CI ([run 48597811529](https://github.com/kafkade/rook/actions/runs/48597811529),
+  Xcode 26.6) they took 50 s (was 92.7 s) and 36 s (was 60.8 s); the new
+  `testExerciseCreatedFromTheEditorPickerStaysLinked` took 25 s,
+  `testRestAdjustsAndPausingStopsTheWorkoutClock` 33 s, and
+  `testCaptureRestTimerPauseAndLockScreen` 55 s. Two older tests still take
+  93 s (#126). The merge test was split: picker creation is now
   `testExerciseCreatedFromTheEditorPickerStaysLinked`, and the merge test seeds
   both exercises (`editor-merge`, names sorting first so pickers need no
   search). Tests that set this must tap a text
