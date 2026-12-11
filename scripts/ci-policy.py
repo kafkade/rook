@@ -8,8 +8,20 @@ import re
 import subprocess
 import sys
 
-CODE_JOBS = ("rust", "msrv", "dependencies", "apple")
+CODE_GROUPS = ("rust", "dependencies", "apple")
+JOB_GROUPS = {"rust": "rust", "msrv": "rust", "dependencies": "dependencies", "apple": "apple"}
+CODE_JOBS = tuple(JOB_GROUPS)
 ALWAYS_JOBS = ("classify", "hygiene")
+ALL_GROUPS = frozenset(CODE_GROUPS)
+NO_GROUPS = frozenset()
+# Checked by Repository hygiene, which runs on every PR; no code job reads them.
+HYGIENE_ONLY = frozenset({
+    ".gitignore", "LICENSE", "package.json", "package-lock.json", ".markdownlint-cli2.jsonc",
+    ".github/CODEOWNERS", ".github/dependabot.yml", "scripts/check-repository.sh",
+})
+APPLE_SCRIPTS = frozenset({
+    "scripts/check-apple.sh", "scripts/build-apple.sh", "scripts/simulator.py", "scripts/app-icon.sh",
+})
 PR_TITLE = re.compile(r"^(feat|fix|docs|test|refactor|chore)(\([^()\n]+\))?!?: \S[^\n]*$")
 REQUIRED_NATIVE_TESTS = {
     "RookUITests/testExampleWorkoutPersistsAndFinishesIntoHistory()",
@@ -53,25 +65,50 @@ REQUIRED_NATIVE_TESTS = {
 }
 
 
-def code_required(paths):
+def path_groups(value):
+    """Return the code job groups a changed path can affect; unrecognized paths affect all."""
+    path = PurePosixPath(value)
+    parts = path.parts
+    if not parts or path.is_absolute() or ".." in parts:
+        return ALL_GROUPS
+    top = parts[0]
+    if path.suffix == ".md" and (
+        len(parts) == 1
+        or top in ("docs", "brand")
+        or value == ".github/pull_request_template.md"
+        or parts[:2] == (".impeccable", "surfaces")
+    ):
+        return NO_GROUPS
+    # Spec Kit artifacts and issue forms are never built.
+    if top in ("specs", ".specify", ".claude") or parts[:2] == (".github", "ISSUE_TEMPLATE"):
+        return NO_GROUPS
+    if value in HYGIENE_ONLY:
+        return NO_GROUPS
+    if value in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml") or (
+        top == "crates" and path.name == "Cargo.toml"
+    ):
+        return ALL_GROUPS
+    if value == "deny.toml":
+        return frozenset({"dependencies"})
+    if value == "scripts/check-rust.sh":
+        return frozenset({"rust"})
+    if top == "crates" and len(parts) >= 3:
+        # Integration tests and benches are not linked into the app's FFI library.
+        if len(parts) > 3 and parts[2] in ("tests", "benches"):
+            return frozenset({"rust"})
+        return frozenset({"rust", "apple"})
+    if top in ("apple", "brand") or value in APPLE_SCRIPTS:
+        return frozenset({"apple"})
+    return ALL_GROUPS
+
+
+def required_groups(paths):
     if not paths:
         raise ValueError("An empty change list cannot be classified as documentation-only")
+    groups = set()
     for value in paths:
-        path = PurePosixPath(value)
-        if (
-            path.is_absolute()
-            or ".." in path.parts
-            or path.suffix != ".md"
-            or not (
-                len(path.parts) == 1
-                or path.parts[0] == "docs"
-                or path.parts[:2] == (".github", "ISSUE_TEMPLATE")
-                or value == ".github/pull_request_template.md"
-                or path.parts[:2] == (".impeccable", "surfaces")
-            )
-        ):
-            return True
-    return False
+        groups |= path_groups(value)
+    return frozenset(groups)
 
 
 def check_gate(needs):
@@ -81,11 +118,12 @@ def check_gate(needs):
     for job in ALWAYS_JOBS:
         if needs[job]["result"] != "success":
             raise ValueError(f"Required job {job}: {needs[job]['result']}")
-    classification = needs["classify"]["outputs"].get("code")
-    if classification not in ("true", "false"):
-        raise ValueError("Missing or invalid change-classification output")
-    required = "success" if classification == "true" else "skipped"
-    for job in CODE_JOBS:
+    outputs = needs["classify"]["outputs"]
+    for group in CODE_GROUPS:
+        if outputs.get(group) not in ("true", "false"):
+            raise ValueError(f"Missing or invalid change-classification output for {group}")
+    for job, group in JOB_GROUPS.items():
+        required = "success" if outputs[group] == "true" else "skipped"
         if needs[job]["result"] != required:
             raise ValueError(f"Job {job}: expected {required}, got {needs[job]['result']}")
 
@@ -144,7 +182,7 @@ def check_host_deployment(headers):
 
 def classify(event, base, head):
     if event != "pull_request":
-        return True
+        return ALL_GROUPS
     for commit in (base, head):
         if not re.fullmatch(r"[0-9a-f]{40}", commit):
             raise ValueError("PR base/head must be complete commit SHAs")
@@ -152,7 +190,7 @@ def classify(event, base, head):
         ["git", "diff", "--no-renames", "--name-only", "-z", f"{base}...{head}"],
         check=True, stdout=subprocess.PIPE,
     )
-    return code_required(result.stdout.decode().rstrip("\0").split("\0") if result.stdout else [])
+    return required_groups(result.stdout.decode().rstrip("\0").split("\0") if result.stdout else [])
 
 
 def check_files():
@@ -185,8 +223,8 @@ def main():
     )
     args = parser.parse_args()
     if args.command == "classify":
-        code = classify(os.environ["EVENT_NAME"], os.environ.get("BASE_SHA", ""), os.environ.get("HEAD_SHA", ""))
-        value = f"code={str(code).lower()}\n"
+        groups = classify(os.environ["EVENT_NAME"], os.environ.get("BASE_SHA", ""), os.environ.get("HEAD_SHA", ""))
+        value = "".join(f"{group}={str(group in groups).lower()}\n" for group in CODE_GROUPS)
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
             output.write(value)
         print(value, end="")

@@ -4,7 +4,7 @@ Status: Accepted. Date: 2026-10-11.
 
 ## Context
 
-The accepted [restore contract](../specs/0001-interrupted-encrypted-restore.md)
+The accepted [restore contract](../../specs/001-interrupted-encrypted-restore/spec.md)
 requires deliberate retry, retention of an encrypted original until successful
 reopen, and no blank-store fallback. Those requirements are approved; the
 mechanism here was explicitly approved on 2026-10-11.

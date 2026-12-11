@@ -19,44 +19,90 @@ policy = load("ci-policy")
 simulator = load("simulator")
 
 
-def needs(code=True):
+RUST, DEPS, APPLE = "rust", "dependencies", "apple"
+
+
+def needs(groups=policy.ALL_GROUPS):
     result = {
-        job: {"result": "success" if code else "skipped"}
-        for job in policy.CODE_JOBS
+        job: {"result": "success" if group in groups else "skipped"}
+        for job, group in policy.JOB_GROUPS.items()
     }
     result.update({
-        "classify": {"result": "success", "outputs": {"code": str(code).lower()}},
+        "classify": {
+            "result": "success",
+            "outputs": {group: str(group in groups).lower() for group in policy.CODE_GROUPS},
+        },
         "hygiene": {"result": "success"},
     })
     return result
 
 
 class ClassificationTests(unittest.TestCase):
-    def test_only_explicit_documentation_paths_can_skip(self):
-        self.assertFalse(policy.code_required([
-            "README.md", "docs/ci.md", ".github/pull_request_template.md",
-            ".impeccable/surfaces/active-workout.md",
-        ]))
+    def assertGroups(self, paths, expected):
+        self.assertEqual(policy.required_groups(paths), frozenset(expected))
 
-    def test_code_shared_dependencies_and_unknown_paths_require_apple(self):
+    def test_documentation_spec_kit_and_hygiene_paths_skip_code_jobs(self):
         for path in (
-            "Cargo.lock", "Cargo.toml", "rust-toolchain.toml",
-            "crates/rook-db/src/lib.rs", "apple/project.yml",
-            "scripts/build-apple.sh", ".github/workflows/ci.yml",
-            "scripts/tool-versions.json", "package-lock.json",
-            ".github/dependabot.yml", "new-directory/notes.md",
-            "docs/image.png", "scripts/README.md",
+            "README.md", "CLAUDE.md", "docs/ci.md", "docs/specs/0001-x.md",
+            ".github/pull_request_template.md", ".github/ISSUE_TEMPLATE/feature.yml",
+            ".impeccable/surfaces/active-workout.md", "brand/brand-guidelines.md",
+            "specs/001-backup-reminders/spec.md", "specs/001-backup-reminders/contracts/api.yaml",
+            ".specify/scripts/bash/common.sh", ".claude/skills/speckit-plan/SKILL.md",
+            "package-lock.json", ".markdownlint-cli2.jsonc", ".github/dependabot.yml",
+            "scripts/check-repository.sh", ".gitignore",
         ):
             with self.subTest(path=path):
-                self.assertTrue(policy.code_required(["README.md", path]))
+                self.assertGroups([path], ())
+
+    def test_rust_tests_skip_apple_and_dependency_policy(self):
+        self.assertGroups(["crates/rook-db/tests/workout_store.rs"], (RUST,))
+        self.assertGroups(["scripts/check-rust.sh"], (RUST,))
+
+    def test_crate_sources_and_embedded_data_also_rebuild_the_app(self):
+        for path in (
+            "crates/rook-core/src/library.rs", "crates/rook-core/data/exercises.json",
+            "crates/rook-ffi/uniffi.toml",
+        ):
+            with self.subTest(path=path):
+                self.assertGroups([path], (RUST, APPLE))
+
+    def test_manifests_toolchain_ci_and_unknown_paths_run_everything(self):
+        for path in (
+            "Cargo.lock", "Cargo.toml", "crates/rook-db/Cargo.toml", "rust-toolchain.toml",
+            ".github/workflows/ci.yml", "scripts/ci-policy.py", "scripts/tests/test_ci_policy.py",
+            "scripts/tool-versions.json", "scripts/install-tools.py", "crates/README.md",
+            "new-directory/notes.md", "docs/image.png", "scripts/README.md",
+            "/etc/passwd", "../outside.md",
+        ):
+            with self.subTest(path=path):
+                self.assertGroups(["README.md", path], policy.CODE_GROUPS)
+
+    def test_dependency_policy_only(self):
+        self.assertGroups(["deny.toml"], (DEPS,))
+
+    def test_apple_sources_brand_assets_and_scripts_run_only_apple(self):
+        for path in (
+            "apple/project.yml", "apple/Rook/Storage.swift", "brand/assets/glyph.svg",
+            "scripts/build-apple.sh", "scripts/check-apple.sh", "scripts/simulator.py",
+            "scripts/app-icon.sh",
+        ):
+            with self.subTest(path=path):
+                self.assertGroups([path], (APPLE,))
+
+    def test_groups_are_the_union_across_the_diff(self):
+        self.assertGroups(
+            ["docs/ci.md", "crates/rook-db/tests/a.rs", "apple/Rook/A.swift", "deny.toml"],
+            policy.CODE_GROUPS,
+        )
+        self.assertGroups(["crates/rook-db/tests/a.rs", "apple/Rook/A.swift"], (RUST, APPLE))
 
     def test_empty_classification_fails(self):
         with self.assertRaises(ValueError):
-            policy.code_required([])
+            policy.required_groups([])
 
     def test_main_manual_events_run_everything(self):
-        self.assertTrue(policy.classify("push", "", ""))
-        self.assertTrue(policy.classify("workflow_dispatch", "", ""))
+        self.assertEqual(policy.classify("push", "", ""), policy.ALL_GROUPS)
+        self.assertEqual(policy.classify("workflow_dispatch", "", ""), policy.ALL_GROUPS)
 
     def test_invalid_commit_cannot_become_a_git_option(self):
         with self.assertRaises(ValueError):
@@ -65,7 +111,7 @@ class ClassificationTests(unittest.TestCase):
     def test_diff_disables_rename_detection_and_preserves_filenames(self):
         response = subprocess.CompletedProcess([], 0, stdout=b"old.rs\0new.md\0")
         with patch.object(policy.subprocess, "run", return_value=response) as run:
-            self.assertTrue(policy.classify("pull_request", "a" * 40, "b" * 40))
+            self.assertEqual(policy.classify("pull_request", "a" * 40, "b" * 40), policy.ALL_GROUPS)
             self.assertIn("--no-renames", run.call_args.args[0])
             self.assertIn("-z", run.call_args.args[0])
 
@@ -77,9 +123,12 @@ class ClassificationTests(unittest.TestCase):
 
 
 class GateTests(unittest.TestCase):
-    def test_full_success_and_explicit_docs_skip(self):
-        policy.check_gate(needs(True))
-        policy.check_gate(needs(False))
+    COMBINATIONS = ((), (RUST,), (DEPS,), (APPLE,), (RUST, APPLE), policy.CODE_GROUPS)
+
+    def test_every_classified_combination_passes_when_jobs_match(self):
+        for groups in self.COMBINATIONS:
+            with self.subTest(groups=groups):
+                policy.check_gate(needs(frozenset(groups)))
 
     def test_every_failure_cancellation_or_unexpected_skip_blocks(self):
         for job in policy.ALWAYS_JOBS + policy.CODE_JOBS:
@@ -89,20 +138,24 @@ class GateTests(unittest.TestCase):
                 with self.subTest(job=job, result=result), self.assertRaises(ValueError):
                     policy.check_gate(data)
 
-    def test_docs_classification_cannot_hide_a_failed_job(self):
-        for job in policy.CODE_JOBS:
-            for result in ("failure", "cancelled"):
-                data = needs(False)
-                data[job]["result"] = result
-                with self.subTest(job=job, result=result), self.assertRaises(ValueError):
-                    policy.check_gate(data)
+    def test_skipped_groups_cannot_hide_a_failed_or_unexpected_job(self):
+        for groups in self.COMBINATIONS:
+            for job, group in policy.JOB_GROUPS.items():
+                if group in groups:
+                    continue
+                for result in ("failure", "cancelled", "success"):
+                    data = needs(frozenset(groups))
+                    data[job]["result"] = result
+                    with self.subTest(groups=groups, job=job, result=result), self.assertRaises(ValueError):
+                        policy.check_gate(data)
 
     def test_missing_extra_or_unknown_classification_blocks(self):
-        for value in (None, "", "TRUE", "maybe"):
-            data = needs()
-            data["classify"]["outputs"]["code"] = value
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                policy.check_gate(data)
+        for group in policy.CODE_GROUPS:
+            for value in (None, "", "TRUE", "maybe"):
+                data = needs()
+                data["classify"]["outputs"][group] = value
+                with self.subTest(group=group, value=value), self.assertRaises(ValueError):
+                    policy.check_gate(data)
         for job in policy.ALWAYS_JOBS + policy.CODE_JOBS:
             data = needs()
             del data[job]
