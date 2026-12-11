@@ -231,18 +231,31 @@ A local pass on a newer Xcode does not guarantee one on CI's pinned Xcode 26.6:
 Its prerequisites are Classify changes, Repository hygiene, Rust validation,
 Minimum Rust validation, Dependency policy, and Apple validation.
 
-Every PR runs classification and hygiene. Only a diff containing exclusively
-recognized Markdown documentation paths can skip the four code checks.
-Unknown paths, workflow/config/tool changes, shared Rust dependencies, Swift,
-and build scripts all require the complete code path. Renames are examined as
-old and new paths so renaming source to Markdown cannot hide its removal.
-Main pushes and manual CI dispatches run everything.
+Every PR runs classification and hygiene. Classification maps each changed
+path to the code job groups it can affect, and runs the union:
+
+| Changed paths | Rust + Minimum Rust | Dependency policy | Apple |
+| --- | --- | --- | --- |
+| Markdown documentation (root, `docs/`, `brand/`, PR template, `.impeccable/surfaces/`), issue forms, Spec Kit (`specs/`, `.specify/`, `.claude/`), and hygiene-only files (Markdown lint tooling, `.gitignore`, `LICENSE`, `CODEOWNERS`, Dependabot config, `scripts/check-repository.sh`) | — | — | — |
+| Crate integration tests and benches (`crates/*/tests/`, `crates/*/benches/`), `scripts/check-rust.sh` | Run | — | — |
+| Other crate files (sources, embedded data, `uniffi.toml`) | Run | — | Run |
+| `deny.toml` | — | Run | — |
+| `apple/`, non-Markdown `brand/` files, Apple build scripts | — | — | Run |
+| Cargo manifests and lockfile, `rust-toolchain.toml`, workflows, other `scripts/` files, and any unrecognized path | Run | Run | Run |
+
+Crate sources run Apple validation because the app links the Rust FFI library
+and its generated bindings; app icons are generated from `brand/`.
+Renames are examined as old and new paths so renaming source to Markdown
+cannot hide its removal. Main pushes and manual CI dispatches run everything.
+Weekly dependency monitoring still checks advisories when no manifest changes.
 
 The aggregate always evaluates all prerequisites. Classification and hygiene
-must succeed; required code jobs must succeed; documentation-only code jobs
-must be intentionally skipped. Missing outputs, failed classification,
-unexpected skips, failures, and cancellations cannot produce a green gate.
-Unit tests exercise these cases without pretending to run GitHub orchestration.
+must succeed; each code job must succeed when its group is required and must
+be intentionally skipped otherwise. Missing outputs, failed classification,
+unexpected skips or runs, failures, and cancellations cannot produce a green
+gate. Unit tests exercise these cases without pretending to run GitHub
+orchestration. The required context is still `CI Pass`, so the `github-infra`
+ruleset needs no change.
 
 PR title validation supports the types in `CONTRIBUTING.md`; `edited` events
 rerun it. Titles and event values are passed through environment variables,

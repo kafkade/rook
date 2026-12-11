@@ -4,7 +4,7 @@ Status: Accepted. Date: 2026-10-11.
 
 ## Context
 
-The accepted [restore contract](../specs/0001-interrupted-encrypted-restore.md)
+The accepted [restore contract](../../specs/001-interrupted-encrypted-restore/spec.md)
 requires serialization with edits and lifecycle operations, privacy while
 inactive, and truthful outcomes after commit, cleanup, and notification errors.
 

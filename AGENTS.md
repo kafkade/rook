@@ -8,8 +8,12 @@ This file defines how agents should work; the brief records what has been
 decided. Keep both consistent when the user approves a change.
 
 This is the single agent-instruction entry point for all coding agents,
-including GitHub Copilot. Do not add tool-specific copies such as
-`.github/copilot-instructions.md`.
+including GitHub Copilot and Claude Code. Do not add tool-specific copies of
+these instructions such as `.github/copilot-instructions.md`; duplicated
+instructions drift. `CLAUDE.md` only imports this file for Claude Code
+versions that don't read `AGENTS.md` directly; keep it that way. Generated
+Spec Kit command skills in `.claude/skills/` are workflow commands, not
+instructions, and are allowed (see Spec-Driven Workflow).
 
 Use the narrowest relevant commands in [docs/ci.md](docs/ci.md).
 
@@ -41,6 +45,10 @@ choices that materially affect scope, architecture, security, or recovery.
   "I logged it in X") before explaining etymology or backstory. A meaningful
   reference must not be used to justify a name the user does not enjoy using.
 - Approved stack: **Swift/SwiftUI + Rust core + SQLite**.
+- Spec-driven development uses Spec Kit with the kafkade preset (approved
+  2026-12-10); see Spec-Driven Workflow. The Alpha release contract
+  `docs/release-alpha.md` and the Spec Kit constitution were accepted
+  2026-12-10.
 - Approved bindings: **UniFFI**, with synchronous Rust methods called off the
   main thread through a serial Swift worker.
 - Approved initial privacy direction: **app-level database encryption,
@@ -188,6 +196,44 @@ timer behavior across suspension and relaunch. Report blocked checks honestly.
 
 Do not claim commands, schemes, CI jobs, or tests exist until they have been
 introduced and verified. `PRODUCT.md` records current product truth.
+
+## Spec-Driven Workflow
+
+rook uses [Spec Kit](https://github.com/github/spec-kit) v1.5.0 with the
+kafkade preset (`presets/kafkade` in `kafkade/agentkit`), approved
+2026-12-10. `.specify/memory/constitution.md` points back to this file; this
+file stays authoritative. The Claude integration's skills in `.claude/skills/`
+serve both Claude Code and Copilot CLI.
+
+Choose the lightest layer that is safe:
+
+1. **Release contract:** requirement IDs in `docs/release-alpha.md`. Scope
+   changes need maintainer approval and the updates ADR 0003 requires.
+2. **Issue:** the default for one PR-sized change, with scope, requirement
+   IDs, and acceptance criteria.
+3. **Spec Kit feature** in `specs/NNN-short-name/`, created with
+   `/speckit-specify`, `/speckit-plan`, `/speckit-tasks`, and
+   `/speckit-implement`. Required when a change touches persisted data,
+   migrations, or file formats; encryption, keys, backup, or recovery; the
+   UniFFI surface; adds a user journey; spans several PRs; or has open
+   decisions with real trade-offs.
+4. **ADR** for lasting trade-offs found while planning; `Proposed` until the
+   maintainer accepts it.
+
+Run one Spec Kit command per maintainer request, then stop. The maintainer
+accepts the spec before planning and the plan before tasks, and separately
+authorizes implementation. Record an approval in an artifact's Approval
+table only when the maintainer states it. Optional `/speckit-clarify`,
+`/speckit-analyze`, and `/speckit-checklist` runs do not replace approval.
+
+Spec Kit's Git extension is not installed; do not install it. All specs
+live in `specs/NNN-short-name/`; the pre-adoption restore contract was moved
+there as `specs/001-interrupted-encrypted-restore/` on 2026-12-11.
+Do not edit generated files under `.specify/` or `.claude/skills/` by hand;
+change the preset in agentkit and reinstall it instead. Spec Kit's scripts
+need a Python with PyYAML: if `/speckit-specify` reports that PyYAML is
+required, set `SPECKIT_PYTHON_EXECUTABLE` as the preset README describes
+rather than installing packages into the system Python.
 
 ## Git, CI, and Release Policies
 

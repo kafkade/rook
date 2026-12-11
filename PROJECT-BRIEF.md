@@ -1,6 +1,6 @@
 # rook: decisions and current state
 
-Updated 2026-12-04. This is the public-ready decision summary, not a security
+Updated 2026-12-10. This is the public-ready decision summary, not a security
 audit or a release claim. The full earlier naming/conversation record is
 preserved locally in ignored `PROJECT-HISTORY.local.md`.
 
@@ -194,7 +194,7 @@ third-party notices; source compatibility checks do not replace that work.
 ## References and continuation
 
 The user accepted the first bounded spec-driven feature contract on 2026-10-11:
-[`Interrupted encrypted restore`](docs/specs/0001-interrupted-encrypted-restore.md).
+[`Interrupted encrypted restore`](specs/001-interrupted-encrypted-restore/spec.md).
 Approved contract decisions: deliberate retry rather than automatic replacement
 after interruption, and retention of an encrypted original during closed-engine
 replacement until the recovered store reopens with a readable snapshot.
@@ -202,7 +202,7 @@ This is specification work, not implementation authorization or a new recovery
 guarantee. A technical plan and proposed ADR are the next separate design gate.
 
 The user authorized drafting that design gate on 2026-10-11. The
-[technical plan](docs/specs/0001-interrupted-encrypted-restore-plan.md),
+[technical plan](specs/001-interrupted-encrypted-restore/plan.md),
 [ADR 0001](docs/adr/0001-select-encrypted-store-generations.md), and
 [ADR 0002](docs/adr/0002-isolate-restore-lifecycle-and-outcomes.md) were approved
 on 2026-10-11, along with the revised invalid-key verification approach.
@@ -228,6 +228,21 @@ maintainer chose the permanent bundle identifier `com.kafkade.rook` and the
 Keychain service `com.kafkade.rook.database.v1` (ADR 0012); Personal Team
 builds keep `dev.rook.prototype`. Kafkade's organization enrollment is in
 review.
+
+On 2026-12-10 the maintainer approved adopting Spec Kit for spec-driven
+development across kafkade apps, with rook as the pilot. A shared kafkade
+preset in `kafkade/agentkit` customizes Spec Kit's templates. `AGENTS.md`
+remains the single source of principles, and the Spec Kit constitution points
+to it. Work uses the lightest safe layer: release requirement IDs, an issue,
+a Spec Kit feature spec for risky or multi-PR work, and ADRs. The
+maintainer approves each phase. The maintainer accepted the Alpha release
+contract in `docs/release-alpha.md`, which restates approved Alpha scope with
+requirement IDs, and the Spec Kit constitution on 2026-12-10. PR checks now
+run only the code jobs each change can affect (`docs/ci.md`), and
+`CLAUDE.md` imports `AGENTS.md` for Claude Code.
+
+The pre-Spec Kit restore contract now lives in
+`specs/001-interrupted-encrypted-restore/`.
 
 [Toku](https://github.com/kafkade/toku) is architecture/workflow inspiration,
 not a build dependency. Its plaintext local-store policy is not rook's policy.
