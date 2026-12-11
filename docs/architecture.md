@@ -84,8 +84,9 @@ only formats and sends changed fields. Values are canonical (kg, m, s) with
 the entered weight or distance unit per set (m, km, mi, yd), so sets read back
 as entered. Each routine entry records the measure its targets were written
 for; when an exercise's measure changes (an edit or a merge), its routine
-targets reset to that measure's defaults while sets and rest are kept. History
-is never rewritten. Volume counts only weight × reps; Progress charts the
+targets reset to that measure's defaults while sets and rest are kept. Routine
+changes and live logging never rewrite history; a completed workout changes
+only through a saved history edit (below). Volume counts only weight × reps; Progress charts the
 natural metric per measure, keyed by exercise and measure. Schema 6 and archive version 5 add the
 entered units; earlier stores and archives fill them from their settings.
 
@@ -140,6 +141,21 @@ entries; merges move a source's default to the target unless it has its own
 Schema 8 and archive version 7 add these optional fields without tables;
 version 6 archives read unchanged, and their rest deadlines without a start or
 trigger stay valid.
+
+Completed workouts are corrected through a history edit (ADR 0015, spec 002).
+`HistoryEdit` in `rook-core` holds the workout as read and an in-memory draft;
+each change (values, units, kind, effort, notes, timing, sets, exercises,
+order) reuses the logging rules and keeps the draft only if the whole workout
+stays valid. Added exercises prefill only from sessions that started earlier.
+Saving runs in one transaction: the stored workout must still equal the copy
+the edit started from, or it fails with a typed conflict and changes nothing;
+the finish can't be in the future; and Rust stamps `edited_ms`. Swift calls
+the draft through the repository actor and saves through the restore epoch, so
+a restore also invalidates an open edit. Records, volume, Progress, and
+previous performance are derived from stored sets, so they follow saved
+edits. Schema 9 and archive version 8 add the optional `edited_ms` without
+tables; version 5–7 archives read unchanged. Deleting a finished workout
+still needs confirmation and doesn't change earlier backups.
 
 Schema 4 adds no tables: it marks stores whose routines and workouts may
 reference bundled `rook:` IDs, so older binaries refuse them as newer instead

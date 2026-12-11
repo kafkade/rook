@@ -661,6 +661,106 @@ final class RookUITests: XCTestCase {
         capture(app, name: "adhoc-large")
     }
 
+    @MainActor
+    func testCompletedWorkoutIsCorrectedFromHistory() throws {
+        let app = launch(fixture: "history-correction", animations: false)
+        openHistoryWorkout(in: app)
+        XCTAssertTrue(text("1000 kg × 5", in: app).appears(within: 10), "The mistyped set is shown as saved")
+        XCTAssertFalse(app.descendants(matching: .any)["history-edited"].exists, "Never-edited workouts have no mark")
+
+        app.buttons["edit-history-workout"].tap()
+        replace(app.textFields["history-weight-0-0"], with: "100")
+        capture(app, name: "history-editor")
+        app.buttons["history-save"].tap()
+        XCTAssertTrue(app.buttons["history-save"].disappears(within: 10), "Saving closes the editor")
+        XCTAssertTrue(text("100 kg × 5", in: app).appears(within: 10), "The detail shows the correction")
+        XCTAssertFalse(text("1000 kg × 5", in: app).exists)
+        XCTAssertTrue(app.descendants(matching: .any)["history-edited"].appears(within: 10), "The workout is marked edited")
+        capture(app, name: "history-edited-detail")
+
+        app.buttons["edit-history-workout"].tap()
+        replace(app.textFields["history-weight-0-0"], with: "105")
+        app.buttons["history-cancel"].tap()
+        tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "Discard changes")), "Cancelling asks before discarding")
+        XCTAssertTrue(app.buttons["history-cancel"].disappears(within: 10))
+        XCTAssertTrue(text("100 kg × 5", in: app).appears(within: 10), "Discarded changes leave the workout unchanged")
+        XCTAssertFalse(text("105 kg × 5", in: app).exists)
+
+        app.tabBars.buttons["Progress"].tap()
+        XCTAssertTrue(text("100 kg", in: app).appears(within: 10), "Progress uses the corrected value")
+        XCTAssertFalse(text("1000 kg", in: app).exists)
+    }
+
+    @MainActor
+    func testDeletingAWorkoutAsksForConfirmation() throws {
+        let app = launch(fixture: "history-correction", animations: false)
+        XCTAssertTrue(app.tabBars.buttons["History"].appears(within: 20))
+        app.tabBars.buttons["History"].tap()
+        let row = app.staticTexts["Synthetic correction"]
+        XCTAssertTrue(row.appears(within: 10))
+        row.swipeLeft()
+        tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "Delete")), "The row offers Delete")
+        let alert = app.alerts["Delete this workout?"]
+        XCTAssertTrue(alert.appears(within: 10), "Deleting asks for confirmation")
+        XCTAssertTrue(
+            alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Backups you made earlier still include it")).firstMatch.exists,
+            "The confirmation says earlier backups keep the workout"
+        )
+        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(alert.disappears(within: 10))
+        XCTAssertTrue(row.exists, "Cancelling keeps the workout")
+
+        row.swipeLeft()
+        tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "Delete")), "The row offers Delete again")
+        XCTAssertTrue(alert.appears(within: 10))
+        alert.buttons["Delete workout"].tap()
+        XCTAssertTrue(row.disappears(within: 10), "Confirming removes the workout")
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["History"].appears(within: 20))
+        app.tabBars.buttons["History"].tap()
+        XCTAssertTrue(app.staticTexts["Your story starts with a session"].appears(within: 10), "Still deleted after relaunch")
+        XCTAssertFalse(app.staticTexts["Synthetic correction"].exists)
+        app.tabBars.buttons["Progress"].tap()
+        XCTAssertTrue(app.staticTexts["Progress needs a starting point"].appears(within: 10))
+    }
+
+    @MainActor
+    func testEditedTimingChangesDuration() throws {
+        let app = launch(fixture: "history-long-session", animations: false)
+        openHistoryWorkout(in: app)
+        XCTAssertTrue(text("300:00", in: app).appears(within: 10), "The session lasted five hours")
+        app.buttons["edit-history-workout"].tap()
+        let add = app.buttons["history-add-pause"]
+        XCTAssertTrue(add.appears(within: 10))
+        add.tap()
+        XCTAssertTrue(text("295:00", in: app).appears(within: 10), "A five-minute pause shortens the duration")
+        capture(app, name: "history-editor-timing")
+        app.buttons["history-save"].tap()
+        XCTAssertTrue(app.buttons["history-save"].disappears(within: 10))
+        XCTAssertTrue(text("295:00", in: app).appears(within: 10), "The detail shows the new duration")
+        XCTAssertTrue(text("05:00", in: app).appears(within: 10), "The detail shows the paused time")
+    }
+
+    /// Opens the fixture's only finished workout from History.
+    @MainActor
+    private func openHistoryWorkout(in app: XCUIApplication) {
+        XCTAssertTrue(app.tabBars.buttons["History"].appears(within: 20))
+        app.tabBars.buttons["History"].tap()
+        let row = app.staticTexts["Synthetic correction"]
+        XCTAssertTrue(row.appears(within: 10))
+        row.tap()
+        XCTAssertTrue(app.buttons["edit-history-workout"].appears(within: 10))
+    }
+
+    /// Any element whose label or value contains `text`.
+    @MainActor
+    private func text(_ text: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)).firstMatch
+    }
+
     /// Launches an isolated store seeded with a named synthetic fixture (see TestFixtures.swift).
     @MainActor
     /// `animations: false` skips UIKit animations to keep long flows fast (#122).

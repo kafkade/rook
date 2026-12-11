@@ -18,6 +18,9 @@ pub enum RookError {
     Storage { message: String },
     #[error("{message}")]
     ExistingStore { message: String },
+    /// The record changed or was removed since an edit began (ADR 0015).
+    #[error("{message}")]
+    Conflict { message: String },
 }
 
 impl From<DataError> for RookError {
@@ -27,6 +30,7 @@ impl From<DataError> for RookError {
             DataError::Crypto | DataError::Backup(_) => Self::Backup { message },
             DataError::Sql(_) | DataError::Io(_) => Self::Storage { message },
             DataError::ExistingStore(_) => Self::ExistingStore { message },
+            DataError::Conflict(_) => Self::Conflict { message },
             _ => Self::Operation { message },
         }
     }
@@ -515,6 +519,8 @@ pub struct Workout {
     pub completed_sets: u32,
     /// Working volume: completed sets other than warm-ups.
     pub volume_kg: f64,
+    /// When a saved history edit last changed this finished workout.
+    pub edited_ms: Option<i64>,
 }
 
 #[derive(uniffi::Record)]
@@ -598,6 +604,7 @@ impl Workout {
             rest_set_id: value.rest_set_id,
             manual_rest_seconds,
             pauses: value.pauses.into_iter().map(Into::into).collect(),
+            edited_ms: value.edited_ms,
             completed_sets,
             volume_kg,
             note: value.note,
@@ -703,6 +710,123 @@ fn snapshot(database: &Database) -> Result<Snapshot, RookError> {
         history,
         active,
     })
+}
+
+fn invalid(error: core::ValidationError) -> RookError {
+    DataError::from(error).into()
+}
+
+/// An in-memory edit of a completed workout (ADR 0015). It holds no database
+/// handle; operations validate and return the edited workout, and a failed
+/// operation leaves it unchanged. Save it with [`RookEngine::save_history_edit`].
+#[derive(uniffi::Object)]
+pub struct HistoryEdit {
+    edit: Mutex<core::HistoryEdit>,
+}
+
+impl HistoryEdit {
+    fn with_edit<T>(
+        &self,
+        operation: impl FnOnce(&mut core::HistoryEdit) -> Result<T, core::ValidationError>,
+    ) -> Result<T, RookError> {
+        let mut edit = self.edit.lock().map_err(|_| RookError::Operation {
+            message: "The edit failed. Close the editor and try again.".into(),
+        })?;
+        operation(&mut edit).map_err(invalid)
+    }
+
+    fn changed(
+        &self,
+        operation: impl FnOnce(&mut core::HistoryEdit) -> Result<(), core::ValidationError>,
+    ) -> Result<Workout, RookError> {
+        self.with_edit(|edit| {
+            operation(edit)?;
+            Ok(Workout::resolve(edit.workout().clone(), None))
+        })
+    }
+}
+
+#[uniffi::export]
+impl HistoryEdit {
+    pub fn workout(&self) -> Result<Workout, RookError> {
+        self.with_edit(|edit| Ok(Workout::resolve(edit.workout().clone(), None)))
+    }
+
+    pub fn is_changed(&self) -> Result<bool, RookError> {
+        self.with_edit(|edit| Ok(edit.is_changed()))
+    }
+
+    pub fn update_set(&self, set_id: String, patch: SetPatch) -> Result<Workout, RookError> {
+        self.changed(|edit| edit.update_set(&set_id, patch.into()))
+    }
+
+    pub fn set_kind(&self, set_id: String, kind: SetKind) -> Result<Workout, RookError> {
+        self.changed(|edit| edit.set_kind(&set_id, kind.into()))
+    }
+
+    pub fn set_effort(&self, set_id: String, effort: Option<Effort>) -> Result<Workout, RookError> {
+        self.changed(|edit| edit.set_effort(&set_id, effort.map(Into::into)))
+    }
+
+    pub fn set_note(&self, set_id: String, note: Option<String>) -> Result<Workout, RookError> {
+        self.changed(|edit| edit.set_note(&set_id, note))
+    }
+
+    pub fn set_exercise_note(
+        &self,
+        workout_exercise_id: String,
+        note: Option<String>,
+    ) -> Result<Workout, RookError> {
+        self.changed(|edit| edit.set_exercise_note(&workout_exercise_id, note))
+    }
+
+    pub fn set_workout_note(&self, note: Option<String>) -> Result<Workout, RookError> {
+        self.changed(|edit| edit.set_workout_note(note))
+    }
+
+    /// Replaces start, finish, and paused intervals; every pause must be closed.
+    pub fn set_timing(
+        &self,
+        started_ms: i64,
+        finished_ms: i64,
+        pauses: Vec<Pause>,
+    ) -> Result<Workout, RookError> {
+        self.changed(|edit| {
+            edit.set_timing(
+                started_ms,
+                finished_ms,
+                pauses.into_iter().map(Into::into).collect(),
+            )
+        })
+    }
+
+    pub fn add_set(&self, workout_exercise_id: String) -> Result<Workout, RookError> {
+        self.changed(|edit| edit.add_set(&workout_exercise_id))
+    }
+
+    pub fn remove_set(&self, set_id: String) -> Result<Workout, RookError> {
+        self.changed(|edit| edit.remove_set(&set_id))
+    }
+
+    pub fn add_exercise(&self, exercise_id: String) -> Result<Workout, RookError> {
+        self.changed(|edit| edit.add_exercise(&exercise_id).map(|_| ()))
+    }
+
+    pub fn remove_exercise(&self, workout_exercise_id: String) -> Result<Workout, RookError> {
+        self.changed(|edit| edit.remove_exercise(&workout_exercise_id))
+    }
+
+    pub fn move_exercise(
+        &self,
+        workout_exercise_id: String,
+        to_index: u32,
+    ) -> Result<Workout, RookError> {
+        self.changed(|edit| edit.move_exercise(&workout_exercise_id, to_index as usize))
+    }
+
+    pub fn move_set(&self, set_id: String, to_index: u32) -> Result<Workout, RookError> {
+        self.changed(|edit| edit.move_set(&set_id, to_index as usize))
+    }
 }
 
 #[derive(uniffi::Object)]
@@ -1068,6 +1192,27 @@ impl RookEngine {
     pub fn discard_workout(&self) -> Result<Snapshot, RookError> {
         self.with_database(|database| {
             database.discard_workout()?;
+            snapshot(database)
+        })
+    }
+
+    /// Starts editing a completed workout; writes nothing.
+    pub fn begin_history_edit(&self, workout_id: String) -> Result<Arc<HistoryEdit>, RookError> {
+        self.with_database(|database| {
+            Ok(Arc::new(HistoryEdit {
+                edit: Mutex::new(database.begin_history_edit(&workout_id)?),
+            }))
+        })
+    }
+
+    /// Saves an edit if the stored workout is unchanged since it began;
+    /// otherwise fails with `Conflict` and changes nothing.
+    pub fn save_history_edit(&self, edit: Arc<HistoryEdit>) -> Result<Snapshot, RookError> {
+        let edit = edit.edit.lock().map_err(|_| RookError::Operation {
+            message: "The edit failed. Close the editor and try again.".into(),
+        })?;
+        self.with_database(|database| {
+            database.save_history_edit(&edit)?;
             snapshot(database)
         })
     }

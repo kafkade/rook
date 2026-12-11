@@ -51,6 +51,10 @@ must remain independent of later routine edits.
   closed-store recovery until the replacement reopens.
 - Report cleanup/rest-alert warnings separately from verified data restoration;
   stale edits cannot target replacement records.
+- Completed workouts can be corrected from History (values, units, set types,
+  effort, notes, timing, sets, and exercises) and are marked with the date of
+  the last edit; previous values aren't kept. Deleting a workout asks for
+  confirmation. Routine edits never change history.
 - No silent plaintext or new-key fallback on storage errors.
 - A native macOS review and planning app is planned for 1.0 (ADR 0013).
 - A bundled starter exercise library with search and muscle/equipment

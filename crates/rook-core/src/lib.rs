@@ -4,11 +4,13 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
+mod history;
 mod library;
 mod live;
 mod manage;
 mod measure;
 mod session;
+pub use history::*;
 pub use library::*;
 pub use manage::*;
 pub use measure::*;
@@ -18,7 +20,7 @@ pub const MAX_EXERCISES: usize = 50;
 pub const MAX_SETS: u32 = 100;
 pub const MAX_REST_SECONDS: u32 = 3_600;
 pub const KG_PER_POUND: f64 = 0.453_592_37;
-pub const ARCHIVE_VERSION: u32 = 7;
+pub const ARCHIVE_VERSION: u32 = 8;
 /// Rest for an exercise added mid-workout that was never performed before.
 pub const DEFAULT_REST_SECONDS: u32 = 90;
 pub const MAX_SET_NOTE_CHARS: usize = 500;
@@ -459,6 +461,10 @@ pub struct Workout {
     pub exercises: Vec<WorkoutExercise>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// When a history edit last changed this finished workout (ADR 0015);
+    /// set only by a saved edit and absent when never edited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -745,6 +751,7 @@ impl Workout {
             rest_start_ms: None,
             rest_set_id: None,
             pauses: Vec::new(),
+            edited_ms: None,
             exercises,
             note: None,
         })
@@ -791,6 +798,10 @@ impl Workout {
         require(
             self.rest_end_ms.is_none_or(|time| time >= self.started_ms),
             "Invalid rest deadline.",
+        )?;
+        require(
+            self.edited_ms.is_none() || self.finished_ms.is_some(),
+            "Only a finished workout can be marked as edited.",
         )?;
         // An active workout may be empty while exercises are added; a finished
         // one has a completed set and therefore an exercise.
@@ -1043,6 +1054,7 @@ pub fn migrate_v1(old: v1::Archive) -> Result<Archive, ValidationError> {
                 rest_start_ms: None,
                 rest_set_id: None,
                 pauses: Vec::new(),
+                edited_ms: None,
                 exercises: workout
                     .exercises
                     .into_iter()
@@ -1157,6 +1169,7 @@ mod tests {
             rest_start_ms: None,
             rest_set_id: None,
             pauses: Vec::new(),
+            edited_ms: None,
             exercises: vec![WorkoutExercise {
                 id: new_id(),
                 template_id: new_id(),

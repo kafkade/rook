@@ -4,6 +4,20 @@ import RookKit
 import SwiftUI
 import UserNotifications
 
+/// An in-memory edit of a completed workout and the store session it belongs to.
+struct OpenHistoryEdit: Identifiable {
+    let edit: HistoryEdit
+    let epoch: UInt64
+    let workout: Workout
+    var id: String { workout.id }
+}
+
+enum HistorySaveResult: Equatable {
+    case saved
+    case conflict(String)
+    case failed
+}
+
 struct RookIssue: Identifiable {
     let id = UUID()
     let title: String
@@ -403,6 +417,40 @@ final class RookModel: ObservableObject {
     /// Creates a user exercise and returns its ID once the new snapshot is applied.
     func createExercise(_ input: ExerciseInput) async -> String? {
         await performUpdate(.createExercise(input))?.createdExerciseId
+    }
+
+    /// Opens an in-memory edit of a completed workout, bound to this store session.
+    func beginHistoryEdit(_ workoutId: String) async -> OpenHistoryEdit? {
+        guard !busy, !privacyCover, !restoring, !recoveryUncertain else { return nil }
+        let epoch = sessionEpoch
+        do {
+            let (edit, workout) = try await repository.beginHistoryEdit(workoutId: workoutId, expectedEpoch: epoch)
+            return OpenHistoryEdit(edit: edit, epoch: epoch, workout: workout)
+        } catch {
+            report(error)
+            return nil
+        }
+    }
+
+    /// Applies one change to an open edit and returns the edited workout.
+    func editHistory(_ open: OpenHistoryEdit, _ operation: HistoryEditOperation) async throws -> Workout {
+        try await repository.editHistory(open.edit, operation)
+    }
+
+    /// Saves an open edit. A conflict means the workout changed or was removed
+    /// (including by a restore) since editing began; nothing was saved.
+    func saveHistoryEdit(_ open: OpenHistoryEdit) async -> HistorySaveResult {
+        let changed = String(localized: "This workout changed or was removed since you started editing. Your changes weren't saved.")
+        guard open.epoch == sessionEpoch else { return .conflict(changed) }
+        var result = HistorySaveResult.failed
+        let update = await performUpdate(.saveHistoryEdit(open.edit)) { [weak self] error in
+            switch error {
+            case RookError.Conflict(let message): result = .conflict(message)
+            case StorageFailure.stale: result = .conflict(changed)
+            default: self?.report(error)
+            }
+        }
+        return update == nil ? result : .saved
     }
 
     func mergePreview(sources: [String], target: String) async throws -> PreviewedMerge {

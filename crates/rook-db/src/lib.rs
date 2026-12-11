@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use age::secrecy::SecretString;
 use rook_core::{
-    ARCHIVE_VERSION, Archive, Effort, Exercise, ExerciseDraft, ExerciseInput,
+    ARCHIVE_VERSION, Archive, Effort, Exercise, ExerciseDraft, ExerciseInput, HistoryEdit,
     MAX_EXERCISE_NOTE_CHARS, MAX_SET_NOTE_CHARS, MAX_SETS, MAX_WORKOUT_NOTE_CHARS, MergePreview,
     PreferencesPatch, Routine, SetKind, SetPatch, Settings, ValidationError, Workout, WorkoutSet,
     apply_patch, catalog, clean_note, copy_values, create_user_exercise, edit_user_exercise,
@@ -23,12 +23,14 @@ pub const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
 /// exercise IDs; schema 5 records may carry set kinds, effort, and notes;
 /// schema 6 records carry measures and entered units; schema 7 workouts may
 /// have no routine and an active workout may have no exercises; schema 8
-/// workouts may carry pauses and rest starts, and settings rest preferences.
+/// workouts may carry pauses and rest starts, and settings rest preferences;
+/// schema 9 finished workouts may carry a history edit mark (ADR 0015).
 /// Older binaries refuse them as newer instead of failing validation.
-pub const SCHEMA_VERSION: u32 = 8;
+pub const SCHEMA_VERSION: u32 = 9;
 const EXERCISE_CATALOG_SCHEMA: u32 = 3;
 const ENTERED_UNITS_SCHEMA: u32 = 6;
 const OPTIONAL_ROUTINES_SCHEMA: u32 = 7;
+const PAUSES_SCHEMA: u32 = 8;
 
 /// Wall-clock milliseconds since the Unix epoch, negative for pre-epoch clocks.
 fn now_ms() -> i64 {
@@ -56,6 +58,9 @@ pub enum DataError {
     Backup(String),
     #[error("{0}")]
     ExistingStore(String),
+    /// The stored record changed or was removed since an edit began.
+    #[error("{0}")]
+    Conflict(String),
 }
 
 pub struct Database {
@@ -179,6 +184,12 @@ impl Database {
             .connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if schema == OPTIONAL_ROUTINES_SCHEMA {
+            database.bump_schema(PAUSES_SCHEMA, before_migration_commit.take())?;
+        }
+        let schema: u32 = database
+            .connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if schema == PAUSES_SCHEMA {
             database.bump_schema(SCHEMA_VERSION, before_migration_commit.take())?;
         }
         database.restore_receipt()?;
@@ -217,9 +228,10 @@ impl Database {
         Ok(())
     }
 
-    /// Schemas 6 to 7 and 7 to 8: records are unchanged; the version marks
-    /// stores that may hold workouts without a routine (7) or pauses and rest
-    /// preferences (8), so older binaries refuse them.
+    /// Schemas 6 to 7, 7 to 8, and 8 to 9: records are unchanged; the version
+    /// marks stores that may hold workouts without a routine (7), pauses and
+    /// rest preferences (8), or history edit marks (9), so older binaries
+    /// refuse them.
     fn bump_schema(
         &mut self,
         version: u32,
@@ -839,6 +851,81 @@ impl Database {
         Ok(())
     }
 
+    /// Starts editing the finished workout `id`; writes nothing (ADR 0015).
+    pub fn begin_history_edit(&self, id: &str) -> Result<HistoryEdit, DataError> {
+        validate_id(id)?;
+        Ok(HistoryEdit::begin(&self.archive()?, id)?)
+    }
+
+    /// Replaces the edited workout in one transaction if the stored workout
+    /// still equals the edit's base, and marks it edited now.
+    pub fn save_history_edit(&mut self, edit: &HistoryEdit) -> Result<(), DataError> {
+        self.save_history_edit_observed(edit, now_ms(), |_| {})
+    }
+
+    fn save_history_edit_observed(
+        &mut self,
+        edit: &HistoryEdit,
+        now: i64,
+        mut boundary: impl FnMut(bool),
+    ) -> Result<(), DataError> {
+        let base = edit.base();
+        let mut workout = edit.workout().clone();
+        if workout.finished_ms.is_some_and(|finished| finished > now) {
+            return Err(DataError::State(
+                "The finish time can't be in the future.".into(),
+            ));
+        }
+        workout.edited_ms = Some(now);
+        workout.validate()?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let stored: Option<String> = transaction
+            .query_row(
+                "SELECT body FROM workouts WHERE id = ?1 AND finished_ms IS NOT NULL",
+                [&base.id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let unchanged = match stored {
+            Some(body) => serde_json::from_str::<Workout>(&body)? == *base,
+            None => false,
+        };
+        if !unchanged {
+            return Err(DataError::Conflict(
+                "This workout changed or was removed since you started editing. Your changes weren't saved."
+                    .into(),
+            ));
+        }
+        let catalog = catalog(&read_bodies::<Exercise>(
+            &transaction,
+            "SELECT body FROM exercises",
+        )?)?;
+        if workout.exercises.iter().any(|row| {
+            !catalog
+                .iter()
+                .any(|exercise| exercise.id == row.exercise_id)
+        }) {
+            return Err(DataError::Conflict(
+                "An exercise in this workout no longer exists. Your changes weren't saved.".into(),
+            ));
+        }
+        transaction.execute(
+            "UPDATE workouts SET started_ms = ?2, finished_ms = ?3, body = ?4 WHERE id = ?1",
+            params![
+                workout.id,
+                workout.started_ms,
+                workout.finished_ms,
+                serde_json::to_string(&workout)?
+            ],
+        )?;
+        boundary(false);
+        transaction.commit()?;
+        boundary(true);
+        Ok(())
+    }
+
     /// Changes only the preferences set in `patch`, keeping the others and
     /// remembered rests as stored.
     pub fn update_preferences(&mut self, patch: PreferencesPatch) -> Result<(), DataError> {
@@ -1063,15 +1150,16 @@ pub fn parse_archive(plaintext: &[u8]) -> Result<Archive, DataError> {
         // Versions 3–5 add bundled references, optional set fields, measures,
         // and entered units; older versions read with weight × reps sets entered
         // in the archive's unit setting (ADR 0005). Version 6 adds workouts
-        // without a routine and version 7 pauses, rest starts, and rest
-        // preferences; version 5 and 6 records read unchanged.
+        // without a routine, version 7 pauses, rest starts, and rest
+        // preferences, and version 8 history edit marks (ADR 0015); version 5–7
+        // records read unchanged.
         2..=4 => {
             let mut archive: Archive = serde_json::from_slice(plaintext).map_err(|_| invalid())?;
             archive.version = ARCHIVE_VERSION;
             fill_entered_units(&mut archive);
             archive
         }
-        5 | 6 => {
+        5..=7 => {
             let mut archive: Archive = serde_json::from_slice(plaintext).map_err(|_| invalid())?;
             archive.version = ARCHIVE_VERSION;
             archive
@@ -2555,6 +2643,145 @@ mod recovery_tests {
             assert_eq!(
                 reopened.restore_receipt().expect("receipt").as_deref(),
                 if committed { Some(RECEIPT) } else { None }
+            );
+        }
+    }
+
+    /// A store with a finished synthetic workout and no active one.
+    fn finished_fixture(path: &Path, label: &str) -> (Database, String) {
+        let mut store = fixture(path, label);
+        let id = store.archive().expect("archive").workouts[0].exercises[0].sets[0]
+            .id
+            .clone();
+        store.set_completed(&id, true).expect("complete");
+        store.finish_workout().expect("finish");
+        let workout = store.archive().expect("archive").workouts[0].id.clone();
+        (store, workout)
+    }
+
+    fn raw_schema(path: &Path) -> u32 {
+        let connection = Connection::open(path).expect("raw open");
+        let hex: String = KEY.iter().map(|byte| format!("{byte:02x}")).collect();
+        connection
+            .pragma_update(None, "key", format!("x'{hex}'"))
+            .expect("key");
+        schema_version(&connection)
+    }
+
+    #[test]
+    fn schema_eight_stores_and_version_seven_archives_read_unchanged_and_mark_schema_nine() {
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("schema8.sqlite");
+        let (store, _) = finished_fixture(&path, "Synthetic schema eight");
+        let expected = store.archive().expect("archive");
+        let bodies: Vec<String> = read_bodies(&store.connection, "SELECT body FROM workouts")
+            .map(|workouts: Vec<serde_json::Value>| {
+                workouts.iter().map(ToString::to_string).collect()
+            })
+            .expect("bodies");
+        store
+            .connection
+            .pragma_update(None, "user_version", PAUSES_SCHEMA)
+            .expect("schema 8");
+        store.close().map_err(|(_, e)| e).expect("close");
+
+        // An interruption before the bump commits leaves schema 8.
+        let interrupted = std::panic::catch_unwind(|| {
+            Database::open_with_mode(&path, KEY.to_vec(), false, || panic!("interrupted"))
+        });
+        assert!(interrupted.is_err());
+        assert_eq!(raw_schema(&path), PAUSES_SCHEMA);
+
+        let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
+        assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
+        assert_eq!(upgraded.archive().expect("archive"), expected);
+        let after: Vec<String> = read_bodies(&upgraded.connection, "SELECT body FROM workouts")
+            .map(|workouts: Vec<serde_json::Value>| {
+                workouts.iter().map(ToString::to_string).collect()
+            })
+            .expect("bodies");
+        assert_eq!(after, bodies, "the version bump rewrites no records");
+
+        let mut json = serde_json::to_value(&expected).expect("json");
+        for version in [5, 6, 7] {
+            json["version"] = version.into();
+            assert_eq!(
+                parse_archive(&serde_json::to_vec(&json).expect("older")).expect("parse"),
+                expected,
+                "version {version} reads unchanged"
+            );
+        }
+    }
+
+    #[test]
+    fn history_save_worker() {
+        let Ok(root) = std::env::var("ROOK_DB_TEST_SAVE_ROOT") else {
+            return;
+        };
+        let root = Path::new(&root);
+        let committed = std::env::var("ROOK_DB_TEST_COMMITTED").expect("boundary") == "true";
+        let workout = std::fs::read_to_string(root.join("workout")).expect("id");
+        let mut database =
+            Database::open_existing(&root.join("target.sqlite"), KEY.to_vec()).expect("open");
+        let mut edit = database.begin_history_edit(&workout).expect("begin");
+        let set = edit.workout().exercises[0].sets[0].id.clone();
+        edit.set_kind(&set, SetKind::Drop).expect("edit");
+        let now = edit.workout().finished_ms.expect("finished") + 1_000;
+        database
+            .save_history_edit_observed(&edit, now, |after_commit| {
+                if after_commit == committed {
+                    std::fs::write(root.join("boundary"), b"ready").expect("boundary");
+                    loop {
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                }
+            })
+            .expect("save");
+    }
+
+    #[test]
+    fn process_termination_leaves_a_history_edit_saved_entirely_or_not_at_all() {
+        for committed in [false, true] {
+            let directory = TempDir::new().expect("fixture");
+            let path = directory.path().join("target.sqlite");
+            let (store, workout) = finished_fixture(&path, "Synthetic edit");
+            let original = store.archive().expect("archive");
+            let mut expected = original.clone();
+            let edited = &mut expected.workouts[0];
+            edited.exercises[0].sets[0].kind = SetKind::Drop;
+            edited.edited_ms = Some(edited.finished_ms.expect("finished") + 1_000);
+            store.close().map_err(|(_, e)| e).expect("close");
+            std::fs::write(directory.path().join("workout"), &workout).expect("id");
+            let mut child = Command::new(std::env::current_exe().expect("test executable"))
+                .args([
+                    "--exact",
+                    "recovery_tests::history_save_worker",
+                    "--nocapture",
+                ])
+                .env("ROOK_DB_TEST_SAVE_ROOT", directory.path())
+                .env("ROOK_DB_TEST_COMMITTED", committed.to_string())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("worker");
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !directory.path().join("boundary").exists() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            child.kill().expect("terminate specific worker");
+            child.wait().expect("reap");
+            assert!(
+                directory.path().join("boundary").exists(),
+                "worker did not reach boundary"
+            );
+            let reopened = Database::open_existing(&path, KEY.to_vec()).expect("reopen");
+            assert_eq!(
+                reopened.archive().expect("archive"),
+                if committed {
+                    expected.clone()
+                } else {
+                    original
+                }
             );
         }
     }

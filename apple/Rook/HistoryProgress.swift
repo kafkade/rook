@@ -43,7 +43,7 @@ struct HistoryView: View {
                 if let workout = deleting { Task { _ = await model.perform(.deleteWorkout(workout.id)) } }
                 deleting = nil
             }
-        } message: { Text("This removes the completed session from this device. Your routines remain.") }
+        } message: { Text("This removes the completed session from this device. Your routines remain. Backups you made earlier still include it.") }
     }
 }
 
@@ -52,26 +52,34 @@ struct WorkoutHistoryDetail: View {
     let workout: Workout
     @State private var saving: RoutineFromWorkout?
     @State private var savedRoutine: String?
+    @State private var editing: OpenHistoryEdit?
+
+    /// The workout as currently stored, so a saved edit shows right away.
+    private var shown: Workout { model.snapshot?.history.first { $0.id == workout.id } ?? workout }
 
     var body: some View {
         List {
             Section {
-                LabeledContent("Started", value: RookNumber.date(workout.startedMs).formatted(date: .abbreviated, time: .shortened))
-                if let end = workout.finishedMs {
-                    LabeledContent("Duration", value: RookNumber.clock(workout.activeSeconds(at: RookNumber.date(end))))
-                    if workout.pausedSeconds >= 1 {
-                        LabeledContent("Paused", value: RookNumber.clock(workout.pausedSeconds))
+                LabeledContent("Started", value: RookNumber.date(shown.startedMs).formatted(date: .abbreviated, time: .shortened))
+                if let end = shown.finishedMs {
+                    LabeledContent("Duration", value: RookNumber.clock(shown.activeSeconds(at: RookNumber.date(end))))
+                    if shown.pausedSeconds >= 1 {
+                        LabeledContent("Paused", value: RookNumber.clock(shown.pausedSeconds))
                     }
                 }
-                LabeledContent("Completed sets", value: String(workout.completedSets))
-                LabeledContent("Working volume", value: "\(RookNumber.weight(workout.volumeKg, unit: model.unit)) \(model.unitLabel)")
-                if let note = workout.note {
+                if let edited = shown.editedMs {
+                    LabeledContent("Edited", value: RookNumber.date(edited).formatted(date: .abbreviated, time: .shortened))
+                        .accessibilityIdentifier("history-edited")
+                }
+                LabeledContent("Completed sets", value: String(shown.completedSets))
+                LabeledContent("Working volume", value: "\(RookNumber.weight(shown.volumeKg, unit: model.unit)) \(model.unitLabel)")
+                if let note = shown.note {
                     Label(note, systemImage: "note.text").font(.footnote).foregroundStyle(RookColor.secondary)
                 }
             } footer: {
                 Text("Working volume counts weight × reps sets and leaves out warm-ups.")
             }.listRowBackground(RookColor.surface)
-            ForEach(workout.exercises, id: \.id) { exercise in
+            ForEach(shown.exercises, id: \.id) { exercise in
                 Section(exercise.name) {
                     if let note = exercise.note {
                         Label(note, systemImage: "note.text").font(.footnote).foregroundStyle(RookColor.secondary)
@@ -98,19 +106,29 @@ struct WorkoutHistoryDetail: View {
                 }.listRowBackground(RookColor.surface)
             }
             Section {
-                Text("This is the record as it was saved. Later routine changes do not rewrite it.")
+                Text("Later routine changes don't rewrite this record. Edits you save here are marked Edited.")
                     .font(.footnote).foregroundStyle(RookColor.secondary)
             }.listRowBackground(Color.clear)
         }
-        .rookList().navigationTitle(workout.routineName).navigationBarTitleDisplayMode(.inline)
+        .rookList().navigationTitle(shown.routineName).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
+                Button("Edit", systemImage: "pencil") {
+                    Task { editing = await model.beginHistoryEdit(shown.id) }
+                }
+                .disabled(model.busy)
+                .accessibilityIdentifier("edit-history-workout")
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Button("Save as routine", systemImage: "square.stack") {
-                    saving = RoutineFromWorkout(workout: workout)
+                    saving = RoutineFromWorkout(workout: shown)
                 }
                 .disabled(model.busy)
                 .accessibilityIdentifier("save-as-routine")
             }
+        }
+        .sheet(item: $editing) { open in
+            HistoryEditor(open: open).rookPrivacyCover()
         }
         .sheet(item: $saving, onDismiss: {
             if let name = savedRoutine { model.routineSaved(name) }
