@@ -79,7 +79,8 @@
   or discarded, Progress and later workouts use the corrected values, and the
   workout shows when it was last edited. Deleting a workout still asks first
   and now notes that earlier backups keep it. Backups are now archive version
-  8; older backups still restore.
+  8; older backups still restore. Section headings and notes in a workout's
+  details are higher contrast.
 
 ### Changed
 

@@ -78,9 +78,10 @@ struct WorkoutHistoryDetail: View {
                 }
             } footer: {
                 Text("Working volume counts weight × reps sets and leaves out warm-ups.")
+                    .foregroundStyle(RookColor.secondary)
             }.listRowBackground(RookColor.surface)
             ForEach(shown.exercises, id: \.id) { exercise in
-                Section(exercise.name) {
+                Section {
                     if let note = exercise.note {
                         Label(note, systemImage: "note.text").font(.footnote).foregroundStyle(RookColor.secondary)
                     }
@@ -103,7 +104,10 @@ struct WorkoutHistoryDetail: View {
                         }
                         .accessibilityElement(children: .combine)
                     }
-                }.listRowBackground(RookColor.surface)
+                } header: {
+                    Text(exercise.name).foregroundStyle(RookColor.secondary)
+                }
+                .listRowBackground(RookColor.surface)
             }
             Section {
                 Text("Later routine changes don't rewrite this record. Edits you save here are marked Edited.")

@@ -100,6 +100,16 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(ROOK_BUNDLE_ID).uitests
         GENERATE_INFOPLIST_FILE: YES
+  RookAccessibilityUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [RookAccessibilityUITests]
+    dependencies:
+      - target: Rook
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(ROOK_BUNDLE_ID).a11ytests
+        GENERATE_INFOPLIST_FILE: YES
   RookRecoveryTests:
     type: bundle.unit-test
     platform: iOS
@@ -120,6 +130,14 @@ schemes:
         Rook: all
     test:
       targets: [RookUITests, RookRecoveryTests]
+  # Local accessibility audit (scripts/check-accessibility.sh); not part of the
+  # Rook scheme's required CI tests.
+  RookAccessibility:
+    build:
+      targets:
+        Rook: all
+    test:
+      targets: [RookAccessibilityUITests]
   RookMac:
     build:
       targets:

@@ -105,7 +105,7 @@ Frontmatter percentages preserve the UIColor RGB fractions in `apple/Rook/Theme.
 
 - **Navy/slate canvas — `canvas-light` / `canvas-dark`:** root, list background with hidden default scroll background, and privacy cover.
 - **Raised list surface — `surface-light` / `surface-dark`:** routine, workout, history, and form rows. Transparent narrative rows expose the canvas.
-- **Secondary slate text — `secondary-light` / `secondary-dark`:** elapsed/count metadata, previous values, explanations, and the active-workout exercise footer. That footer explicitly uses `RookColor.secondary`.
+- **Secondary slate text — `secondary-light` / `secondary-dark`:** elapsed/count metadata, previous values, explanations, the active-workout exercise footer, and the section headers and footers of the workout detail and history editor. These explicitly use `RookColor.secondary`: the system's default header and footer gray measures about 3.3:1 on the canvas, below 4.5:1 (accessibility audit, 2026-12-11).
 - **Incomplete track — `track-light` / `track-dark`:** incomplete completion-button tint. It is not an extracted specification for the system ProgressView track.
 - **System primary and status:** ordinary primary text and incomplete-marker foreground remain SwiftUI `Color.primary`; native destructive roles and the chart's `.red` error text remain system-managed. No fixed RGB substitute is defined.
 

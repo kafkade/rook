@@ -156,6 +156,24 @@ RookKit's macOS 14 floor. It selects exactly one available simulator before doin
 `SIMULATOR_UDID` may select an already available iPhone on another runtime.
 CI still asserts its pinned Xcode version.
 
+Two local checks are not part of CI:
+
+```sh
+bash scripts/check-accessibility.sh               # accessibility audit
+bash scripts/run-fixture.sh history-correction    # manual checks on a fixture
+```
+
+`check-accessibility.sh` runs the `RookAccessibility` scheme, a separate UI test
+target modeled on toku's audit. It runs Xcode's accessibility audit
+(`performAccessibilityAudit`: descriptions, contrast, hit regions, clipping,
+Dynamic Type, traits) on the History, workout detail, history editor, and
+delete/discard confirmation screens, at the default and the largest
+accessibility text size. It measures contrast from each element's own pixels.
+System-drawn issues are allowed one at a time in `isSystemIssue`, each with its
+reason, and listed in the result bundle. `run-fixture.sh` launches a Debug build
+in the Simulator with a `ROOK_FIXTURE` store for manual criteria such as a
+spec's timing. Both honor `SIMULATOR_UDID`.
+
 The Rook scheme now includes `RookRecoveryTests` as well as `RookUITests`.
 Recovery fixtures and DEBUG-only pause controls require an isolated test UUID;
 production builds do not honor those controls. UI tests terminate/relaunch at

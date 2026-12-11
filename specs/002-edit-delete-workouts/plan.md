@@ -135,6 +135,7 @@ Covering checks before review: `bash scripts/check-rust.sh`, `SIMULATOR_UDID=<ud
 | SC-006 | Covered by FR-009 checks | Passed | FR-009 evidence |
 | Migration | `rook-db`: schema 8 store opens as 9 with records unchanged; interrupted bump leaves 8; archives 5–7 parse; 9-only store refused by an 8 build's rule | Passed | `schema_eight_stores_and_version_seven_archives_read_unchanged_and_mark_schema_nine`; existing newer-version refusal tests |
 | Bindings | `EngineTests.swift`: begin, edit, save, conflict through real bindings | Passed | `swift test --filter EngineTests` (3 passed) |
+| Accessibility (N-08) | `bash scripts/check-accessibility.sh`: Xcode accessibility audit of History, workout detail, editor, and delete/discard confirmations at default and largest text size | Passed | Two runs 2026-12-11 (sim iOS 26.5); allowed issues listed in the result bundle; local check, not a CI gate |
 
 New UI test identities are added to `REQUIRED_NATIVE_TESTS` in `scripts/ci-policy.py`.
 
@@ -152,6 +153,7 @@ Suggested delivery: two PRs. (1) Rust core, store, archive, FFI, and Swift trans
 
 ## Revisions
 
+- 2026-12-11 (maintainer-requested addition): a local accessibility audit (`apple/RookAccessibilityUITests`, scheme `RookAccessibility`, `scripts/check-accessibility.sh`) modeled on toku's. Its first run found section headers and footers at about 3.3:1 contrast; they now use the approved `RookColor.secondary` token (DESIGN.md).
 - 2026-12-11 (implementation note, no design change): the editor binds typed set values directly and applies draft changes one at a time, after a UI test caught Save storing an intermediate keystroke (10 kg instead of 100 kg) when typed text reached the editor through `onChange`.
 - 2026-12-11 (R7, accepted): FR-014's "only workouts started afterwards see corrected previous performance" applies to values filled into sets. The active workout's stored values never change from a history edit; its "previous" hints are recomputed from history and show corrected values immediately.
 
