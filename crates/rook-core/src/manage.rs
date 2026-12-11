@@ -522,6 +522,7 @@ mod tests {
             rest_start_ms: None,
             rest_set_id: None,
             pauses: Vec::new(),
+            edited_ms: None,
             exercises,
             note: None,
         };

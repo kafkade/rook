@@ -145,6 +145,7 @@ Recovery insights, optional end-to-end encrypted sync, web viewer, and sharing.
 | [0012](adr/0012-permanent-bundle-identifier.md) | Permanent bundle identifier |
 | [0013](adr/0013-native-macos-app.md) | Native macOS review and planning app |
 | [0014](adr/0014-brand-blue-interaction-tint.md) | Brand-blue interaction tint |
+| [0015](adr/0015-edit-completed-workouts-by-validated-replacement.md) | Edit completed workouts by validated replacement |
 
 ## Deliberately excluded
 

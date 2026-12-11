@@ -149,6 +149,44 @@ enum EngineCommand: Sendable {
     case updateExercise(String, ExerciseInput)
     case setExerciseArchived(String, Bool)
     case mergeExercises([String], String, String)
+    case saveHistoryEdit(HistoryEdit)
+}
+
+/// One change to a completed workout's in-memory edit (ADR 0015). Rust
+/// validates it and returns the edited workout; nothing is stored until save.
+enum HistoryEditOperation: Sendable {
+    case updateSet(String, SetPatch)
+    case setKind(String, SetKind)
+    case setEffort(String, Effort?)
+    case setNote(String, String?)
+    case exerciseNote(String, String?)
+    case workoutNote(String?)
+    case timing(started: Int64, finished: Int64, pauses: [Pause])
+    case addSet(String)
+    case removeSet(String)
+    case addExercise(String)
+    case removeExercise(String)
+    case moveExercise(String, UInt32)
+    case moveSet(String, UInt32)
+
+    func apply(to edit: HistoryEdit) throws -> Workout {
+        switch self {
+        case .updateSet(let id, let patch): try edit.updateSet(setId: id, patch: patch)
+        case .setKind(let id, let kind): try edit.setKind(setId: id, kind: kind)
+        case .setEffort(let id, let effort): try edit.setEffort(setId: id, effort: effort)
+        case .setNote(let id, let note): try edit.setNote(setId: id, note: note)
+        case .exerciseNote(let id, let note): try edit.setExerciseNote(workoutExerciseId: id, note: note)
+        case .workoutNote(let note): try edit.setWorkoutNote(note: note)
+        case .timing(let started, let finished, let pauses):
+            try edit.setTiming(startedMs: started, finishedMs: finished, pauses: pauses)
+        case .addSet(let id): try edit.addSet(workoutExerciseId: id)
+        case .removeSet(let id): try edit.removeSet(setId: id)
+        case .addExercise(let id): try edit.addExercise(exerciseId: id)
+        case .removeExercise(let id): try edit.removeExercise(workoutExerciseId: id)
+        case .moveExercise(let id, let index): try edit.moveExercise(workoutExerciseId: id, toIndex: index)
+        case .moveSet(let id, let index): try edit.moveSet(setId: id, toIndex: index)
+        }
+    }
 }
 
 struct StoreUpdate: Sendable {
@@ -453,6 +491,7 @@ actor RookRepository {
             snapshot = try engine.setExerciseArchived(id: id, archived: archived)
         case .mergeExercises(let sources, let target, let fingerprint):
             snapshot = try engine.mergeExercises(sourceIds: sources, targetId: target, fingerprint: fingerprint)
+        case .saveHistoryEdit(let edit): snapshot = try engine.saveHistoryEdit(edit: edit)
         }
         var result = update(snapshot)
         result.createdExerciseId = createdExerciseId
@@ -466,6 +505,22 @@ actor RookRepository {
             throw StorageFailure.message("rook is locked. Unlock the device and reopen the app.")
         }
         return try engine.mergePreview(sourceIds: sources, targetId: target)
+    }
+
+    /// Reads a completed workout into an in-memory edit; writes nothing.
+    func beginHistoryEdit(workoutId: String, expectedEpoch: UInt64) throws -> (HistoryEdit, Workout) {
+        try checkEpoch(expectedEpoch)
+        guard !restoring, !mutationBlocked else { throw StorageFailure.stale }
+        guard let engine else {
+            throw StorageFailure.message("rook is locked. Unlock the device and reopen the app.")
+        }
+        let edit = try engine.beginHistoryEdit(workoutId: workoutId)
+        return (edit, try edit.workout())
+    }
+
+    /// Applies one change to an edit off the main thread; the store is untouched.
+    func editHistory(_ edit: HistoryEdit, _ operation: HistoryEditOperation) throws -> Workout {
+        try operation.apply(to: edit)
     }
 
     func export(passphrase: String, expectedEpoch: UInt64) throws -> Data {
