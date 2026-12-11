@@ -25,7 +25,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      code: ${{ steps.classify.outputs.code }}
+      rust: ${{ steps.classify.outputs.rust }}
+      dependencies: ${{ steps.classify.outputs.dependencies }}
+      apple: ${{ steps.classify.outputs.apple }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,7 +63,7 @@ jobs:
   rust:
     name: Rust validation
     needs: classify
-    if: needs.classify.outputs.code == 'true'
+    if: needs.classify.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -74,7 +76,7 @@ jobs:
   msrv:
     name: Minimum Rust validation
     needs: classify
-    if: needs.classify.outputs.code == 'true'
+    if: needs.classify.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -90,7 +92,7 @@ jobs:
   dependencies:
     name: Dependency policy
     needs: classify
-    if: needs.classify.outputs.code == 'true'
+    if: needs.classify.outputs.dependencies == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -107,7 +109,7 @@ jobs:
   apple:
     name: Apple validation
     needs: classify
-    if: needs.classify.outputs.code == 'true'
+    if: needs.classify.outputs.apple == 'true'
     runs-on: macos-26
     timeout-minutes: 45
     env:

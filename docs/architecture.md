@@ -191,11 +191,11 @@ schema, security, or recovery. Do not turn a proposal into an approved decision
 or retroactively claim a formal ADR was reviewed.
 
 The first accepted feature specification is
-[`Interrupted encrypted restore`](specs/0001-interrupted-encrypted-restore.md).
+[`Interrupted encrypted restore`](../specs/001-interrupted-encrypted-restore/spec.md).
 It separates the observable recovery contract from implementation decisions
 and records approval gates; it is not a claim of implemented behavior.
 
-Its [technical plan](specs/0001-interrupted-encrypted-restore-plan.md) and
+Its [technical plan](../specs/001-interrupted-encrypted-restore/plan.md) and
 [store-generation ADR](adr/0001-select-encrypted-store-generations.md) /
 [lifecycle-outcome ADR](adr/0002-isolate-restore-lifecycle-and-outcomes.md)
 were accepted on 2026-10-11 and implemented. The plan records verification

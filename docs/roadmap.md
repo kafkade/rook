@@ -4,7 +4,9 @@ rook's roadmap is tracked as GitHub milestones. Each milestone has a tracking
 issue listing its issues in implementation order; each issue is a single
 PR-sized change. Stages and ordering rules are defined in
 [ADR 0003](adr/0003-release-stages-and-roadmap.md). This file is a summary;
-GitHub issues are the source of truth for status.
+GitHub issues are the source of truth for status. Alpha scope and acceptance
+criteria, with stable requirement IDs, are in the
+[Alpha release contract](release-alpha.md).
 
 ## Alpha: Daily driver
 
