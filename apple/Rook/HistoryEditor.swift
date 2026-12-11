@@ -200,9 +200,9 @@ private struct HistoryTimingSection: View {
                 .monospacedDigit()
                 .accessibilityIdentifier("history-duration")
         } header: {
-            Text("Time")
+            Text("Time").foregroundStyle(RookColor.secondary)
         } footer: {
-            Text("Duration leaves out paused time.")
+            Text("Duration leaves out paused time.").foregroundStyle(RookColor.secondary)
         }
         .listRowBackground(RookColor.surface)
         .onAppear {
@@ -290,7 +290,7 @@ private struct HistoryExerciseSection: View {
                 .accessibilityIdentifier("history-add-set-\(position)")
         } header: {
             HStack {
-                Text(exercise.name)
+                Text(exercise.name).foregroundStyle(RookColor.secondary)
                 Spacer()
                 actions
             }
