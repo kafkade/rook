@@ -115,11 +115,14 @@ struct NoteEditor: View {
     @EnvironmentObject private var model: RookModel
     @Environment(\.dismiss) private var dismiss
     let target: NoteTarget
+    /// Saves somewhere other than the active workout, such as a history edit; returns success.
+    private let onSave: ((String?) async -> Bool)?
     @State private var text: String
     @FocusState private var focused: Bool
 
-    init(target: NoteTarget) {
+    init(target: NoteTarget, onSave: ((String?) async -> Bool)? = nil) {
         self.target = target
+        self.onSave = onSave
         _text = State(initialValue: target.note ?? "")
     }
 
@@ -165,6 +168,10 @@ struct NoteEditor: View {
     }
 
     private func save(_ note: String?) async {
-        if await model.perform(target.command(note)) { dismiss() }
+        if let onSave {
+            if await onSave(note) { dismiss() }
+        } else if await model.perform(target.command(note)) {
+            dismiss()
+        }
     }
 }

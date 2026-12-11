@@ -652,3 +652,295 @@ fn rest_preferences_pauses_and_remembered_rest_persist_through_reopen_and_backup
         "pauses and rest settings restore"
     );
 }
+
+/// A store with one finished workout (two completed sets of 60 kg × 8) and
+/// its routine; returns the store, the workout ID, and the routine ID.
+fn finished_workout(path: &Path) -> (Database, String, String) {
+    let mut store = database(path);
+    let routine_id = routine(&mut store);
+    store.start_workout(&routine_id).expect("start");
+    let sets: Vec<String> = store.archive().expect("archive").workouts[0].exercises[0]
+        .sets
+        .iter()
+        .map(|set| set.id.clone())
+        .collect();
+    for set in &sets {
+        store.update_set(set, kg(60.0, 8), Some(true)).expect("set");
+    }
+    store.finish_workout().expect("finish");
+    let id = store.archive().expect("archive").workouts[0].id.clone();
+    (store, id, routine_id)
+}
+
+fn stored(store: &Database, id: &str) -> rook_core::Workout {
+    store
+        .archive()
+        .expect("archive")
+        .workouts
+        .into_iter()
+        .find(|workout| workout.id == id)
+        .expect("workout")
+}
+
+fn first_set_id(workout: &rook_core::Workout) -> String {
+    workout.exercises[0].sets[0].id.clone()
+}
+
+#[test]
+fn a_saved_history_edit_persists_marks_the_workout_and_leaves_routines_alone() {
+    let directory = TempDir::new().expect("fixture");
+    let path = directory.path().join("edit.sqlite");
+    let (mut store, id, _) = finished_workout(&path);
+    let before = store.archive().expect("archive");
+    assert_eq!(
+        stored(&store, &id).edited_ms,
+        None,
+        "never-edited workouts have no mark"
+    );
+
+    let mut edit = store.begin_history_edit(&id).expect("begin");
+    let set = first_set_id(edit.workout());
+    edit.update_set(&set, kg(100.0, 5)).expect("correct");
+    store.save_history_edit(&edit).expect("save");
+
+    let store = Database::open_existing(&path, vec![17; 32]).expect("reopen");
+    let after = stored(&store, &id);
+    assert_eq!(after.exercises[0].sets[0].weight_kg, 100.0);
+    assert_eq!(after.exercises[0].sets[0].reps, 5);
+    assert!(
+        after
+            .edited_ms
+            .is_some_and(|edited| edited >= after.finished_ms.expect("finished"))
+    );
+    let archive = store.archive().expect("archive");
+    assert_eq!(
+        archive.routines, before.routines,
+        "history edits never change routines"
+    );
+    assert_eq!(
+        serde_json::to_string(&archive.routines).expect("json"),
+        serde_json::to_string(&before.routines).expect("json")
+    );
+    // Derived values follow the stored sets (ADR 0007).
+    assert_eq!(after.volume_kg(), 100.0 * 5.0 + 60.0 * 8.0);
+}
+
+#[test]
+fn a_corrected_workout_feeds_previous_performance_and_keeps_entered_units() {
+    for unit in [WeightUnit::Kg, WeightUnit::Lb] {
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("units.sqlite");
+        let (mut store, id, routine_id) = finished_workout(&path);
+        store
+            .update_preferences(PreferencesPatch {
+                unit: Some(unit),
+                ..PreferencesPatch::default()
+            })
+            .expect("unit setting");
+        let mut edit = store.begin_history_edit(&id).expect("begin");
+        let set = first_set_id(edit.workout());
+        let pounds = rook_core::SetPatch {
+            load: Some(rook_core::LoadPatch::Set {
+                value: 225.0,
+                unit: WeightUnit::Lb,
+            }),
+            ..Default::default()
+        };
+        edit.update_set(&set, pounds).expect("lb value");
+        store.save_history_edit(&edit).expect("save");
+        let saved = &stored(&store, &id).exercises[0].sets[0];
+        assert_eq!(
+            saved.weight_unit,
+            Some(WeightUnit::Lb),
+            "entered unit kept with the {unit:?} setting"
+        );
+        assert!((WeightUnit::Lb.from_kg(saved.weight_kg) - 225.0).abs() < 1e-9);
+
+        store.start_workout(&routine_id).expect("next workout");
+        let active = store
+            .archive()
+            .expect("archive")
+            .workouts
+            .into_iter()
+            .find(|workout| workout.finished_ms.is_none())
+            .expect("active");
+        assert_eq!(
+            active.exercises[0].sets[0].weight_kg, saved.weight_kg,
+            "a workout started afterwards prefills the corrected value"
+        );
+    }
+}
+
+#[test]
+fn stale_history_edits_conflict_and_change_nothing() {
+    let directory = TempDir::new().expect("fixture");
+    let (mut store, id, _) = finished_workout(&directory.path().join("stale.sqlite"));
+    let conflict = |result: Result<(), rook_db::DataError>| {
+        assert!(
+            matches!(result, Err(rook_db::DataError::Conflict(_))),
+            "{result:?}"
+        );
+    };
+
+    // Changed by another saved edit.
+    let mut first = store.begin_history_edit(&id).expect("first");
+    let mut second = store.begin_history_edit(&id).expect("second");
+    let set = first_set_id(first.workout());
+    first.update_set(&set, kg(70.0, 8)).expect("first change");
+    second.update_set(&set, kg(80.0, 8)).expect("second change");
+    store.save_history_edit(&first).expect("first save");
+    let after_first = store.archive().expect("archive");
+    conflict(store.save_history_edit(&second));
+    assert_eq!(store.archive().expect("archive"), after_first);
+
+    // Replaced by a restore that keeps the ID with different content.
+    let mut edit = store.begin_history_edit(&id).expect("begin");
+    edit.update_set(&set, kg(90.0, 8)).expect("change");
+    let mut replacement = store.archive().expect("archive");
+    replacement.workouts[0].exercises[0].sets[0].reps = 3;
+    store
+        .restore_backup(encrypted_archive(&replacement), PASSPHRASE.into(), true)
+        .expect("restore");
+    let restored = store.archive().expect("archive");
+    conflict(store.save_history_edit(&edit));
+    assert_eq!(store.archive().expect("archive"), restored);
+
+    // Deleted.
+    let mut edit = store.begin_history_edit(&id).expect("begin");
+    edit.update_set(&set, kg(95.0, 8)).expect("change");
+    store.delete_workout(&id).expect("delete");
+    let deleted = store.archive().expect("archive");
+    conflict(store.save_history_edit(&edit));
+    assert_eq!(store.archive().expect("archive"), deleted);
+}
+
+#[test]
+fn history_edits_keep_the_active_workout_and_refuse_to_edit_it() {
+    let directory = TempDir::new().expect("fixture");
+    let (mut store, id, routine_id) = finished_workout(&directory.path().join("active.sqlite"));
+    store.start_workout(&routine_id).expect("active workout");
+    let active_before = store
+        .archive()
+        .expect("archive")
+        .workouts
+        .into_iter()
+        .find(|workout| workout.finished_ms.is_none())
+        .expect("active");
+    assert!(
+        store.begin_history_edit(&active_before.id).is_err(),
+        "the active workout isn't a history edit"
+    );
+
+    let mut edit = store.begin_history_edit(&id).expect("begin");
+    let set = first_set_id(edit.workout());
+    edit.update_set(&set, kg(120.0, 3)).expect("change");
+    store.save_history_edit(&edit).expect("save");
+    let active_after = store
+        .archive()
+        .expect("archive")
+        .workouts
+        .into_iter()
+        .find(|workout| workout.finished_ms.is_none())
+        .expect("active");
+    assert_eq!(
+        active_after, active_before,
+        "the active workout's stored values never change"
+    );
+}
+
+#[test]
+fn a_finish_in_the_future_is_refused_on_save() {
+    let directory = TempDir::new().expect("fixture");
+    let (mut store, id, _) = finished_workout(&directory.path().join("future.sqlite"));
+    let before = store.archive().expect("archive");
+    let mut edit = store.begin_history_edit(&id).expect("begin");
+    let start = edit.workout().started_ms;
+    edit.set_timing(start, start + 10 * 365 * 24 * 3_600_000, Vec::new())
+        .expect("draft accepts it");
+    assert!(store.save_history_edit(&edit).is_err());
+    assert_eq!(store.archive().expect("archive"), before);
+}
+
+#[test]
+fn edits_and_deletes_follow_backups_made_afterwards_and_earlier_backups_restore_them() {
+    let directory = TempDir::new().expect("fixture");
+    let (mut store, id, routine_id) = finished_workout(&directory.path().join("backup.sqlite"));
+    let earlier = store
+        .export_backup(PASSPHRASE.into())
+        .expect("earlier backup");
+    let original = store.archive().expect("archive");
+
+    let mut edit = store.begin_history_edit(&id).expect("begin");
+    let set = first_set_id(edit.workout());
+    edit.set_kind(&set, rook_core::SetKind::Drop).expect("kind");
+    store.save_history_edit(&edit).expect("save");
+    let edited = store.archive().expect("archive");
+    let after_edit = store.export_backup(PASSPHRASE.into()).expect("backup");
+    let restored = Database::create_restored(
+        &directory.path().join("edited.sqlite"),
+        vec![23; 32],
+        after_edit,
+        PASSPHRASE.into(),
+    )
+    .expect("restore edited");
+    assert_eq!(
+        restored.archive().expect("archive"),
+        edited,
+        "the edit and its mark survive backup"
+    );
+    assert!(stored(&restored, &id).edited_ms.is_some());
+
+    store.delete_workout(&id).expect("delete");
+    let after_delete = store.export_backup(PASSPHRASE.into()).expect("backup");
+    let restored = Database::create_restored(
+        &directory.path().join("deleted.sqlite"),
+        vec![29; 32],
+        after_delete,
+        PASSPHRASE.into(),
+    )
+    .expect("restore deleted");
+    assert!(restored.archive().expect("archive").workouts.is_empty());
+
+    store
+        .restore_backup(earlier, PASSPHRASE.into(), true)
+        .expect("restore earlier");
+    assert_eq!(
+        store.archive().expect("archive"),
+        original,
+        "an earlier backup brings the workout back"
+    );
+    assert_eq!(store.archive().expect("archive").routines[0].id, routine_id);
+}
+
+#[test]
+fn deleting_removes_only_finished_workouts_and_keeps_routines() {
+    let directory = TempDir::new().expect("fixture");
+    let path = directory.path().join("delete.sqlite");
+    let (mut store, id, routine_id) = finished_workout(&path);
+    let routines = store.archive().expect("archive").routines;
+    store.start_workout(&routine_id).expect("active");
+    let active = store
+        .archive()
+        .expect("archive")
+        .workouts
+        .into_iter()
+        .find(|workout| workout.finished_ms.is_none())
+        .expect("active");
+    assert!(
+        store.delete_workout(&active.id).is_err(),
+        "the active workout is discarded, not deleted"
+    );
+    store.delete_workout(&id).expect("delete");
+    assert!(
+        store.delete_workout(&id).is_err(),
+        "a missing workout can't be deleted twice"
+    );
+    let store = Database::open_existing(&path, vec![17; 32]).expect("reopen");
+    let archive = store.archive().expect("archive");
+    assert!(
+        archive.workouts.iter().all(|workout| workout.id != id),
+        "still deleted after reopening"
+    );
+    assert_eq!(archive.routines, routines);
+    assert_eq!(archive.workouts, vec![active]);
+}

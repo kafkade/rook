@@ -1,15 +1,19 @@
-# Interrupted encrypted restore: technical plan
+# Implementation Plan: Interrupted encrypted restore
 
-Status: Accepted for implementation. Date: 2026-10-11.
+**Branch**: Not used | **Date**: 2026-10-11 | **Spec**: [spec.md](spec.md)
 
-The [feature specification](0001-interrupted-encrypted-restore.md) is accepted.
-This plan and [ADR 0001](../adr/0001-select-encrypted-store-generations.md) /
-[ADR 0002](../adr/0002-isolate-restore-lifecycle-and-outcomes.md) were explicitly
+**Status**: Accepted for implementation 2026-10-11. T1–T4 implemented; T5's physical-device gate remains open.
+
+**Input**: Formerly `docs/specs/0001-interrupted-encrypted-restore-plan.md`. Restructured into the Spec Kit template on 2026-12-11; design, decisions, and evidence are unchanged. Tasks moved to [tasks.md](tasks.md).
+
+The [feature specification](spec.md) is accepted.
+This plan and [ADR 0001](../../docs/adr/0001-select-encrypted-store-generations.md) /
+[ADR 0002](../../docs/adr/0002-isolate-restore-lifecycle-and-outcomes.md) were explicitly
 approved on 2026-10-11, including the invalid-key verification clarification.
 The maintainer separately authorized implementation. Approval is not evidence
 that the recovery guarantees have been implemented or verified.
 
-## Design summary and scope
+## Summary
 
 Preserve the two restore paths. An open store replaces records transactionally.
 A closed store prepares a separately located encrypted generation, then
@@ -28,7 +32,27 @@ unlocked-device accessibility, complete protection, optional generic rest
 alerts, and native presentation. No product features, dependency changes,
 signed distribution, infrastructure, or cloud recovery are planned.
 
-## Repository evidence motivating the design
+## Technical Context
+
+**Language/Version**: Rust core and storage (`rook-db`, `rook-ffi`); Swift for the iOS app, through UniFFI bindings
+
+**Primary Dependencies**: SQLCipher, age, UniFFI
+
+**Storage**: SQLCipher database files and recovery metadata in protected, backup-excluded app storage; device keys in Keychain
+
+**Testing**: Rust unit and integration tests; Swift transport tests; app-hosted native recovery tests; UI tests with a DEBUG-only interruption harness
+
+**Target Platform**: iOS (simulator for automated evidence; physical iPhone for T5)
+
+**Project Type**: Mobile app with a Rust core
+
+**Performance Goals**: Not a goal of this feature; existing archive/resource limits are preserved
+
+**Constraints**: Offline; unlocked-device Keychain accessibility; no plaintext persistence; no Keychain/file atomicity assumed
+
+**Scale/Scope**: One pending operation, one prepared candidate, the selected store, and the retained original
+
+### Repository evidence motivating the design
 
 | Existing surface | Relevant limitation |
 | --- | --- |
@@ -40,7 +64,54 @@ signed distribution, infrastructure, or cloud recovery are planned.
 | [`AppModel.swift`](../../apple/Rook/AppModel.swift) | Await boundaries allow old lifecycle/edit work; privacy-covered updates are skipped; restore is a Boolean |
 | [`project.yml`](../../apple/project.yml) and [`check-apple.sh`](../../scripts/check-apple.sh) | Native UI tests exist; an app-hosted repository unit-test target and restore interruption harness do not |
 
-## Protected local state
+## Constitution Check
+
+This plan predates the Spec Kit constitution (ratified 2026-12-10). It was approved under `AGENTS.md`, which the constitution adopts, so no separate constitution gate was run.
+
+## Project Structure
+
+### Documentation (this feature)
+
+```text
+specs/001-interrupted-encrypted-restore/
+├── spec.md
+├── plan.md
+└── tasks.md
+```
+
+### Source Code (repository root)
+
+```text
+crates/rook-db/        schema-2 receipt, existing-only opening, operation-aware restore
+crates/rook-ffi/       typed restore APIs and errors for Swift
+apple/Rook/            repository selector, recovery storage, epoch/outcomes in the model
+apple/RookRecoveryTests/   app-hosted recovery tests
+scripts/ci-policy.py   required native test identities
+```
+
+The protected on-device layout is under "Data, security, and recovery design".
+
+## Complexity Tracking
+
+None recorded.
+
+## Architecture decisions
+
+- ADR 0001: persistent selector/generation layout, schema-2 receipt, and
+  generation-specific keys rather than overwriting the original account.
+- ADR 0002: explicit epoch/barrier and typed completion/maintenance outcomes.
+- AC-04/AC-07 clarification: the accepted spec mentions invalid-key update.
+  The proposed mechanism instead tests an untouched invalid legacy account
+  plus a new generation-account save. This verification wording change was
+  explicitly approved; the missing/invalid-key recovery contract is not relaxed.
+
+Design approval and bounded T1-T5 implementation authorization were both
+given on 2026-10-11. If a feasibility test
+contradicts an ADR assumption, revisit it before proceeding.
+
+## Data, security, and recovery design *(mandatory)*
+
+### Protected local state
 
 Implemented layout inside the existing protected, backup-excluded Rook directory:
 
@@ -79,7 +150,7 @@ cannot be established, stop and revise the proposed protocol rather than
 silently downgrade durability. This work does not claim arbitrary power-loss
 protection.
 
-## Encrypted database receipt and opening
+### Encrypted database receipt and opening
 
 Schema version 2 has a single local metadata row holding the last
 restore UUID, initially absent. Migrate version 1 transactionally without
@@ -97,14 +168,14 @@ Do not serialize plaintext archives through Swift or duplicate archive rules.
 An operation-aware transaction error is reconciled by reading the receipt;
 never assume every error occurs before commit.
 
-## Protocol and interruption boundaries
+### Protocol and interruption boundaries
 
 Each phase below is a write-ahead intent recorded before its irreversible
 side effect. A pending operation excludes concurrent restore and normal
 mutations until reconciled. Failure preserves the original and sufficient
 evidence to classify the outcome.
 
-### Open-store transactional path
+#### Open-store transactional path
 
 1. Enter the epoch barrier, freeze old edits, and persist transaction intent.
 2. Drain old notification scheduling and withdraw the old rest request.
@@ -118,7 +189,7 @@ If decryption/validation rejects B, prove no replacement and reconcile alerts
 to A. If commit or subsequent calls fail ambiguously, reopen and inspect the
 receipt before releasing the mutation barrier.
 
-### Closed-store generation path
+#### Closed-store generation path
 
 1. Enter the barrier; close owned handles. Inspect selector, pending state,
    files, and Keychain without initializing storage. Persist preparation intent
@@ -146,7 +217,7 @@ Candidate/key preparation can be abandoned; selector activation cannot be
 called rolled back merely because subsequent reopen failed. No unselected
 candidate is a usable active store, even if it decrypts successfully.
 
-## Relaunch reconciliation
+### Relaunch reconciliation
 
 Inspect protection, selector, operation record, and known recovery artifacts
 before any database/key creation. Open only the selected store. When no
@@ -195,7 +266,7 @@ them and block blank-store initialization; never infer consent from their
 names. A newly confirmed valid-backup recovery may proceed without deleting
 them, using the same unknown-provenance policy.
 
-## Lifecycle, outcomes, and notifications
+### Lifecycle, outcomes, and notifications
 
 Use ADR 0002's epoch/barrier for every command that can touch the engine,
 including routine/settings/history mutations, export, open, and background
@@ -226,7 +297,7 @@ deadline. Reconcile on failure and launch, not only success. Already delivered
 notifications and OS delivery races are not transactionally retractable;
 preserve that boundary in user-facing assurances.
 
-## Cleanup and failure policy
+### Cleanup and failure policy
 
 Do not permit another destructive restore while unresolved cleanup could lose
 the retained original. After verified replacement, ordinary use may continue
@@ -244,18 +315,10 @@ selector synchronization failure, or marker-write failure is reconciled from
 actual selected state and receipts. No catch may reset storage or return
 success-shaped defaults.
 
-## Implementation sequence and exact verification
+## Verification *(mandatory)*
 
 T1-T4 are implemented. T5 combines automated evidence with a separate physical
-device gate; do not treat simulator execution as completion of that gate.
-
-| Task | Prerequisites | Deliverable and acceptance evidence |
-| --- | --- | --- |
-| T1 | Design approval | Add bounded metadata/parser and filesystem/Keychain test seams; prove same-volume selector replacement, protection, and fail-closed startup states (AC-03 to AC-08, AC-10) |
-| T2 | Design approval | Add schema-2 migration, transactional receipt, existing-only opening, and operation-aware APIs; test archive preservation, rollback/commit, missing/empty store rejection (AC-01, AC-02, AC-07) |
-| T3 | T1, T2 | Wire repository selector, candidate preparation, key references, reconciliation, and cleanup; exhaust reported failures and termination boundaries (AC-03 to AC-08, AC-10) |
-| T4 | T3 | Wire epoch/outcomes, edit quarantine, privacy-covered completion, and ordered rest reconciliation through model and existing native views (AC-08, AC-09) |
-| T5 | T3, T4 | Run full cross-language/native recovery matrix and existing workout regressions; perform maintainer-operated synthetic physical-device drill; update product/security evidence only to its proven extent |
+device gate; do not treat simulator execution as completion of that gate. The task list is in [tasks.md](tasks.md).
 
 Use Rust unit/integration tests to compare complete A/B archives, migration
 records, receipt/transaction consistency, and encrypted sidecars. Extend the
@@ -278,7 +341,7 @@ duplicate retries, covered success, warning-only cleanup, and same-ID stale
 edits. Capture synthetic evidence only; do not collect application containers,
 keys, passphrases, or private diagnostic payloads as CI artifacts.
 
-Use the existing commands in [`docs/ci.md`](../ci.md): repository checks for
+Use the existing commands in [`docs/ci.md`](../../docs/ci.md): repository checks for
 documentation/config/tooling, `bash scripts/check-rust.sh` for Rust changes,
 and `SIMULATOR_UDID=<available-iPhone-UUID> bash scripts/check-apple.sh` for the
 binding/native changes. Run targeted selectors during development, then these
@@ -296,22 +359,6 @@ Hardware locking/Keychain/file-protection evidence remains a separate
 maintainer gate with synthetic data and maintainer-controlled signing.
 Unavailable hardware leaves that evidence blocked, not silently satisfied by
 the simulator or unsigned build.
-
-## Approved implementation decisions
-
-- ADR 0001: persistent selector/generation layout, schema-2 receipt, and
-  generation-specific keys rather than overwriting the original account.
-- ADR 0002: explicit epoch/barrier and typed completion/maintenance outcomes.
-- AC-04/AC-07 clarification: the accepted spec mentions invalid-key update.
-  The proposed mechanism instead tests an untouched invalid legacy account
-  plus a new generation-account save. This verification wording change was
-  explicitly approved; the missing/invalid-key recovery contract is not relaxed.
-
-Design approval and bounded T1-T5 implementation authorization were both
-given on 2026-10-11. If a feasibility test
-contradicts an ADR assumption, revisit it before proceeding.
-
-## Learning checkpoint
 
 ### Implementation evidence
 
@@ -335,12 +382,12 @@ passed. Release test controls were absent from the compiled binary.
 | AC-10 | Rust encrypted database/journal checks; native bounded/strict metadata, symlink rejection, atomic updates, and backup exclusion | Simulator cannot attest complete file-protection enforcement |
 
 Covering commands and final result-bundle evidence are recorded in
-[`docs/ci.md`](../ci.md). No personal store, passphrase, or device key was used
+[`docs/ci.md`](../../docs/ci.md). No personal store, passphrase, or device key was used
 as a fixture or included in published artifacts.
 
 ### Remaining maintainer hardware gate
 
-Follow step 1 of [`docs/device-readiness.md`](../device-readiness.md).
+Follow step 1 of [`docs/device-readiness.md`](../../docs/device-readiness.md).
 
 Use a disposable synthetic store, never irreplaceable workout data. The
 maintainer selects their signing team and physical iPhone in Xcode locally;
@@ -354,6 +401,12 @@ scenario, and result without keys, passphrases, filenames, or workout contents.
 Physical-device, VoiceOver, arbitrary power-loss, and independent security
 assessment remain unverified. T5 is not fully closed while this gate is blocked.
 
+## Revisions
+
+- 2026-12-11: Moved from `docs/specs/` into the Spec Kit layout and template, and split tasks into `tasks.md`. No design, decision, or evidence change.
+
+## Notes
+
 The spec says what users can rely on; the ADRs compare why these mechanisms
 are preferred; this plan connects those decisions to code surfaces and exact
 evidence. A proposed ADR is not an approved decision, and a green implementation
@@ -363,3 +416,10 @@ Reference: SQLite's [atomic commit](https://www.sqlite.org/atomiccommit.html)
 and [rollback-journal locking](https://www.sqlite.org/lockingv3.html) explain
 why a receipt belongs in the replacement transaction and why database
 sidecars must remain paired. These references do not verify rook's protocol.
+
+## Approval
+
+| Date | Gate | Decision |
+| --- | --- | --- |
+| 2026-10-11 | Plan | Maintainer accepted this plan, ADR 0001, and ADR 0002, including the invalid-key verification clarification. |
+| 2026-10-11 | Implementation | Maintainer authorized the bounded T1–T5 implementation. |

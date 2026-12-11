@@ -22,6 +22,12 @@ enum TestFixture: String {
     case editorMerge = "editor-merge"
     /// The example routine started with its first set completed, so rest is running.
     case restingWorkout = "resting-workout"
+    /// One finished, never-edited workout with a mistyped 1000 kg × 5 squat set
+    /// and a 60 kg × 8 thruster set, for correcting and deleting history.
+    case historyCorrection = "history-correction"
+    /// The same workout after a saved edit set it to start six hours ago and
+    /// finish five hours later, for timing edits.
+    case historyLongSession = "history-long-session"
 
     static func seed(named name: String, into engine: RookEngine) throws {
         guard let fixture = TestFixture(rawValue: name) else {
@@ -58,6 +64,14 @@ enum TestFixture: String {
             }
             _ = try engine.setCompleted(setId: set.id, completed: true)
             _ = try engine.finishWorkout()
+        case .historyCorrection:
+            _ = try Self.correctionWorkout(in: engine)
+        case .historyLongSession:
+            let id = try Self.correctionWorkout(in: engine)
+            let edit = try engine.beginHistoryEdit(workoutId: id)
+            let started = Int64(Date.now.addingTimeInterval(-6 * 3_600).timeIntervalSince1970 * 1000)
+            _ = try edit.setTiming(startedMs: started, finishedMs: started + 5 * 3_600_000, pauses: [])
+            _ = try engine.saveHistoryEdit(edit: edit)
         case .measuresRoutine:
             _ = try engine.saveRoutine(id: nil, name: "Synthetic measures", exercises: [
                 ExerciseDraft(
@@ -87,6 +101,26 @@ enum TestFixture: String {
             )
             _ = try engine.skipRest()
         }
+    }
+
+    /// Finishes the correction workout and returns its ID.
+    private static func correctionWorkout(in engine: RookEngine) throws -> String {
+        let routines = try engine.saveRoutine(id: nil, name: "Synthetic correction", exercises: [
+            ExerciseDraft(id: nil, exerciseId: nil, name: "Synthetic squat", sets: 1, reps: 5, weightKg: 100, restSeconds: 90),
+            ExerciseDraft(id: nil, exerciseId: nil, name: "Synthetic thruster", sets: 1, reps: 8, weightKg: 60, restSeconds: 90)
+        ]).routines
+        guard let routine = routines.first,
+              let rows = try engine.startWorkout(routineId: routine.id).active?.exercises,
+              rows.count == 2, let squat = rows[0].sets.first, let thruster = rows[1].sets.first else {
+            throw StorageFailure.message("The correction fixture did not start a workout.")
+        }
+        _ = try engine.updateSet(setId: squat.id, patch: .weight(1000, unit: .kg, reps: 5), completed: true)
+        _ = try engine.updateSet(setId: thruster.id, patch: .weight(60, unit: .kg, reps: 8), completed: true)
+        _ = try engine.skipRest()
+        guard let workout = try engine.finishWorkout().history.first else {
+            throw StorageFailure.message("The correction fixture did not finish.")
+        }
+        return workout.id
     }
 
     private static func custom(_ name: String) -> ExerciseInput {

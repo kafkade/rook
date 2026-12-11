@@ -73,6 +73,14 @@
   the elapsed clock and from Duration in History, which also shows time
   paused. Pausing ends rest; completing a set resumes. Backups are now archive
   version 7 and include pauses and rest settings; older backups still restore.
+- Correct a completed workout from History: open it and choose Edit to change
+  set values and units, set types, effort, notes, start and finish times, and
+  pauses, or to add and remove sets and exercises. Changes are saved together
+  or discarded, Progress and later workouts use the corrected values, and the
+  workout shows when it was last edited. Deleting a workout still asks first
+  and now notes that earlier backups keep it. Backups are now archive version
+  8; older backups still restore. Section headings and notes in a workout's
+  details are higher contrast.
 
 ### Changed
 

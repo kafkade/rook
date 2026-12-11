@@ -4,7 +4,9 @@ rook's roadmap is tracked as GitHub milestones. Each milestone has a tracking
 issue listing its issues in implementation order; each issue is a single
 PR-sized change. Stages and ordering rules are defined in
 [ADR 0003](adr/0003-release-stages-and-roadmap.md). This file is a summary;
-GitHub issues are the source of truth for status.
+GitHub issues are the source of truth for status. Alpha scope and acceptance
+criteria, with stable requirement IDs, are in the
+[Alpha release contract](release-alpha.md).
 
 ## Alpha: Daily driver
 
@@ -143,6 +145,7 @@ Recovery insights, optional end-to-end encrypted sync, web viewer, and sharing.
 | [0012](adr/0012-permanent-bundle-identifier.md) | Permanent bundle identifier |
 | [0013](adr/0013-native-macos-app.md) | Native macOS review and planning app |
 | [0014](adr/0014-brand-blue-interaction-tint.md) | Brand-blue interaction tint |
+| [0015](adr/0015-edit-completed-workouts-by-validated-replacement.md) | Edit completed workouts by validated replacement |
 
 ## Deliberately excluded
 

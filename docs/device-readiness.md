@@ -164,7 +164,7 @@ Keep this item blocked rather than waived.
 For each run, record the date, Xcode version, iPhone model and iOS version,
 source revision (noting any uncommitted changes), scenario, and result. Add
 verified results to the
-[technical plan](specs/0001-interrupted-encrypted-restore-plan.md) and
+[technical plan](../specs/001-interrupted-encrypted-restore/plan.md) and
 [`docs/ci.md`](ci.md). Do not record device names, identifiers, team IDs,
 passphrases, filenames, or workout contents.
 

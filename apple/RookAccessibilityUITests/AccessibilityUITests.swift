@@ -1,0 +1,358 @@
+import XCTest
+
+/// Xcode's accessibility audit (the checks of Accessibility Inspector: element descriptions,
+/// contrast, hit regions, clipped text, Dynamic Type, traits) on the screens spec 002 added or
+/// changed: History, the workout detail, the history editor, and the delete and discard
+/// confirmations, at the default and the largest accessibility text size. Modeled on toku's
+/// `AccessibilityUITests`. Issues that come from system controls are allowed one by one in
+/// `isSystemIssue`, each with its reason; anything else fails with the element and the issue.
+///
+/// A local check, not a required CI test: run `bash scripts/check-accessibility.sh`.
+final class AccessibilityUITests: XCTestCase {
+    private var app: XCUIApplication!
+    /// Whether this run uses the largest accessibility text size.
+    private var largestText = false
+
+    override func setUpWithError() throws {
+        continueAfterFailure = true
+    }
+
+    override func tearDownWithError() throws {
+        app?.terminate()
+    }
+
+    @MainActor
+    func testHistoryEditingScreensPassTheAccessibilityAudit() throws {
+        try auditHistoryScreens(largestText: false)
+    }
+
+    /// The same screens at the largest accessibility text size: text reflows instead of being
+    /// clipped, and controls stay reachable.
+    @MainActor
+    func testHistoryEditingScreensAtAccessibilityTextSize() throws {
+        try auditHistoryScreens(largestText: true)
+    }
+
+    // MARK: - Screens
+
+    @MainActor
+    private func auditHistoryScreens(largestText: Bool) throws {
+        self.largestText = largestText
+        // A never-edited workout: History, its detail, the editor, and deleting.
+        launch(fixture: "history-correction", largestText: largestText)
+        let history = app.tabBars.buttons["History"]
+        try waitFor(history, timeout: 30)
+        history.tap()
+        let row = app.staticTexts["Synthetic correction"]
+        try waitFor(row)
+        try audit("history")
+
+        row.tap()
+        let edit = app.buttons["edit-history-workout"]
+        try waitFor(edit)
+        try audit("workout detail")
+
+        edit.tap()
+        try waitFor(app.buttons["history-save"])
+        try audit("history editor")
+        // At the largest text size the set rows start below the timing section.
+        try scrollTo(app.textFields["history-weight-0-0"])
+        try audit("history editor, set rows")
+        app.buttons["history-cancel"].tap()
+        try waitForGone(app.buttons["history-save"])
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        try waitFor(row)
+        row.swipeLeft()
+        let delete = app.buttons.matching(NSPredicate(format: "label == %@", "Delete")).firstMatch
+        try waitFor(delete)
+        delete.tap()
+        let alert = app.alerts["Delete this workout?"]
+        try waitFor(alert)
+        try audit("delete confirmation")
+        alert.buttons["Cancel"].tap()
+        try waitForGone(alert)
+        app.terminate()
+
+        // An edited workout with timing: the Edited row, pause rows, and discarding changes.
+        launch(fixture: "history-long-session", largestText: largestText)
+        try waitFor(history, timeout: 30)
+        history.tap()
+        try waitFor(row)
+        row.tap()
+        try waitFor(app.descendants(matching: .any)["history-edited"])
+        try audit("edited workout detail")
+
+        edit.tap()
+        let addPause = app.buttons["history-add-pause"]
+        try waitFor(addPause)
+        addPause.tap()
+        try waitFor(app.descendants(matching: .any)["history-pause-0"])
+        try audit("history editor with a pause")
+
+        app.buttons["history-cancel"].tap()
+        let discard = app.buttons.matching(NSPredicate(format: "label == %@", "Discard changes")).firstMatch
+        try waitFor(discard)
+        try audit("discard confirmation")
+        discard.tap()
+        try waitForGone(app.buttons["history-save"])
+    }
+
+    @MainActor
+    private func launch(fixture: String, largestText: Bool) {
+        app = XCUIApplication()
+        app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
+        app.launchEnvironment["ROOK_FIXTURE"] = fixture
+        app.launchEnvironment["ROOK_TEST_ANIMATIONS"] = "off"
+        if largestText {
+            app.launchArguments += [
+                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+            ]
+        }
+        app.launch()
+    }
+
+    @MainActor
+    private func waitFor(_ element: XCUIElement, timeout: TimeInterval = 10,
+                         file: StaticString = #filePath, line: UInt = #line) throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !element.exists {
+            guard Date() < deadline else {
+                attachTree()
+                XCTFail("Not found: \(element)", file: file, line: line)
+                throw NavigationFailure()
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+    }
+
+    /// Scrolls the list until `element` is on screen.
+    @MainActor
+    private func scrollTo(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) throws {
+        for _ in 0..<8 where !(element.exists && element.isHittable) {
+            app.swipeUp()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        try waitFor(element, file: file, line: line)
+    }
+
+    @MainActor
+    private func waitForGone(_ element: XCUIElement, timeout: TimeInterval = 10,
+                             file: StaticString = #filePath, line: UInt = #line) throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while element.exists {
+            guard Date() < deadline else {
+                XCTFail("Still on screen: \(element)", file: file, line: line)
+                throw NavigationFailure()
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+    }
+
+    @MainActor
+    private func attachTree() {
+        let tree = XCTAttachment(string: app.debugDescription)
+        tree.name = "accessibility tree"
+        tree.lifetime = .keepAlways
+        add(tree)
+    }
+
+    // MARK: - Audit
+
+    @MainActor
+    private func audit(_ screen: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        // Let presentations and lists settle, so the audit sees still content.
+        Thread.sleep(forTimeInterval: 1.5)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "\(screen) screenshot"
+        shot.lifetime = .keepAlways
+        add(shot)
+        var found: [String] = []
+        var skipped: [String] = []
+        let tabBar = app.tabBars.firstMatch.exists ? app.tabBars.firstMatch.frame : CGRect.null
+        // Every bar: with a sheet up, the screen behind it has one too.
+        let navigationBars = app.navigationBars.allElementsBoundByIndex.filter(\.exists).map(\.frame)
+        let keyboard = app.keyboards.firstMatch.exists ? app.keyboards.firstMatch.frame : CGRect.null
+        let window = app.windows.firstMatch.exists ? app.windows.firstMatch.frame : CGRect.null
+        // System alerts and confirmation dialogs on screen.
+        let dialogs = (app.alerts.allElementsBoundByIndex + app.sheets.allElementsBoundByIndex)
+            .filter(\.exists).map(\.frame)
+        let largestText = self.largestText
+        var toMeasure: [(XCUIElement, AuditElement, String)] = []
+        try app.performAccessibilityAudit(for: .all) { issue in
+            let element = issue.element.map(AuditElement.init)
+            // Content scrolled outside the window can't be measured; it's audited where it shows.
+            if Self.measuresPixels(issue.auditType), let element,
+               !window.isNull, !window.contains(element.frame) {
+                skipped.append("off-screen \(issue.auditType.rawValue): \(issue.compactDescription)")
+                return true
+            }
+            // Content under the keyboard scrolls into view when needed.
+            if Self.measuresPixels(issue.auditType), let element,
+               !keyboard.isNull, keyboard.intersects(element.frame) {
+                skipped.append("under the keyboard \(issue.compactDescription)")
+                return true
+            }
+            if Self.isSystemIssue(
+                issue.auditType, element: element, tabBar: tabBar, navigationBars: navigationBars,
+                dialogs: dialogs
+            ) || Self.isDefaultSizeNoise(issue.auditType, element: element, largestText: largestText) {
+                let described = element.map(Self.describe) ?? "no element"
+                skipped.append("\(issue.auditType.rawValue): \(issue.compactDescription) — \(described)")
+                return true
+            }
+            // The simulator audit's contrast verdicts vary from run to run (toku saw the same):
+            // the text's own pixels decide.
+            if issue.auditType == .contrast, let element, let onScreen = issue.element,
+               [.staticText, .button].contains(element.elementType) {
+                toMeasure.append((onScreen, element, issue.compactDescription))
+                return true
+            }
+            found.append("\(issue.auditType): \(issue.compactDescription) — \(element.map(Self.describe) ?? "no element")")
+            return true
+        }
+        for (onScreen, element, description) in toMeasure {
+            let ratio = Self.measuredContrast(of: onScreen)
+            let measured = ratio.map { String(format: "%.1f:1", $0) } ?? "unmeasured"
+            if let ratio, ratio >= 4.5 {
+                skipped.append("measured \(measured) in its screenshot: \(description)")
+            } else {
+                found.append("contrast \(measured) (measured in its screenshot): \(description) — "
+                    + "'\(element.label)' at \(element.frame)")
+            }
+        }
+        if !skipped.isEmpty {
+            let note = XCTAttachment(string: skipped.joined(separator: "\n"))
+            note.name = "\(screen): allowed audit issues"
+            note.lifetime = .keepAlways
+            add(note)
+        }
+        if !found.isEmpty {
+            attachTree()
+            XCTFail("\(screen): \(found.count) accessibility issues\n" + found.joined(separator: "\n"),
+                    file: file, line: line)
+        }
+    }
+
+    /// The contrast of an element's text as drawn: its most common colour is the background,
+    /// and the pixel farthest from it in luminance is the text (WCAG relative luminance).
+    @MainActor
+    private static func measuredContrast(of element: XCUIElement) -> Double? {
+        guard element.exists, let image = element.screenshot().image.cgImage,
+              let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: sRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            ) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
+        func luminance(_ rgb: Int) -> Double {
+            func channel(_ byte: Int) -> Double {
+                let v = Double(byte) / 255
+                return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * channel(rgb >> 16 & 0xFF) + 0.7152 * channel(rgb >> 8 & 0xFF)
+                + 0.0722 * channel(rgb & 0xFF)
+        }
+        var counts: [Int: Int] = [:]
+        for offset in stride(from: 0, to: pixels.count, by: 4) {
+            let rgb = Int(pixels[offset]) << 16 | Int(pixels[offset + 1]) << 8 | Int(pixels[offset + 2])
+            counts[rgb, default: 0] += 1
+        }
+        guard let background = counts.max(by: { $0.value < $1.value })?.key else { return nil }
+        let backgroundLuminance = luminance(background)
+        return counts.keys.map { luminance($0) }.map {
+            (max($0, backgroundLuminance) + 0.05) / (min($0, backgroundLuminance) + 0.05)
+        }.max()
+    }
+
+    /// Audits that read pixels, which content outside the window doesn't have.
+    private static func measuresPixels(_ type: XCUIAccessibilityAuditType) -> Bool {
+        [.contrast, .textClipped].contains(type)
+    }
+
+    @MainActor
+    private static func describe(_ e: AuditElement) -> String {
+        "\(e.elementType.rawValue) '\(e.identifier)' '\(e.label)' '\(e.value as? String ?? "")' at \(e.frame)"
+    }
+
+    /// Reports at the default text size that the screens contradict (checked in this run's
+    /// screenshots, 2026-12-11). Dynamic Type support is what the largest-size test checks: it
+    /// renders and audits the same screens at the largest size, where this text scales and
+    /// reflows, and passes. At the default size the audit still reports section headers,
+    /// footers, and row labels as partly unscalable, a verdict that varies by run (toku saw the
+    /// same). "Add pause" is a system list-row Label the audit reports as clipped while it is
+    /// drawn in full.
+    @MainActor
+    private static func isDefaultSizeNoise(
+        _ auditType: XCUIAccessibilityAuditType, element: AuditElement?, largestText: Bool
+    ) -> Bool {
+        guard !largestText, let element, element.elementType == .staticText else { return false }
+        if auditType == .dynamicType { return true }
+        return auditType == .textClipped && element.label == "Add pause"
+    }
+
+    /// Issues that belong to system-drawn controls, not to the app. Keep this list short and
+    /// explain each entry.
+    @MainActor
+    private static func isSystemIssue(
+        _ auditType: XCUIAccessibilityAuditType, element: AuditElement?, tabBar: CGRect,
+        navigationBars: [CGRect], dialogs: [CGRect]
+    ) -> Bool {
+        guard let element else {
+            // Contrast and clipping the audit can't resolve to an element: on iOS 26 that is
+            // content scrolled under the Liquid Glass tab bar. Logged, not failed.
+            if [.contrast, .textClipped].contains(auditType) { return true }
+            // With a system alert or confirmation dialog up, the screen behind it is
+            // deliberately out of reach (it's audited on its own); the audit reports its text as
+            // "potentially inaccessible" and the dialog's own text scaling without an element.
+            return !dialogs.isEmpty && [.elementDetection, .dynamicType].contains(auditType)
+        }
+        // A system alert or confirmation dialog draws and sizes its own title and message.
+        if [.dynamicType, .textClipped].contains(auditType),
+           dialogs.contains(where: { $0.insetBy(dx: -1, dy: -1).contains(element.frame) }) {
+            return true
+        }
+        // The inline navigation title is the system's: it truncates long titles to fit the
+        // bar beside its buttons (the full title is the History row the user tapped).
+        if [.dynamicType, .textClipped].contains(auditType), element.elementType == .staticText,
+           navigationBars.contains(where: { $0.insetBy(dx: -1, dy: -1).contains(element.frame) }) {
+            return true
+        }
+        // A sheet's Cancel and Save are system bar buttons on the navigation bar's glass; the
+        // bar sizes them itself and doesn't grow them past its height.
+        if [.contrast, .dynamicType, .textClipped].contains(auditType),
+           element.elementType == .button,
+           navigationBars.contains(where: { $0.insetBy(dx: -1, dy: -1).contains(element.frame) }) {
+            return true
+        }
+        // iOS 26 fades content scrolling under the Liquid Glass tab bar (the scroll edge
+        // effect), so text passing beneath it measures low contrast or partly hidden.
+        if [.contrast, .dynamicType, .textClipped].contains(auditType),
+           !tabBar.isNull, element.frame.maxY > tabBar.minY - 40 {
+            return true
+        }
+        return false
+    }
+}
+
+/// Stops a test whose navigation failed; the failure itself is already recorded.
+private struct NavigationFailure: Error {}
+
+/// An audit issue's element, each attribute read from the app at most once: every read on an
+/// `XCUIElement` is a query to the app.
+@MainActor
+private final class AuditElement {
+    private let element: XCUIElement
+    init(_ element: XCUIElement) { self.element = element }
+    lazy var frame: CGRect = element.frame
+    lazy var elementType: XCUIElement.ElementType = element.elementType
+    lazy var identifier: String = element.identifier
+    lazy var label: String = element.label
+    lazy var value: Any? = element.value
+}
