@@ -669,22 +669,21 @@ final class RookUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["history-edited"].exists, "Never-edited workouts have no mark")
 
         app.buttons["edit-history-workout"].tap()
-        replace(app.textFields["history-weight-0-0"], with: "100")
-        capture(app, name: "history-editor")
+        // One keystroke each: typing costs about 0.4 s per key on hosted runners.
+        typeAtEnd(app.textFields["history-weight-0-0"], XCUIKeyboardKey.delete.rawValue)  // 1000 → 100
         app.buttons["history-save"].tap()
         XCTAssertTrue(app.buttons["history-save"].disappears(within: 10), "Saving closes the editor")
         XCTAssertTrue(text("100 kg × 5", in: app).appears(within: 10), "The detail shows the correction")
         XCTAssertFalse(text("1000 kg × 5", in: app).exists)
         XCTAssertTrue(app.descendants(matching: .any)["history-edited"].appears(within: 10), "The workout is marked edited")
-        capture(app, name: "history-edited-detail")
 
         app.buttons["edit-history-workout"].tap()
-        replace(app.textFields["history-weight-0-0"], with: "105")
+        typeAtEnd(app.textFields["history-weight-0-0"], "5")  // 100 → 1005
         app.buttons["history-cancel"].tap()
         tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "Discard changes")), "Cancelling asks before discarding")
         XCTAssertTrue(app.buttons["history-cancel"].disappears(within: 10))
         XCTAssertTrue(text("100 kg × 5", in: app).appears(within: 10), "Discarded changes leave the workout unchanged")
-        XCTAssertFalse(text("105 kg × 5", in: app).exists)
+        XCTAssertFalse(text("1005 kg × 5", in: app).exists)
 
         app.tabBars.buttons["Progress"].tap()
         XCTAssertTrue(text("100 kg", in: app).appears(within: 10), "Progress uses the corrected value")
@@ -736,7 +735,6 @@ final class RookUITests: XCTestCase {
         XCTAssertTrue(add.appears(within: 10))
         add.tap()
         XCTAssertTrue(text("295:00", in: app).appears(within: 10), "A five-minute pause shortens the duration")
-        capture(app, name: "history-editor-timing")
         app.buttons["history-save"].tap()
         XCTAssertTrue(app.buttons["history-save"].disappears(within: 10))
         XCTAssertTrue(text("295:00", in: app).appears(within: 10), "The detail shows the new duration")
@@ -752,6 +750,14 @@ final class RookUITests: XCTestCase {
         XCTAssertTrue(row.appears(within: 10))
         row.tap()
         XCTAssertTrue(app.buttons["edit-history-workout"].appears(within: 10))
+    }
+
+    /// Types at the end of a trailing-aligned field (tapping its edge places the cursor there).
+    @MainActor
+    private func typeAtEnd(_ field: XCUIElement, _ text: String) {
+        XCTAssertTrue(field.appears(within: 10))
+        field.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -1, dy: 0)).tap()
+        field.typeText(text)
     }
 
     /// Any element whose label or value contains `text`.
