@@ -156,6 +156,24 @@ RookKit's macOS 14 floor. It selects exactly one available simulator before doin
 `SIMULATOR_UDID` may select an already available iPhone on another runtime.
 CI still asserts its pinned Xcode version.
 
+Two local checks are not part of CI:
+
+```sh
+bash scripts/check-accessibility.sh               # accessibility audit
+bash scripts/run-fixture.sh history-correction    # manual checks on a fixture
+```
+
+`check-accessibility.sh` runs the `RookAccessibility` scheme, a separate UI test
+target modeled on toku's audit. It runs Xcode's accessibility audit
+(`performAccessibilityAudit`: descriptions, contrast, hit regions, clipping,
+Dynamic Type, traits) on the History, workout detail, history editor, and
+delete/discard confirmation screens, at the default and the largest
+accessibility text size. It measures contrast from each element's own pixels.
+System-drawn issues are allowed one at a time in `isSystemIssue`, each with its
+reason, and listed in the result bundle. `run-fixture.sh` launches a Debug build
+in the Simulator with a `ROOK_FIXTURE` store for manual criteria such as a
+spec's timing. Both honor `SIMULATOR_UDID`.
+
 The Rook scheme now includes `RookRecoveryTests` as well as `RookUITests`.
 Recovery fixtures and DEBUG-only pause controls require an isolated test UUID;
 production builds do not honor those controls. UI tests terminate/relaunch at
@@ -202,6 +220,14 @@ A local pass on a newer Xcode does not guarantee one on CI's pinned Xcode 26.6:
   UI tests wait with `appears(within:)` and `disappears(within:)`, which poll
   every 0.2 seconds; `waitForExistence` first checks after a full second even
   when the element is already present.
+- **Typing and screenshots are slow on hosted runners.** In PR #129's first run,
+  `testCompletedWorkoutIsCorrectedFromHistory` took 63 s on CI (19 s locally):
+  replacing a value by deleting 10 characters and typing 3 cost about 5.5 s
+  each time, and a screenshot attachment about 5 s. Type the fewest keys that
+  make the change (one delete turns 1000 into 100), and keep capture-only
+  screenshots in the `testCapture*` tests. With the suite at about 18 minutes,
+  the Apple job ran 32–42 minutes on unchanged code; that run reached the job's
+  45-minute limit with every test passing.
 - **Animations off for long flows (#122).** Tests launched with
   `ROOK_TEST_ANIMATIONS=off` (Debug only, with `ROOK_TEST_ID`) disable UIKit
   animations, so each wait for idle after a menu or sheet stays short. With it,

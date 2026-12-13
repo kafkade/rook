@@ -1,8 +1,9 @@
 //! Workouts started empty and edited while in progress (#22).
 //!
-//! Every operation here edits an active workout or derives a new routine
-//! from a finished one; a finished workout is never changed, so history stays
-//! the record as it was saved.
+//! Every public operation here edits an active workout or derives a new
+//! routine from a finished one. A finished workout changes only through a
+//! saved history edit (ADR 0015, `history.rs`), which reuses the shared row
+//! and set functions below without the active-only guard.
 
 use crate::{
     DEFAULT_REST_SECONDS, Exercise, ExercisePlan, MAX_EXERCISES, MAX_SETS, PreviousSessions,
@@ -53,6 +54,7 @@ impl Workout {
             rest_start_ms: None,
             rest_set_id: None,
             pauses: Vec::new(),
+            edited_ms: None,
             exercises: Vec::new(),
             note: None,
         };
@@ -74,6 +76,16 @@ impl Workout {
         settings: &Settings,
     ) -> Result<String, ValidationError> {
         require_active(self)?;
+        self.push_exercise(exercise, history, settings)
+    }
+
+    /// Appends `exercise` without the active-only guard; see [`Workout::add_exercise`].
+    pub(crate) fn push_exercise(
+        &mut self,
+        exercise: &Exercise,
+        history: &[Workout],
+        settings: &Settings,
+    ) -> Result<String, ValidationError> {
         if exercise.archived {
             return Err(unavailable(exercise, "adding it to a workout"));
         }
@@ -152,6 +164,13 @@ impl Workout {
     /// Removes a row with its sets and notes.
     pub fn remove_exercise(&mut self, workout_exercise_id: &str) -> Result<(), ValidationError> {
         require_active(self)?;
+        self.drop_exercise(workout_exercise_id)
+    }
+
+    pub(crate) fn drop_exercise(
+        &mut self,
+        workout_exercise_id: &str,
+    ) -> Result<(), ValidationError> {
         let index = self.row_index(workout_exercise_id)?;
         self.exercises.remove(index);
         self.forget_removed_rest_set();
@@ -165,6 +184,14 @@ impl Workout {
         to: usize,
     ) -> Result<(), ValidationError> {
         require_active(self)?;
+        self.reorder_exercise(workout_exercise_id, to)
+    }
+
+    pub(crate) fn reorder_exercise(
+        &mut self,
+        workout_exercise_id: &str,
+        to: usize,
+    ) -> Result<(), ValidationError> {
         let from = self.row_index(workout_exercise_id)?;
         move_within(&mut self.exercises, from, to)
     }
@@ -172,6 +199,10 @@ impl Workout {
     /// Moves a set within its exercise so it ends at `to` (zero-based).
     pub fn move_set(&mut self, set_id: &str, to: usize) -> Result<(), ValidationError> {
         require_active(self)?;
+        self.reorder_set(set_id, to)
+    }
+
+    pub(crate) fn reorder_set(&mut self, set_id: &str, to: usize) -> Result<(), ValidationError> {
         let row = self
             .exercises
             .iter_mut()

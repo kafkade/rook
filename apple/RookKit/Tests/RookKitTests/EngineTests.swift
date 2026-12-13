@@ -181,4 +181,59 @@ final class EngineTests: XCTestCase {
         XCTAssertNil(saved.history.first?.routineId)
         try reopened.close()
     }
+
+    func testCompletedWorkoutsAreEditedThroughTheBindingsAndStaleEditsConflict() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rook-history-edit-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            do { try FileManager.default.removeItem(at: directory) }
+            catch { XCTFail("Could not clean the synthetic test directory: \(error)") }
+        }
+        let path = directory.appendingPathComponent("history.sqlite").path
+        let key = Data(repeating: 13, count: 32)
+        let engine = try RookEngine(path: path, key: key)
+        let routine = try XCTUnwrap(engine.saveRoutine(id: nil, name: "Synthetic history", exercises: [
+            ExerciseDraft(
+                id: nil, exerciseId: nil, name: "Synthetic squat", sets: 2, reps: 5, weightKg: 100, restSeconds: 90,
+                measure: .weightReps, targetSeconds: nil, targetDistance: nil, distanceUnit: nil
+            )
+        ]).routines.first)
+        let sets = try XCTUnwrap(engine.startWorkout(routineId: routine.id).active?.exercises.first?.sets)
+        _ = try engine.updateSet(setId: sets[0].id, patch: SetPatch(reps: 5, seconds: nil, load: .set(value: 1000, unit: .kg), distance: nil), completed: true)
+        _ = try engine.updateSet(setId: sets[1].id, patch: SetPatch(reps: 5, seconds: nil, load: .set(value: 100, unit: .kg), distance: nil), completed: true)
+        let finished = try XCTUnwrap(engine.finishWorkout().history.first)
+        XCTAssertNil(finished.editedMs)
+        XCTAssertThrowsError(try engine.beginHistoryEdit(workoutId: "missing"))
+
+        let edit = try engine.beginHistoryEdit(workoutId: finished.id)
+        XCTAssertFalse(try edit.isChanged())
+        var draft = try edit.updateSet(setId: sets[0].id, patch: SetPatch(reps: 5, seconds: nil, load: .set(value: 100, unit: .kg), distance: nil))
+        XCTAssertEqual(draft.exercises[0].sets[0].weightKg, 100)
+        XCTAssertThrowsError(try edit.updateSet(
+            setId: sets[0].id, patch: SetPatch(reps: 0, seconds: nil, load: nil, distance: nil)
+        ), "Invalid values are rejected like logging")
+        draft = try edit.addExercise(exerciseId: "rook:barbell-bench-press")
+        XCTAssertEqual(draft.exercises.map(\.exerciseId).last, "rook:barbell-bench-press")
+        XCTAssertTrue(draft.exercises.last?.sets.allSatisfy(\.completed) ?? false)
+        draft = try edit.removeSet(setId: sets[1].id)
+        XCTAssertEqual(draft.exercises[0].sets.count, 1)
+        XCTAssertTrue(try edit.isChanged())
+
+        let saved = try XCTUnwrap(engine.saveHistoryEdit(edit: edit).history.first)
+        XCTAssertEqual(saved.exercises[0].sets.map(\.weightKg), [100])
+        XCTAssertEqual(saved.exercises.count, 2)
+        XCTAssertNotNil(saved.editedMs)
+        XCTAssertEqual(saved.routineId, routine.id)
+
+        let stale = try engine.beginHistoryEdit(workoutId: finished.id)
+        _ = try stale.setKind(setId: sets[0].id, kind: .drop)
+        _ = try engine.deleteWorkout(id: finished.id)
+        XCTAssertThrowsError(try engine.saveHistoryEdit(edit: stale)) { error in
+            guard case RookError.Conflict = error else { return XCTFail("Expected a conflict, got \(error)") }
+        }
+        try engine.close()
+        let reopened = try RookEngine.openExisting(path: path, key: key)
+        XCTAssertTrue(try reopened.readSnapshot().history.isEmpty, "The delete stands and the stale edit changed nothing")
+    }
 }

@@ -244,6 +244,13 @@ run only the code jobs each change can affect (`docs/ci.md`), and
 The pre-Spec Kit restore contract now lives in
 `specs/001-interrupted-encrypted-restore/`.
 
+On 2026-12-11 the maintainer accepted spec 002 (edit and delete completed
+workouts, #26), its plan, and
+[ADR 0015](docs/adr/0015-edit-completed-workouts-by-validated-replacement.md):
+completed workouts become correctable only through an explicit, validated
+edit with an "Edited" date; delete stays confirmation-only. It is implemented
+and verified locally; the SC-001 manual timing is deferred by the maintainer.
+
 [Toku](https://github.com/kafkade/toku) is architecture/workflow inspiration,
 not a build dependency. Its plaintext local-store policy is not rook's policy.
 Strong/Hevy are functional references, not sources of assets or code.
