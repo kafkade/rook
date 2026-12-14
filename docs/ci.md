@@ -237,12 +237,24 @@ A local pass on a newer Xcode does not guarantee one on CI's pinned Xcode 26.6:
   Xcode 26.6) they took 50 s (was 92.7 s) and 36 s (was 60.8 s); the new
   `testExerciseCreatedFromTheEditorPickerStaysLinked` took 25 s,
   `testRestAdjustsAndPausingStopsTheWorkoutClock` 33 s, and
-  `testCaptureRestTimerPauseAndLockScreen` 55 s. Two older tests still take
-  93 s (#126). The merge test was split: picker creation is now
+  `testCaptureRestTimerPauseAndLockScreen` 55 s. The merge test was split:
+  picker creation is now
   `testExerciseCreatedFromTheEditorPickerStaysLinked`, and the merge test seeds
   both exercises (`editor-merge`, names sorting first so pickers need no
   search). Tests that set this must tap a text
   view before typing, since focus no longer arrives during an animation.
+- **Relaunches cost about 9 s each (#126).** Every `launch()` spends about 6 s
+  in XCTest's "Setting up automation session" before the app starts. Relaunch
+  only when the test needs it (persistence across termination, a new
+  appearance or text size), and combine variants in one launch, such as dark
+  with large text. With animations off, fewer relaunches, and fewer keystrokes,
+  the four tests at 60–66 s on hosted run
+  [49177035021](https://github.com/kafkade/rook/actions/runs/49177035021) went
+  from 42 s to 25 s (`testCaptureEmptyStartedWorkoutLightDarkAndLargeText`),
+  38 s to 27 s (`testCaptureRestTimerPauseAndLockScreen`), 29 s to 21 s
+  (`testCustomExercisesAreCreatedMergedAndArchivedWithHistoryKept`), and 43 s
+  to 35 s (`testEmptyWorkoutIsBuiltLiveSurvivesRelaunchAndSavesAsARoutine`)
+  locally on Xcode 27. Hosted timings are not yet confirmed.
 - **Lock Screen capture is opt-in.** `testCaptureRestTimerPauseAndLockScreen`
   captures the Dynamic Island; it locks the simulator for a Lock Screen capture
   only with `TEST_RUNNER_ROOK_CAPTURE_LOCK_SCREEN=1`, because the simulator
@@ -292,8 +304,31 @@ never interpolated into shell source.
 PRs use `pull_request`, read-only token permissions, SHA-pinned actions, and
 checkout without persistent credentials. No privileged PR checkout,
 self-hosted personal runner, production certificate, signing secret, or
-release workflow is included. Caches are deliberately omitted until hosted
-timing evidence justifies them; add only with a reviewed trust policy.
+release workflow is included.
+
+Apple validation is the only job with a cache: Rust build outputs, added for
+its time budget (#130) under these rules:
+
+- **Only `main` writes.** The save step runs on `push` to `main` after the
+  whole job succeeds. Pull requests and manual dispatches restore and never
+  save, so PR code cannot place artifacts that a later `main` run uses.
+- **Exact key, no fallback.** The key hashes `Cargo.lock`, the root
+  `Cargo.toml` (release profile), `rust-toolchain.toml`,
+  `scripts/build-apple.sh` (deployment targets and build flags), and the Xcode
+  pin from `scripts/tool-versions.json`. There are no `restore-keys`, so a
+  change to any of these is a full, uncached build.
+- **Dependencies only are reused.** Checkout makes sources newer than cached
+  artifacts, so Cargo rebuilds `rook-core`, `rook-db` and `rook-ffi` from the
+  commit's source every run, and the Release binary scans check freshly
+  linked outputs.
+- **Never cached:** Xcode DerivedData, simulators, keychains, `.xcresult`
+  bundles, generated bindings, `target/apple-ffi`, `target/ci-*`, incremental
+  build state, and test data.
+- **Pinned and allowlisted.** `actions/cache/restore` and `actions/cache/save`
+  are SHA-pinned like every other action and allowlisted in `github-infra`.
+- A cache miss or restore failure is not an error; the job builds from
+  scratch. Other jobs stay uncached until timing evidence justifies a cache
+  under the same rules.
 
 Weekly dependency monitoring checks advisories, licenses, sources, and bans
 even when no code changes occur. It reports failures in Actions without
