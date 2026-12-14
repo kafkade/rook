@@ -120,6 +120,8 @@
   deliberate retry, and retained encrypted originals during closed-store recovery.
 - Prevent superseded edits and delayed rest-alert scheduling from targeting
   a restored journal; distinguish cleanup/notification warnings from data success.
+- Error alerts show the explanation, such as "The finish time must be after
+  the start time.", instead of an internal error name.
 
 - Align Rust and bundled native host dependencies with RookKit's macOS 14
   deployment floor, with archive/dylib metadata checks before Swift linking.
