@@ -246,6 +246,14 @@ otherwise modify Git state. Read-only commands such as `git status`,
   `refactor:`, or `chore:`.
 - Once a changelog exists, put normal user-facing changes under `Unreleased`.
   Version bumps and release stamping belong to an explicitly requested release.
+- A spec is not a release. Specs and issues add `Unreleased` entries as they
+  merge; the maintainer cuts a release when a coherent set is ready (a roadmap
+  or release-contract stage, or a build worth installing). Choose the bump from
+  what accumulated: before 1.0, features or incompatible changes are minor and
+  fixes-only releases are patch; after 1.0, follow SemVer (incompatible changes
+  major). Release notes name the specs they include and call out any persisted
+  format change that older builds can't read. Schema and archive versions stay
+  independent of the app version.
 - Do not tag, publish releases, upload to TestFlight/App Store, or run
   infrastructure applies as an incidental part of development.
 - Keep signing, store credentials, and other secrets outside source control.

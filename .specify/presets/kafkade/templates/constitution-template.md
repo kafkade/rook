@@ -39,6 +39,12 @@ every change uncommitted for maintainer review and don't create or change
 branches, commits, pull requests, issues, or milestones without explicit
 authorization.
 
+### VI. Specs are not releases
+
+Implementing a spec adds `Unreleased` changelog entries; it doesn't bump a
+version, tag, or publish. The maintainer cuts releases, following the release
+policy in `AGENTS.md`.
+
 ## Principle sections
 
 [PRINCIPLE_SECTIONS]
