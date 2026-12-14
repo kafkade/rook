@@ -20,3 +20,18 @@ body:
     attributes:
       label: Offline, privacy, and recovery implications
       description: Keep future integrations optional and avoid assumptions about current capabilities.
+  - type: checkboxes
+    id: spec-triggers
+    attributes:
+      label: Needs a spec?
+      description: >-
+        Tick any that apply; leave all clear if unsure. Any tick means the change
+        needs a Spec Kit feature in specs/ (see "Spec-Driven Workflow" in
+        AGENTS.md), and triage adds the spec label.
+      options:
+        - label: Changes persisted data, migrations, or file formats
+        - label: Touches encryption, keys, backup, or recovery
+        - label: Adds or changes the UniFFI surface between Swift and Rust
+        - label: Adds a user journey
+        - label: Spans several pull requests
+        - label: Has an open decision with real trade-offs

@@ -146,7 +146,7 @@ final class RookUITests: XCTestCase {
     func testCustomExercisesAreCreatedMergedAndArchivedWithHistoryKept() throws {
         // Seeds "Synthetic sled" with a finished workout; picker creation is covered by
         // testMergingFromAnOpenRoutineEditorKeepsItsEntryLinked.
-        let app = launch(fixture: "custom-exercise-history")
+        let app = launch(fixture: "custom-exercise-history", animations: false)
         XCTAssertTrue(app.tabBars.buttons["Settings"].appears(within: 20))
         app.tabBars.buttons["Settings"].tap()
         reveal(app.buttons["manage-exercises"], in: app)
@@ -156,18 +156,18 @@ final class RookUITests: XCTestCase {
         let editorName = app.textFields["exercise-editor-name"]
         XCTAssertTrue(editorName.appears(within: 10))
         editorName.tap()
-        editorName.typeText("Synthetic sled push")
+        editorName.typeText("Sled push")
         app.buttons["save-exercise"].tap()
 
         let sled = app.descendants(matching: .any)["exercise-row-Synthetic sled"].firstMatch
-        let push = app.descendants(matching: .any)["exercise-row-Synthetic sled push"].firstMatch
+        let push = app.descendants(matching: .any)["exercise-row-Sled push"].firstMatch
         XCTAssertTrue(push.appears(within: 10))
         app.buttons["edit-exercises"].tap()
         sled.tap()
         push.tap()
         XCTAssertEqual(app.buttons["merge-selected"].label, "Merge 2…")
         app.buttons["merge-selected"].tap()
-        let keep = app.buttons["merge-keep-Synthetic sled push"]
+        let keep = app.buttons["merge-keep-Sled push"]
         XCTAssertTrue(keep.appears(within: 10))
         keep.tap()
         XCTAssertTrue(app.staticTexts["What moves"].appears(within: 10))
@@ -184,7 +184,7 @@ final class RookUITests: XCTestCase {
         push.tap()
         XCTAssertTrue(app.buttons["archive-selected"].isEnabled)
         app.buttons["archive-selected"].tap()
-        XCTAssertTrue(app.buttons["Restore Synthetic sled push"].appears(within: 10))
+        XCTAssertTrue(app.buttons["Restore Sled push"].appears(within: 10))
 
         app.tabBars.buttons["History"].tap()
         XCTAssertTrue(app.staticTexts["Synthetic tidy"].appears(within: 10))
@@ -550,14 +550,11 @@ final class RookUITests: XCTestCase {
         app.buttons["resume-workout"].tap()
         XCTAssertTrue(app.staticTexts["rest-clock"].appears(within: 10))
         capture(app, name: "rest-large-dark")
-        app.terminate()
-        app.launchArguments = []
-        app.launch()
-        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
-        app.buttons["resume-workout"].tap()
+        // Paused in the same launch: each relaunch costs about 6 s of automation setup.
+        reveal(app.buttons["pause-workout"], in: app)
         app.buttons["pause-workout"].tap()
         XCTAssertTrue(app.staticTexts["paused-clock"].appears(within: 10))
-        capture(app, name: "paused-dark")
+        capture(app, name: "paused-large-dark")
     }
 
     @MainActor
@@ -565,6 +562,7 @@ final class RookUITests: XCTestCase {
         let app = XCUIApplication()
         let store = UUID().uuidString
         app.launchEnvironment["ROOK_TEST_ID"] = store
+        app.launchEnvironment["ROOK_TEST_ANIMATIONS"] = "off"
         app.launch()
         let startEmpty = app.buttons["start-empty-workout"]
         XCTAssertTrue(startEmpty.appears(within: 20))
@@ -613,13 +611,14 @@ final class RookUITests: XCTestCase {
         XCTAssertTrue(title.hasSuffix("workout"), "The offer starts from the workout's title")
         settle()
         capture(app, name: "adhoc-offer")
-        name.tap()
-        name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: title.count) + "Synthetic pull")
+        // Appending keeps typing short (about 0.4 s per key on hosted runners).
+        let routine = title + " pull"
+        typeAtEnd(name, " pull")
         app.buttons["save-workout-routine"].tap()
         let saved = app.alerts["Routine saved"]
         XCTAssertTrue(saved.appears(within: 10))
         saved.buttons["OK"].tap()
-        XCTAssertTrue(app.staticTexts["Synthetic pull"].appears(within: 10))
+        XCTAssertTrue(app.staticTexts[routine].appears(within: 10))
         app.tabBars.buttons["History"].tap()
         let record = app.staticTexts[title]
         XCTAssertTrue(record.appears(within: 10), "History keeps the workout's own title")
@@ -629,7 +628,7 @@ final class RookUITests: XCTestCase {
 
     @MainActor
     func testCaptureEmptyStartedWorkoutLightDarkAndLargeText() throws {
-        let app = launch(fixture: "empty-started-workout")
+        let app = launch(fixture: "empty-started-workout", animations: false)
         XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
         app.buttons["resume-workout"].tap()
         XCTAssertTrue(app.buttons["exercise-actions-1"].appears(within: 10))
@@ -642,15 +641,10 @@ final class RookUITests: XCTestCase {
         XCTAssertTrue(app.alerts.firstMatch.appears(within: 10), "Removing an exercise asks first")
         capture(app, name: "adhoc-remove")
         app.alerts.buttons["Keep exercise"].tap()
+        // Dark and large text share one relaunch: each costs about 6 s of automation setup.
         app.terminate()
         app.launchEnvironment["ROOK_FIXTURE"] = nil
         app.launchEnvironment["ROOK_TEST_APPEARANCE"] = "dark"
-        app.launch()
-        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
-        app.buttons["resume-workout"].tap()
-        XCTAssertTrue(app.buttons["exercise-actions-1"].appears(within: 10))
-        capture(app, name: "adhoc-dark")
-        app.terminate()
         app.launchArguments = [
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
         ]
@@ -658,7 +652,7 @@ final class RookUITests: XCTestCase {
         XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
         app.buttons["resume-workout"].tap()
         XCTAssertTrue(app.buttons["exercise-actions-0"].appears(within: 10))
-        capture(app, name: "adhoc-large")
+        capture(app, name: "adhoc-large-dark")
     }
 
     @MainActor

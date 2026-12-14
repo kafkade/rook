@@ -114,6 +114,16 @@ jobs:
     timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      # Rust dependency outputs only; see "Trust and dependency maintenance" in docs/ci.md.
+      RUST_CACHE_PATHS: |
+        ~/.cargo/registry/index
+        ~/.cargo/registry/cache
+        ~/.cargo/git/db
+        target/release
+        target/debug
+        target/aarch64-apple-ios-sim/release
+        target/aarch64-apple-ios/release
+        !target/debug/incremental
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -125,6 +135,20 @@ jobs:
           xcrun simctl list runtimes
       - name: Install checksum-pinned XcodeGen
         run: python3 scripts/install-tools.py xcodegen
+      - name: Compute Rust build cache key
+        id: rust-cache-key
+        env:
+          INPUTS_HASH: ${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'scripts/build-apple.sh') }}
+        run: |
+          XCODE="$(python3 -c 'import json; print(json.load(open("scripts/tool-versions.json"))["xcode"])')"
+          printf 'key=apple-rust-v1-%s-%s-xcode%s-%s\n' \
+            "$RUNNER_OS" "$RUNNER_ARCH" "$XCODE" "$INPUTS_HASH" >> "$GITHUB_OUTPUT"
+      - name: Restore Rust build cache
+        id: rust-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.RUST_CACHE_PATHS }}
+          key: ${{ steps.rust-cache-key.outputs.key }}
       - run: bash scripts/check-apple.sh
       - name: Upload synthetic native test results
         if: always()
@@ -134,6 +158,14 @@ jobs:
           path: target/ci-results/*.xcresult
           if-no-files-found: warn
           retention-days: 7
+      - name: Save Rust build cache
+        if: >-
+          success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+          && steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.RUST_CACHE_PATHS }}
+          key: ${{ steps.rust-cache-key.outputs.key }}
 
   ci-pass:
     name: CI Pass

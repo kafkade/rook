@@ -216,7 +216,9 @@ Choose the lightest layer that is safe:
    `/speckit-implement`. Required when a change touches persisted data,
    migrations, or file formats; encryption, keys, backup, or recovery; the
    UniFFI surface; adds a user journey; spans several PRs; or has open
-   decisions with real trade-offs.
+   decisions with real trade-offs. Issues that meet a trigger carry the
+   `spec` label; the issue forms' "Needs a spec?" checklist lists the
+   triggers, and triage applies the label.
 4. **ADR** for lasting trade-offs found while planning; `Proposed` until the
    maintainer accepts it.
 
