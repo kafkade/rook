@@ -213,6 +213,11 @@ final class EngineTests: XCTestCase {
         XCTAssertThrowsError(try edit.updateSet(
             setId: sets[0].id, patch: SetPatch(reps: 0, seconds: nil, load: nil, distance: nil)
         ), "Invalid values are rejected like logging")
+        XCTAssertThrowsError(try edit.setTiming(
+            startedMs: finished.startedMs, finishedMs: finished.startedMs - 60_000, pauses: []
+        )) { error in
+            XCTAssertEqual(error.localizedDescription, "The finish time must be after the start time.", "People see the message, not the error type")
+        }
         draft = try edit.addExercise(exerciseId: "rook:barbell-bench-press")
         XCTAssertEqual(draft.exercises.map(\.exerciseId).last, "rook:barbell-bench-press")
         XCTAssertTrue(draft.exercises.last?.sets.allSatisfy(\.completed) ?? false)

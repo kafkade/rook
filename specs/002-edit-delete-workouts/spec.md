@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-11
 
-**Status**: Accepted 2026-12-11
+**Status**: Accepted 2026-12-11. Implemented 2026-12-13 (merged in #129); SC-001 verified by automated evidence the maintainer accepted.
 
 **Input**: User description: "Spec issue #26 'Edit and delete completed workouts' (release requirement R-16). Cover editing any field of a completed workout (sets, set kinds, effort, notes, measures, units, duration and pauses), deleting with confirmation, recomputing records and charts, and keeping history independent of routine edits. List open choices as decisions with a recommendation, including undo versus confirmation-only delete, whether edits leave a trace, and how edits interact with backups and an active workout."
 

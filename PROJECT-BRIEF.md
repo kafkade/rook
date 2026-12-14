@@ -248,8 +248,10 @@ On 2026-12-11 the maintainer accepted spec 002 (edit and delete completed
 workouts, #26), its plan, and
 [ADR 0015](docs/adr/0015-edit-completed-workouts-by-validated-replacement.md):
 completed workouts become correctable only through an explicit, validated
-edit with an "Edited" date; delete stays confirmation-only. It is implemented
-and verified locally; the SC-001 manual timing is deferred by the maintainer.
+edit with an "Edited" date; delete stays confirmation-only. It merged in #129
+on 2026-12-13 after hosted CI passed, and is Implemented: the maintainer
+accepted automated SC-001 evidence (5 taps, 7.6 s app time) instead of manual
+timing.
 
 [Toku](https://github.com/kafkade/toku) is architecture/workflow inspiration,
 not a build dependency. Its plaintext local-store policy is not rook's policy.

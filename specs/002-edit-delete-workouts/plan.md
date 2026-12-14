@@ -4,7 +4,7 @@
 
 **Input**: Feature specification from `specs/002-edit-delete-workouts/spec.md` (accepted 2026-12-11; D1 = A, D2 = B, D3 approved, D4 = B)
 
-**Status**: Implementing. Accepted 2026-12-11; implementation authorized 2026-12-11. All checks pass except SC-001's manual timing, deferred by the maintainer.
+**Status**: Implemented 2026-12-13. Accepted 2026-12-11; implementation authorized 2026-12-11. All checks pass; SC-001 is verified by automated evidence, accepted by the maintainer.
 
 ## Summary
 
@@ -127,7 +127,7 @@ Covering checks before review: `bash scripts/check-rust.sh`, `SIMULATOR_UDID=<ud
 | FR-014 | `rook-db`/EngineTests: edit history with an active workout; active stored values unchanged; history drafts refuse the active workout | Passed | `history_edits_keep_the_active_workout_and_refuse_to_edit_it` |
 | FR-015 | `rook-db`: backup after edit/delete reflects it; restoring an earlier backup restores earlier state | Passed | `edits_and_deletes_follow_backups_made_afterwards_and_earlier_backups_restore_them` |
 | FR-016 | UI test cancel path shows discard confirmation only when `is_changed()` | Passed | UI test cancel path confirms discard and leaves the workout unchanged |
-| SC-001 | Manual timing on simulator per [quickstart](quickstart.md) step 1 | Deferred by the maintainer 2026-12-11 | Maintainer manual timing (quickstart step 1); the automated correction flow runs in about 18 s including launch |
+| SC-001 | Automated run of [quickstart](quickstart.md) step 1's flow, counting taps and timing each step | Passed 2026-12-13 | 5 taps plus one keystroke; saved with "Edited" shown 7.5–7.6 s after the Routines screen, in 3 automated runs (local, Xcode 27.2, iPhone 17 Pro simulator on iOS 27.0, animations on). Maintainer accepted this instead of a stopwatch timing on 2026-12-13. The app's share is about 7.6 s of the 30 s budget; a person's reading and typing time is not measured. `testCompletedWorkoutIsCorrectedFromHistory` follows the same 5-tap path in CI. |
 | SC-002 | Covered by FR-008 checks | Passed | FR-008 evidence |
 | SC-003 | Covered by FR-007 termination tests | Passed | FR-007 evidence |
 | SC-004 | Covered by FR-010 checks | Passed | FR-010 evidence |
@@ -139,7 +139,7 @@ Covering checks before review: `bash scripts/check-rust.sh`, `SIMULATOR_UDID=<ud
 
 New UI test identities are added to `REQUIRED_NATIVE_TESTS` in `scripts/ci-policy.py`.
 
-Covering runs on 2026-12-11 (local Apple silicon, Xcode 27, iPhone 17 Pro simulator on iOS 26.5; hosted CI on Xcode 26.6 not yet run):
+Covering runs on 2026-12-11 (local Apple silicon, Xcode 27, iPhone 17 Pro simulator on iOS 26.5):
 
 - `bash scripts/check-rust.sh`: passed (core 58, store 29 + 18, FFI 1).
 - `cargo +1.91 check --workspace --all-targets --all-features --locked`: passed.
@@ -147,12 +147,17 @@ Covering runs on 2026-12-11 (local Apple silicon, Xcode 27, iPhone 17 Pro simula
 - `SIMULATOR_UDID=<dedicated> bash scripts/check-apple.sh`: passed, 44 native tests without skips and all required identities.
 - Debug simulator build with `-warn-long-expression-type-checking=150`: no warnings.
 
-SC-001's manual timing is deferred by the maintainer (2026-12-11); the status stays Implementing until it is recorded.
+Hosted CI (Xcode 26.6, `macos-26`): PR #129's final run [49177035021](https://github.com/kafkade/rook/actions/runs/49177035021) passed every job; Apple validation took 37 minutes, with 44 native tests passed without skips. `testCompletedWorkoutIsCorrectedFromHistory` took 48.8 s, `testDeletingAWorkoutAsksForConfirmation` 26.2 s, and `testEditedTimingChangesDuration` 16.3 s. The PR merged on 2026-12-13 as `e1c3914` and closed #26.
+
+SC-001 was first deferred (2026-12-11), then verified by automated evidence that the maintainer accepted (2026-12-13): see the Verification table.
 
 Suggested delivery: two PRs. (1) Rust core, store, archive, FFI, and Swift transport tests. (2) Swift editor, delete wording, UI tests, required identities, and documentation (`docs/architecture.md`, `live.rs` docs, `PRODUCT.md`, `CHANGELOG.md`).
 
 ## Revisions
 
+- 2026-12-13 (verification method, maintainer decision): SC-001 is verified by an automated run of the correction flow (tap count and app time) instead of a stopwatch timing. A walk-through with the Mac keyboard in Xcode 27's Device Hub lost keystrokes on every screen (also the active workout), so a manual time measured the simulator's input rather than rook. A timing check on a phone remains optional.
+- 2026-12-13 (fix found in the SC-001 walk-through, no design change): rejected edits showed "RookKit.RookError.Operation(message: …)" because UniFFI describes errors with `String(reflecting:)`. `RookError` now describes itself with the Rust message, which fixes every screen that shows a Rust error; `EngineTests` checks it through the bindings.
+- 2026-12-13 (test fix, no design change): PR #129's first hosted run reached the Apple job's 45-minute limit with all 44 tests passing. `testCompletedWorkoutIsCorrectedFromHistory` took 63 s, above the 60 s per-test goal (#119): replacing a value by typing cost about 5.5 s per edit on the runner, and review-only screenshots about 5 s. It now edits with one keystroke each time and keeps no screenshots; the final run took 48.8 s (see `docs/ci.md`).
 - 2026-12-11 (maintainer-requested addition): a local accessibility audit (`apple/RookAccessibilityUITests`, scheme `RookAccessibility`, `scripts/check-accessibility.sh`) modeled on toku's. Its first run found section headers and footers at about 3.3:1 contrast; they now use the approved `RookColor.secondary` token (DESIGN.md).
 - 2026-12-11 (implementation note, no design change): the editor binds typed set values directly and applies draft changes one at a time, after a UI test caught Save storing an intermediate keystroke (10 kg instead of 100 kg) when typed text reached the editor through `onChange`.
 - 2026-12-11 (R7, accepted): FR-014's "only workouts started afterwards see corrected previous performance" applies to values filled into sets. The active workout's stored values never change from a history edit; its "previous" hints are recomputed from history and show corrected values immediately.
@@ -164,3 +169,4 @@ Suggested delivery: two PRs. (1) Rust core, store, archive, FFI, and Swift trans
 | 2026-12-11 | Plan | Maintainer accepted plan 002, ADR 0015, and the R7 clarification. Implementation is not yet authorized. |
 | 2026-12-11 | Implementation | Maintainer authorized implementing spec 002 ("implement spec 002"). |
 | 2026-12-11 | Verification | Maintainer deferred SC-001's manual timing until later. |
+| 2026-12-13 | Verification | Maintainer accepted automated SC-001 evidence (5 taps, 7.6 s app time) instead of manual timing; spec 002 Implemented. |

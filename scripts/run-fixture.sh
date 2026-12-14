@@ -18,7 +18,16 @@ xcodebuild -project apple/Rook.xcodeproj -scheme Rook -configuration Debug \
 
 xcrun simctl boot "$SIMULATOR" 2>/dev/null || true
 xcrun simctl bootstatus "$SIMULATOR" -b
-open -a Simulator --args -CurrentDeviceUDID "$SIMULATOR"
+# Open the viewer from the selected Xcode: Xcode 27 replaced Simulator with
+# Device Hub, and `open -a Simulator` can find an older Xcode's Simulator,
+# which crashes against the newer simulator services.
+DEVELOPER="$(xcode-select -p)"
+if [[ -d "$DEVELOPER/../Applications/DeviceHub.app" ]]; then
+  open "$DEVELOPER/../Applications/DeviceHub.app"
+  printf 'Select the simulator %s in Device Hub to see it.\n' "$SIMULATOR"
+else
+  open "$DEVELOPER/Applications/Simulator.app" --args -CurrentDeviceUDID "$SIMULATOR"
+fi
 APP=target/manual/Build/Products/Debug-iphonesimulator/Rook.app
 BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
 xcrun simctl install "$SIMULATOR" "$APP"

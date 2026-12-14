@@ -186,6 +186,6 @@ The plan suggests two PRs:
 
 ## Phase N+1: Verification and documentation
 
-- [x] TV01 Fill the plan's Verification table with each command, result, and evidence, including quickstart step 1 timing for SC-001 (verified: plan Verification table filled; SC-001 manual timing deferred by the maintainer 2026-12-11)
+- [x] TV01 Fill the plan's Verification table with each command, result, and evidence, including quickstart step 1 timing for SC-001 (verified: plan Verification table filled; SC-001 manual timing deferred by the maintainer 2026-12-11, then verified 2026-12-13 by automated evidence the maintainer accepted: 5 taps, 7.6 s app time)
 - [x] TV02 Update directly related documentation (`PRODUCT.md` capabilities) and the changelog's Unreleased section in `CHANGELOG.md` (verified: PRODUCT.md and CHANGELOG.md updated; Markdown lint passed)
-- [ ] TV03 Update the release contract or issue checklists (R-16, #26) only as far as the evidence supports, and only with authorization for issue changes (open: needs maintainer authorization for #26; SC-001 manual check pending)
+- [x] TV03 Update the release contract or issue checklists (R-16, #26) only as far as the evidence supports, and only with authorization for issue changes (verified: #129 merged 2026-12-13 and closed #26; the maintainer ticked #26 in tracking issue #97; the release contract records scope, not status, so it is unchanged)
