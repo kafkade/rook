@@ -254,7 +254,28 @@ A local pass on a newer Xcode does not guarantee one on CI's pinned Xcode 26.6:
   38 s to 27 s (`testCaptureRestTimerPauseAndLockScreen`), 29 s to 21 s
   (`testCustomExercisesAreCreatedMergedAndArchivedWithHistoryKept`), and 43 s
   to 35 s (`testEmptyWorkoutIsBuiltLiveSurvivesRelaunchAndSavesAsARoutine`)
-  locally on Xcode 27. Hosted timings are not yet confirmed.
+  locally on Xcode 27. On hosted PR #134 run
+  [49395715207](https://github.com/kafkade/rook/actions/runs/49395715207) they
+  took 64.6 s, 32.5 s, 24.3 s, and 61.5 s. Screenshots there cost 0.2–0.5 s
+  each (2.3 s for the Dynamic Island screen), so the review screenshots stay.
+- **The first UI test pays for the simulator's first boot (#126).**
+  `check-apple.sh` boots a never-used simulator, which is still migrating data
+  when tests start, and XCTest runs tests alphabetically. In run 49395715207
+  the first test, `testCaptureEmptyStartedWorkoutLightDarkAndLargeText`, spent
+  26.2 s on its first launch (later launches took 4–12 s) and 16.4 s on its
+  first menu tap (1.4 s elsewhere); on a never-used local simulator its first
+  tap failed after a 60 s accessibility timeout. `RookUITests.setUp()` (the
+  class method) now launches an empty isolated store once per run, taps
+  History, and terminates, so suite setup absorbs that cost instead of the
+  first test's allowance. On a never-used local simulator the test then passed
+  in 27.4 s.
+- **Picker rows without search (#126).**
+  `testEmptyWorkoutIsBuiltLiveSurvivesRelaunchAndSavesAsARoutine` picks the
+  library's first two rows instead of searching, which
+  `testLibraryPickerSearchesAliasesAndLinksAnExercise` covers; its two searched
+  picks took 16.7 s hosted. Locally it went from 33–35 s to 30 s, and the
+  capture test from 25 s to 23 s in a full run. Hosted results: pending this
+  PR's run.
 - **Lock Screen capture is opt-in.** `testCaptureRestTimerPauseAndLockScreen`
   captures the Dynamic Island; it locks the simulator for a Lock Screen capture
   only with `TEST_RUNNER_ROOK_CAPTURE_LOCK_SCREEN=1`, because the simulator
@@ -329,6 +350,27 @@ its time budget (#130) under these rules:
 - A cache miss or restore failure is not an error; the job builds from
   scratch. Other jobs stay uncached until timing evidence justifies a cache
   under the same rules.
+
+Measured Apple job times (#130, target under 30 minutes). Both cold runs missed
+the cache: PR #134 run
+[49395715207](https://github.com/kafkade/rook/actions/runs/49395715207) took
+37m26s, and the main run after its merge,
+[49403400324](https://github.com/kafkade/rook/actions/runs/49403400324), took
+39m53s and saved the cache (31 s). Their `check-apple.sh` phases:
+
+| Phase | PR (cold) | main (cold) | PR (warm) |
+| --- | --- | --- | --- |
+| Host Rust build (includes target install, crate index) | 2m45s | 3m06s | pending |
+| UniFFI bindgen and simulator Rust build | 4m59s | 5m54s | pending |
+| Device Rust build | 2m09s | 2m06s | pending |
+| Swift transport test | 0m50s | 0m46s | pending |
+| Release iPhone and Mac builds | 2m34s | 2m41s | pending |
+| Simulator boot (first-boot data migration) | 1m50s | 1m49s | pending |
+| UI test build and run (test execution) | 20m57s (15.9 min) | 22m01s (17.1 min) | pending |
+| Whole job | 37m26s | 39m53s | pending |
+
+Rust work is about 10–11 minutes of a cold job; the cache can remove only the
+dependency part of it, since the workspace crates always rebuild.
 
 Weekly dependency monitoring checks advisories, licenses, sources, and bans
 even when no code changes occur. It reports failures in Actions without
