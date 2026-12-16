@@ -4,7 +4,7 @@
 
 **Input**: Feature specification from `specs/003-plate-calculator/spec.md` (accepted 2026-12-15; D1 = A, D2 = C, D3 = B, D4 = B, D5 = C with mockup B; calculator sheet mockup approved)
 
-**Status**: Accepted 2026-12-15; implementation authorized 2026-12-15. Implemented locally 2026-12-15; all local checks pass; hosted CI pending.
+**Status**: Implemented 2026-12-16 (merged in #136). Accepted 2026-12-15; implementation authorized 2026-12-15. All local and hosted checks pass.
 
 ## Summary
 
@@ -151,7 +151,7 @@ Covering runs on 2026-12-15 (local Apple silicon, Xcode 27, dedicated iPhone 17 
 - `bash scripts/check-accessibility.sh`: passed, 4 of 4 (rerun 2026-12-16 after the workout-screen fixes, with `check-apple.sh` again passing 46 tests).
 - Debug simulator build with `-warn-long-expression-type-checking=150`: no warnings.
 
-Hosted CI (Xcode 26.6) has not run this change yet.
+Hosted CI (Xcode 26.6, `macos-26`): PR #136's first run [49864813529](https://github.com/kafkade/rook/actions/runs/49864813529) failed one UI test (see Revisions, 2026-12-16 test fix); the final run [49892391559](https://github.com/kafkade/rook/actions/runs/49892391559) passed every job, with Apple validation in 32 minutes. The PR merged on 2026-12-16 as `54a2e6f` and closed #27.
 
 Suggested delivery: two PRs. (1) Rust core, store, archive, FFI, and Swift transport tests. (2) Swift row summary, sheet, inventory screen, fixture, UI and accessibility tests, required identities, and documentation (`docs/architecture.md`, `PRODUCT.md`, `CHANGELOG.md`).
 
@@ -163,6 +163,7 @@ Suggested delivery: two PRs. (1) Rust core, store, archive, FFI, and Swift trans
 - 2026-12-15 (accessibility audit scope), superseded 2026-12-16: the workout screen's default-size findings were first left for a follow-up.
 - 2026-12-16 (maintainer-requested fix): the workout screen now passes the audit at the default size too, audited at its top and scrolled to its end. Fixes: the reps column is 58 pt with an em dash placeholder (the "Reps" placeholder was clipped); the Set header doesn't truncate; Add workout note, Add set, and Add exercise use a wrapping row action instead of a truncating `Label`; the exercise footer wraps; the summary card's progress bars are one accessibility element (each 4 pt bar was too small a target); the Previous cell is one row-height element whose label includes effort and note details; the completion checkmark scales with its circle instead of a fixed font size; plate-line glyphs are hidden from VoiceOver. The audit's default-size "may be clipped at larger sizes" predictions on static text are logged rather than failed, as its Dynamic Type predictions already were, because the largest-size run renders and audits that size; text fields are still enforced.
 - 2026-12-15 (implementation note): the calculator, bar, and plate sheets gain the keyboard Done the workout already has, since the decimal pad has no return key; the accessibility audit found the keyboard could not be dismissed.
+- 2026-12-16 (test fix, no design change): on the hosted runner `testCaptureEmptyStartedWorkoutLightDarkAndLargeText` tapped "Remove exercise" as soon as the menu item existed and the tap was ignored (the menu's opening isn't covered by `ROOK_TEST_ANIMATIONS=off`); it now waits with `tapHittable`, like the suite's other menu taps.
 - 2026-12-15 (test fix): `testRestAdjustsAndPausingStopsTheWorkoutClock` scrolls to the exercise footer, which the example routine's barbell plate lines can push below the fold.
 
 ## Approval

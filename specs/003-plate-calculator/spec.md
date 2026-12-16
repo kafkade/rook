@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-15
 
-**Status**: Accepted 2026-12-15. Planning and implementation are not yet authorized.
+**Status**: Accepted 2026-12-15. Implemented 2026-12-16 (merged in #136).
 
 **Input**: User description: "#27": issue "Plate calculator with bar and plate inventory" (release requirement R-17). Loading the bar quickly matters more than arithmetic between sets. Configurable bars and plate inventory in kg and lb; show plates per side for any target weight from the set row, flagging unreachable loads. Acceptance: greedy-with-inventory algorithm in Rust with tests; kg and lb inventories; opens from a set row in one tap.
 
