@@ -1,6 +1,24 @@
 import XCTest
 
 final class RookUITests: XCTestCase {
+    /// Pays a freshly booted simulator's first-launch cost once per run (#126). On
+    /// hosted CI the first test's launch took 26 s and its first menu tap 16 s while
+    /// later tests took 5–9 s and about 1 s; on a never-used simulator the first tap
+    /// timed out after 60 s querying SpringBoard. Done here, it is not charged to
+    /// whichever test runs first alphabetically.
+    override class func setUp() {
+        super.setUp()
+        MainActor.assumeIsolated {
+            let app = XCUIApplication()
+            app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
+            app.launchEnvironment["ROOK_TEST_ANIMATIONS"] = "off"
+            app.launch()
+            let history = app.tabBars.buttons["History"]
+            if history.appears(within: 60) { history.tap() }
+            app.terminate()
+        }
+    }
+
     // One test per boundary: each scenario needs two cold launches, so a single
     // loop over every boundary exceeds the per-test execution allowance on CI.
     @MainActor
@@ -574,22 +592,22 @@ final class RookUITests: XCTestCase {
         settle()
         capture(app, name: "adhoc-empty")
         add.tap()
-        searchPicker(app, for: "bench")
-        let bench = app.buttons["exercise-option-rook:barbell-bench-press"]
-        XCTAssertTrue(bench.appears(within: 10))
-        bench.tap()
+        // The library's first rows need no search, which the picker test covers;
+        // each search cost about 3.5 s on hosted runners (#126).
+        let first = app.buttons["exercise-option-rook:ab-wheel-rollout"]
+        XCTAssertTrue(first.appears(within: 10))
+        first.tap()
         XCTAssertTrue(app.buttons["complete-0-0"].appears(within: 10))
         app.buttons["add-exercise"].tap()
-        searchPicker(app, for: "cable row")
-        let row = app.buttons["exercise-option-rook:seated-cable-row"]
-        XCTAssertTrue(row.appears(within: 10))
-        row.tap()
+        let next = app.buttons["exercise-option-rook:arnold-press"]
+        XCTAssertTrue(next.appears(within: 10))
+        next.tap()
         let second = app.buttons["exercise-actions-1"]
         XCTAssertTrue(second.appears(within: 10))
         second.tap()
         tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "Move up")), "Exercises move up")
         XCTAssertTrue(
-            app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "exercise-actions-0", "Seated cable row"))
+            app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "exercise-actions-0", "Arnold press"))
                 .firstMatch.appears(within: 10),
             "The moved exercise is first"
         )
@@ -601,7 +619,7 @@ final class RookUITests: XCTestCase {
         XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
         app.buttons["resume-workout"].tap()
         XCTAssertTrue(app.buttons["exercise-actions-0"].appears(within: 10))
-        XCTAssertTrue(app.buttons["exercise-actions-0"].label.contains("Seated cable row"), "The order survives relaunch")
+        XCTAssertTrue(app.buttons["exercise-actions-0"].label.contains("Arnold press"), "The order survives relaunch")
         XCTAssertEqual(app.buttons["complete-0-0"].value as? String, "Completed")
 
         app.buttons["finish-workout"].tap()
@@ -614,6 +632,7 @@ final class RookUITests: XCTestCase {
         // Appending keeps typing short (about 0.4 s per key on hosted runners).
         let routine = title + " pull"
         typeAtEnd(name, " pull")
+        XCTAssertEqual(name.value as? String, routine, "Every key reached the name")
         app.buttons["save-workout-routine"].tap()
         let saved = app.alerts["Routine saved"]
         XCTAssertTrue(saved.appears(within: 10))
