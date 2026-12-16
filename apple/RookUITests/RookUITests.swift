@@ -656,7 +656,9 @@ final class RookUITests: XCTestCase {
         app.buttons["exercise-actions-0"].tap()
         XCTAssertTrue(app.buttons["Remove exercise"].appears(within: 10))
         capture(app, name: "adhoc-actions")
-        app.buttons["Remove exercise"].tap()
+        // Menu items exist before the menu accepts touches; a bare tap during its opening
+        // was ignored on the hosted runner (PR #136, run 49864813529).
+        tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "Remove exercise")), "The exercise menu offers Remove")
         XCTAssertTrue(app.alerts.firstMatch.appears(within: 10), "Removing an exercise asks first")
         capture(app, name: "adhoc-remove")
         app.alerts.buttons["Keep exercise"].tap()
