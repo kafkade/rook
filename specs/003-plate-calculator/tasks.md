@@ -199,6 +199,6 @@ The plan suggests two PRs:
 
 ## Phase N+1: Verification and documentation
 
-- [x] TV01 Fill the plan's Verification table with each command, result, and evidence (verified: plan Verification table filled; hosted CI pending)
+- [x] TV01 Fill the plan's Verification table with each command, result, and evidence (verified: plan Verification table filled; hosted CI run 49892391559 passed on PR #136, merged 2026-12-16)
 - [x] TV02 Update directly related documentation (`docs/architecture.md` for the plates module and stateless exports, `PRODUCT.md` capabilities) and the changelog's Unreleased section in `CHANGELOG.md` (verified: docs/architecture.md, PRODUCT.md, SECURITY.md (format versions), DESIGN.md, CHANGELOG.md Unreleased; Markdown lint passed)
 - [x] TV03 Update the release contract or issue checklists (R-17, #27) only as far as the evidence supports, and only with authorization for issue changes (verified: release contract unchanged (R-17 wording already updated); #27 acceptance criteria ticked with an evidence comment, authorized by the maintainer 2026-12-16; progress noted on #60)
