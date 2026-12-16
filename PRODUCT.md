@@ -55,6 +55,10 @@ must remain independent of later routine edits.
   effort, notes, timing, sets, and exercises) and are marked with the date of
   the last edit; previous values aren't kept. Deleting a workout asks for
   confirmation. Routine edits never change history.
+- Barbell and Smith machine sets show the plates to load per side, from kg
+  and lb plate inventories and named bars kept on the device. Loads the
+  plates can't make are flagged with the nearest ones; choosing one sets the
+  weight without completing the set.
 - No silent plaintext or new-key fallback on storage errors.
 - A native macOS review and planning app is planned for 1.0 (ADR 0013).
 - A bundled starter exercise library with search and muscle/equipment

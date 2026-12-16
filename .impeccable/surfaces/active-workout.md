@@ -44,3 +44,10 @@ and VoiceOver verification remain documented limitations.
 The #20 measure rows were captured in light, dark, and accessibility XXXL; the
 review found picker results defaulting carries to km and a checkmark
 outgrowing its fixed circle at large text, both fixed and recaptured.
+The plate calculator (#27, spec 003) follows user-picked mockup B: barbell
+rows show a drawn-sleeve per-side summary under the row that opens the
+calculator. The calculator sheet and plates-and-bars settings follow the
+approved sheet mockup, with Done only (accepted with plan 003). Built and
+captured in light, dark, and accessibility XXXL; the sheet, unreachable
+state, and Plates and bars pass the accessibility audit at both sizes, and
+the workout screen with plate lines at the largest size.

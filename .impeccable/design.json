@@ -15,7 +15,9 @@
       "secondary-light": { "role": "neutral", "displayName": "Secondary slate text · light" },
       "secondary-dark": { "role": "neutral", "displayName": "Secondary slate text · dark" },
       "track-light": { "role": "neutral", "displayName": "Incomplete track · light" },
-      "track-dark": { "role": "neutral", "displayName": "Incomplete track · dark" }
+      "track-dark": { "role": "neutral", "displayName": "Incomplete track · dark" },
+      "warning-light": { "role": "semantic", "displayName": "Unreachable load · light" },
+      "warning-dark": { "role": "semantic", "displayName": "Unreachable load · dark" }
     },
     "typographyMeta": {
       "title": { "displayName": "Native Title · bold", "purpose": "SwiftUI title for the active routine, rest clock, and privacy title; size follows Dynamic Type." },
