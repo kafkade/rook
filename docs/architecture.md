@@ -157,6 +157,22 @@ edits. Schema 9 and archive version 8 add the optional `edited_ms` without
 tables; version 5–7 archives read unchanged. Deleting a finished workout
 still needs confirmation and doesn't change earlier backups.
 
+Plate inventories (spec 003) are settings: kg and lb inventories of plates
+(counted individually, loaded in pairs) and named bars, plus the bar
+remembered per exercise ID and unit. `rook-core`'s `plates` module owns the
+defaults, validation, and the calculation, which works in integer hundredths
+of one unit and never converts between kg and lb. Per-suffix reachability
+bitsets give the heaviest-first loading (greedy's answer whenever greedy
+succeeds, backtracking otherwise) and, for an unreachable target, the
+nearest makeable totals below and above. The calculation and the bar lookup
+are stateless UniFFI exports that Swift calls directly, like exercise search,
+so a row's plate line follows typing; inventory changes and bar choices are
+engine methods, each one transaction that validates the whole archive.
+Exercise merge carries bar choices like remembered rests. Schema 10 and
+archive version 9 add the optional `settings.plates` without tables; it is
+omitted while it equals the defaults, and version 5–8 archives read with
+the defaults.
+
 Schema 4 adds no tables: it marks stores whose routines and workouts may
 reference bundled `rook:` IDs, so older binaries refuse them as newer instead
 of failing validation. Archive version 3 does the same for backups; version 2

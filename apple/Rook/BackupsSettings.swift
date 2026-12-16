@@ -46,6 +46,8 @@ struct SettingsView: View {
                     Text("RIR").tag(EffortScale.rir)
                 }
                 .accessibilityIdentifier("effort-scale")
+                NavigationLink("Plates and bars") { PlatesAndBarsView(initialUnit: model.unit) }
+                    .accessibilityIdentifier("plates-and-bars")
             } header: {
                 Text("Training")
             } footer: {

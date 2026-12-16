@@ -14,6 +14,8 @@ colors:
   secondary-dark: "rgb(70% 77% 85%)"
   track-light: "rgb(76% 81% 87%)"
   track-dark: "rgb(21% 28% 37%)"
+  warning-light: "rgb(60.4% 20.4% 7.1%)"
+  warning-dark: "rgb(96.5% 72.5% 54.1%)"
 typography:
   title:
     fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif"
@@ -106,7 +108,11 @@ Frontmatter percentages preserve the UIColor RGB fractions in `apple/Rook/Theme.
 - **Navy/slate canvas — `canvas-light` / `canvas-dark`:** root, list background with hidden default scroll background, and privacy cover.
 - **Raised list surface — `surface-light` / `surface-dark`:** routine, workout, history, and form rows. Transparent narrative rows expose the canvas.
 - **Secondary slate text — `secondary-light` / `secondary-dark`:** elapsed/count metadata, previous values, explanations, the active-workout exercise footer, and the section headers and footers of the workout detail and history editor. These explicitly use `RookColor.secondary`: the system's default header and footer gray measures about 3.3:1 on the canvas, below 4.5:1 (accessibility audit, 2026-12-11).
-- **Incomplete track — `track-light` / `track-dark`:** incomplete completion-button tint. It is not an extracted specification for the system ProgressView track.
+- **Incomplete track — `track-light` / `track-dark`:** incomplete completion-button tint, and the bar and collar of the drawn plate sleeve. It is not an extracted specification for the system ProgressView track.
+
+### Warning
+
+- **Unreachable load — `warning-light` / `warning-dark`:** burnt orange `#9A3412` in light and peach `#F6B98A` in dark, about 8.5 : 1 on the surface in both. Used only for a plate load the bar and plates can't make: the row's "Can't make 141 · try 140 or 142.5" line and the calculator's flag, whose row background is the warning at 12% over the surface. Never for errors, destructive actions, or decoration.
 - **System primary and status:** ordinary primary text and incomplete-marker foreground remain SwiftUI `Color.primary`; native destructive roles and the chart's `.red` error text remain system-managed. No fixed RGB substitute is defined.
 
 **The Native Foreground Rule.** Keep primary text system-managed and pair each adaptive accent with its matching on-accent foreground.
@@ -158,7 +164,7 @@ SwiftUI owns button corners, rounded-border text fields, list rows, segmented pi
 
 ### Numeric field
 
-Workout weight/repetition fields use `.roundedBorder`, centered body text with tabular digits, decimal/number keyboards, and explicit contextual accessibility labels. The native keyboard toolbar provides Done. Previous values come only from matching completed stored sets; absence displays an em dash. Accessibility rows expose weight units and repetition labels separately. Routine-editor numeric fields instead retain trailing-aligned native Form presentation.
+Workout weight/repetition fields use `.roundedBorder`, centered body text with tabular digits, decimal/number keyboards, and explicit contextual accessibility labels. The reps field is 58 pt wide with an em dash placeholder, so its placeholder never truncates. The Previous cell is one accessibility element as tall as the row, reading the previous value and any effort and note details. List-row actions (Add workout note, Add set, Add exercise) are an icon and a wrapping title, not a truncating `Label`. The native keyboard toolbar provides Done. Previous values come only from matching completed stored sets; absence displays an em dash. Accessibility rows expose weight units and repetition labels separately. Routine-editor numeric fields instead retain trailing-aligned native Form presentation.
 
 ### Native navigation and forms
 
@@ -184,6 +190,12 @@ In the active workout the set number is a menu: one tap opens the native choices
 
 Set rows are tailored to the exercise's measure, keeping the Set and Previous columns and the completion mark: weight × reps shows unit and Reps; bodyweight reps shows a ± toggle for added or assisted load beside the load field; reps only shows one Reps field; duration shows optional +load and a Time field (m:ss); distance shows optional +load and a distance field with a unit menu (m, km, mi, yd); distance × time shows distance and Time. Column headers name the unit when it is fixed. Previous values and History read back in the entered units.
 
+### Plate line and calculator
+
+Barbell and Smith machine weight × reps rows (spec 003) carry a plate line under the row, aligned with the Previous column and inside a 44 pt hit target: a drawn sleeve (collar, then plates heaviest first, sized relative to the inventory's heaviest plate, 18 pt high scaled with Dynamic Type) and the per-side numerals ("25 · 25 · 10"), with a trailing chevron. It uses the accent on sets not yet completed and secondary slate on completed sets; an unreachable load swaps the sleeve for an `exclamationmark.triangle` and the warning color. A row with no weight shows a sample sleeve and "Plates". At accessibility sizes the line sits under the weight field with the sleeve above the numerals, so lists wrap whole. VoiceOver reads one label ("Plates per side: 25, 25, 10 kilograms") with the hint "Opens the plate calculator".
+
+The calculator is a full-height sheet with Done only (it holds nothing to discard): a large-title tabular target field with its unit, a native menu picker for the bar (remembered per exercise), and either a full-width labelled sleeve with Per side and Loaded totals, or the warning flag with Nearest loads and bordered "Use this weight" buttons. Settings › Plates and bars is a native form with a kg/lb segmented control, plate counts as steppers, and a bars list edited in a sheet. Section headers and footers use `RookColor.secondary`.
+
 ### Building a workout live
 
 Routines offers **Start empty workout** as a native list row with a plus-circle symbol and a footer, below the first-run invitation or above Your routines; it is disabled while a workout is active. An empty workout shows its time-of-day title, `0 / 0 sets`, and one surface row that invites the first exercise with a full-width `rookPrimary()` **Add exercise**; once exercises exist, Add exercise becomes a plain 44 pt row after the last exercise. Both open the existing exercise picker.
@@ -202,6 +214,7 @@ Settings › Exercises is a native inset list with a persistent search field: a 
 
 - `apple/Rook/Theme.swift`: adaptive role definitions; list, prominent-action, privacy-cover, and alert-host modifiers.
 - `apple/Rook/WorkoutView.swift`: workout hierarchy, explicit secondary footer, accessibility reflow, rest controls, numeric fields, progress and completion states.
+- `apple/Rook/PlateCalculator.swift` and `apple/Rook/PlateInventory.swift`: plate line, drawn sleeve, calculator sheet, and Plates and bars.
 - `apple/Rook/RookApp.swift`: application tint, native tab/stack/presentation hierarchy, routine and empty-state patterns.
 - `apple/Rook/RoutineEditor.swift`: native routine form, numeric presentation, steppers, save/error states.
 - `apple/Rook/HistoryProgress.swift`: stored-record lists/details, separate native charts, segmented measurement selection, honest empty/error states.

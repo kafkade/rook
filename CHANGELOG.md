@@ -81,6 +81,13 @@
   and now notes that earlier backups keep it. Backups are now archive version
   8; older backups still restore. Section headings and notes in a workout's
   details are higher contrast.
+- See what to load on the bar: barbell and Smith machine sets show the plates
+  per side under the set, and one tap opens a plate calculator. Loads your
+  plates can't make are flagged with the nearest ones, and "Use this weight"
+  sets one without completing the set. Set up your plates and bars in kg and
+  lb in Settings › Plates and bars; the bar you choose for an exercise is
+  remembered. Backups are now archive version 9; older backups still restore
+  with the standard plates.
 
 ### Changed
 
@@ -122,6 +129,10 @@
   a restored journal; distinguish cleanup/notification warnings from data success.
 - Error alerts show the explanation, such as "The finish time must be after
   the start time.", instead of an internal error name.
+- The active workout passes the accessibility audit at the default text size:
+  the reps placeholder, Set header, row actions, and exercise footer no longer
+  truncate, the progress summary and previous values are larger VoiceOver
+  targets, and the completion checkmark scales with text size.
 
 - Align Rust and bundled native host dependencies with RookKit's macOS 14
   deployment floor, with archive/dylib metadata checks before Swift linking.

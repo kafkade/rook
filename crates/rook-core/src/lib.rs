@@ -9,18 +9,20 @@ mod library;
 mod live;
 mod manage;
 mod measure;
+mod plates;
 mod session;
 pub use history::*;
 pub use library::*;
 pub use manage::*;
 pub use measure::*;
+pub use plates::*;
 pub use session::{active_ms, paused_ms};
 
 pub const MAX_EXERCISES: usize = 50;
 pub const MAX_SETS: u32 = 100;
 pub const MAX_REST_SECONDS: u32 = 3_600;
 pub const KG_PER_POUND: f64 = 0.453_592_37;
-pub const ARCHIVE_VERSION: u32 = 8;
+pub const ARCHIVE_VERSION: u32 = 9;
 /// Rest for an exercise added mid-workout that was never performed before.
 pub const DEFAULT_REST_SECONDS: u32 = 90;
 pub const MAX_SET_NOTE_CHARS: usize = 500;
@@ -73,6 +75,9 @@ pub struct Settings {
     /// Remembered rest per exercise ID, set from the active workout.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub rest_defaults: BTreeMap<String, u32>,
+    /// Plate inventories and remembered bars (spec 003); omitted while default.
+    #[serde(default, skip_serializing_if = "PlateSettings::is_default")]
+    pub plates: PlateSettings,
 }
 
 fn enabled() -> bool {
@@ -97,6 +102,7 @@ impl Default for Settings {
             rest_live_activity: true,
             lock_screen_detail: false,
             rest_defaults: BTreeMap::new(),
+            plates: PlateSettings::default(),
         }
     }
 }
@@ -862,6 +868,7 @@ impl Archive {
             known(id)?;
             validate_rest(*seconds)?;
         }
+        self.settings.plates.validate(known)?;
         let mut routine_ids = HashSet::new();
         let mut template_ids = HashSet::new();
         for routine in &self.routines {

@@ -24,6 +24,12 @@ enum RookColor {
     static let onAccent = adaptive(
         .white, UIColor(red: 0.063, green: 0.114, blue: 0.188, alpha: 1)
     )
+    /// Unreachable plate loads (spec 003): burnt orange #9A3412 in light,
+    /// peach #F6B98A in dark; both at least 4.5:1 on the surface.
+    static let warning = adaptive(
+        UIColor(red: 0.604, green: 0.204, blue: 0.071, alpha: 1),
+        UIColor(red: 0.965, green: 0.725, blue: 0.541, alpha: 1)
+    )
     static let track = adaptive(
         UIColor(red: 0.76, green: 0.81, blue: 0.87, alpha: 1),
         UIColor(red: 0.21, green: 0.28, blue: 0.37, alpha: 1)

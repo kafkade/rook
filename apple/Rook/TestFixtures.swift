@@ -28,6 +28,11 @@ enum TestFixture: String {
     /// The same workout after a saved edit set it to start six hours ago and
     /// finish five hours later, for timing edits.
     case historyLongSession = "history-long-session"
+    /// An active barbell back squat: a completed 60 kg warm-up and 140 kg set,
+    /// then 140 kg, 141 kg (which the default plates can't make), and a set
+    /// with no weight yet, with a 15 kg Technique bar added to the kg
+    /// inventory. For the plate calculator.
+    case plates = "plates"
 
     static func seed(named name: String, into engine: RookEngine) throws {
         guard let fixture = TestFixture(rawValue: name) else {
@@ -64,6 +69,8 @@ enum TestFixture: String {
             }
             _ = try engine.setCompleted(setId: set.id, completed: true)
             _ = try engine.finishWorkout()
+        case .plates:
+            try Self.platesWorkout(in: engine)
         case .historyCorrection:
             _ = try Self.correctionWorkout(in: engine)
         case .historyLongSession:
@@ -101,6 +108,27 @@ enum TestFixture: String {
             )
             _ = try engine.skipRest()
         }
+    }
+
+    static let techniqueBarID = "6f1c2a7e-3b4d-4e5f-8a9b-0c1d2e3f4a5b"
+
+    private static func platesWorkout(in engine: RookEngine) throws {
+        var inventory = defaultPlateSettings().kg
+        inventory.bars.append(Bar(id: techniqueBarID, name: "Technique bar", weight: 15))
+        _ = try engine.replacePlateInventory(unit: .kg, inventory: inventory)
+        _ = try engine.startEmptyWorkout(name: "Leg day")
+        guard let squat = try engine.addWorkoutExercise(exerciseId: "rook:barbell-back-squat").active?.exercises.first else {
+            throw StorageFailure.message("The plates fixture has no exercise.")
+        }
+        for _ in 0..<4 { _ = try engine.addSet(exerciseId: squat.id) }
+        guard let sets = try engine.readSnapshot().active?.exercises.first?.sets, sets.count == 5 else {
+            throw StorageFailure.message("The plates fixture has the wrong sets.")
+        }
+        for (set, (kg, completed)) in zip(sets, [(60.0, true), (140, true), (140, false), (141, false)]) {
+            _ = try engine.updateSet(setId: set.id, patch: .weight(kg, unit: .kg, reps: 5), completed: completed)
+        }
+        _ = try engine.setSetKind(setId: sets[0].id, kind: .warmup)
+        _ = try engine.skipRest()
     }
 
     /// Finishes the correction workout and returns its ID.

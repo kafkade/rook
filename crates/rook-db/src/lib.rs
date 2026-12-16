@@ -7,10 +7,10 @@ use age::secrecy::SecretString;
 use rook_core::{
     ARCHIVE_VERSION, Archive, Effort, Exercise, ExerciseDraft, ExerciseInput, HistoryEdit,
     MAX_EXERCISE_NOTE_CHARS, MAX_SET_NOTE_CHARS, MAX_SETS, MAX_WORKOUT_NOTE_CHARS, MergePreview,
-    PreferencesPatch, Routine, SetKind, SetPatch, Settings, ValidationError, Workout, WorkoutSet,
-    apply_patch, catalog, clean_note, copy_values, create_user_exercise, edit_user_exercise,
-    fill_entered_units, merge_exercises, merge_preview, migrate_v1, reset_targets_for,
-    set_user_exercise_archived, v1, validate_id,
+    PlateInventory, PreferencesPatch, Routine, SetKind, SetPatch, Settings, ValidationError,
+    WeightUnit, Workout, WorkoutSet, apply_patch, catalog, clean_note, copy_values,
+    create_user_exercise, edit_user_exercise, fill_entered_units, merge_exercises, merge_preview,
+    migrate_v1, reset_targets_for, set_user_exercise_archived, v1, validate_id,
 };
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -24,13 +24,15 @@ pub const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
 /// schema 6 records carry measures and entered units; schema 7 workouts may
 /// have no routine and an active workout may have no exercises; schema 8
 /// workouts may carry pauses and rest starts, and settings rest preferences;
-/// schema 9 finished workouts may carry a history edit mark (ADR 0015).
+/// schema 9 finished workouts may carry a history edit mark (ADR 0015);
+/// schema 10 settings may carry plate inventories and bar choices (spec 003).
 /// Older binaries refuse them as newer instead of failing validation.
-pub const SCHEMA_VERSION: u32 = 9;
+pub const SCHEMA_VERSION: u32 = 10;
 const EXERCISE_CATALOG_SCHEMA: u32 = 3;
 const ENTERED_UNITS_SCHEMA: u32 = 6;
 const OPTIONAL_ROUTINES_SCHEMA: u32 = 7;
 const PAUSES_SCHEMA: u32 = 8;
+const EDIT_MARK_SCHEMA: u32 = 9;
 
 /// Wall-clock milliseconds since the Unix epoch, negative for pre-epoch clocks.
 fn now_ms() -> i64 {
@@ -190,6 +192,12 @@ impl Database {
             .connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if schema == PAUSES_SCHEMA {
+            database.bump_schema(EDIT_MARK_SCHEMA, before_migration_commit.take())?;
+        }
+        let schema: u32 = database
+            .connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if schema == EDIT_MARK_SCHEMA {
             database.bump_schema(SCHEMA_VERSION, before_migration_commit.take())?;
         }
         database.restore_receipt()?;
@@ -939,6 +947,45 @@ impl Database {
         Ok(())
     }
 
+    /// Replaces one unit's plate inventory (spec 003); exercises whose
+    /// remembered bar is gone fall back to the new default bar.
+    pub fn replace_plate_inventory(
+        &mut self,
+        unit: WeightUnit,
+        inventory: PlateInventory,
+    ) -> Result<(), DataError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut state = read_archive(&transaction)?;
+        state.settings.plates.replace_inventory(unit, inventory)?;
+        state.validate()?;
+        write_settings(&transaction, &state.settings)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Remembers the bar an exercise uses in `unit` (spec 003, D2).
+    pub fn choose_exercise_bar(
+        &mut self,
+        exercise_id: &str,
+        unit: WeightUnit,
+        bar_id: &str,
+    ) -> Result<(), DataError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut state = read_archive(&transaction)?;
+        state
+            .settings
+            .plates
+            .choose_bar(exercise_id, unit, bar_id)?;
+        state.validate()?;
+        write_settings(&transaction, &state.settings)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     pub fn export_backup(&self, passphrase: String) -> Result<Vec<u8>, DataError> {
         validate_passphrase(&passphrase)?;
         let plaintext = Zeroizing::new(serde_json::to_vec(&self.archive()?)?);
@@ -1151,15 +1198,15 @@ pub fn parse_archive(plaintext: &[u8]) -> Result<Archive, DataError> {
         // and entered units; older versions read with weight × reps sets entered
         // in the archive's unit setting (ADR 0005). Version 6 adds workouts
         // without a routine, version 7 pauses, rest starts, and rest
-        // preferences, and version 8 history edit marks (ADR 0015); version 5–7
-        // records read unchanged.
+        // preferences, version 8 history edit marks (ADR 0015), and version 9
+        // plate inventories (spec 003); version 5–8 records read unchanged.
         2..=4 => {
             let mut archive: Archive = serde_json::from_slice(plaintext).map_err(|_| invalid())?;
             archive.version = ARCHIVE_VERSION;
             fill_entered_units(&mut archive);
             archive
         }
-        5..=7 => {
+        5..=8 => {
             let mut archive: Archive = serde_json::from_slice(plaintext).map_err(|_| invalid())?;
             archive.version = ARCHIVE_VERSION;
             archive
@@ -2711,6 +2758,62 @@ mod recovery_tests {
                 "version {version} reads unchanged"
             );
         }
+    }
+
+    #[test]
+    fn schema_nine_stores_and_version_eight_archives_read_with_default_plates_and_mark_schema_ten()
+    {
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("schema9.sqlite");
+        let (store, _) = finished_fixture(&path, "Synthetic schema nine");
+        let expected = store.archive().expect("archive");
+        assert!(expected.settings.plates.is_default());
+        let settings: String = store
+            .connection
+            .query_row("SELECT body FROM settings WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .expect("settings");
+        assert!(
+            !settings.contains("plates"),
+            "default inventories are not written"
+        );
+        store
+            .connection
+            .pragma_update(None, "user_version", EDIT_MARK_SCHEMA)
+            .expect("schema 9");
+        store.close().map_err(|(_, e)| e).expect("close");
+
+        let interrupted = std::panic::catch_unwind(|| {
+            Database::open_with_mode(&path, KEY.to_vec(), false, || panic!("interrupted"))
+        });
+        assert!(interrupted.is_err());
+        assert_eq!(raw_schema(&path), EDIT_MARK_SCHEMA);
+
+        let mut upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
+        assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
+        assert_eq!(upgraded.archive().expect("archive"), expected);
+
+        let mut json = serde_json::to_value(&expected).expect("json");
+        for version in [5, 6, 7, 8] {
+            json["version"] = version.into();
+            let parsed = parse_archive(&serde_json::to_vec(&json).expect("older")).expect("parse");
+            assert_eq!(parsed, expected, "version {version} reads unchanged");
+            assert!(parsed.settings.plates.is_default());
+        }
+        json["version"] = (ARCHIVE_VERSION + 1).into();
+        let newer = parse_archive(&serde_json::to_vec(&json).expect("newer"));
+        assert!(matches!(newer, Err(DataError::Backup(message)) if message.contains("newer")));
+
+        let mut inventory = rook_core::PlateInventory::default_kg();
+        inventory.plates[0].count = 2;
+        upgraded
+            .replace_plate_inventory(WeightUnit::Kg, inventory.clone())
+            .expect("inventory");
+        let changed = upgraded.archive().expect("archive");
+        assert_eq!(changed.settings.plates.kg, inventory);
+        let json = serde_json::to_vec(&changed).expect("json");
+        assert_eq!(parse_archive(&json).expect("round trip"), changed);
     }
 
     #[test]

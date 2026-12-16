@@ -40,6 +40,8 @@ REQUIRED_NATIVE_TESTS = {
     "RookUITests/testCompletedWorkoutIsCorrectedFromHistory()",
     "RookUITests/testDeletingAWorkoutAsksForConfirmation()",
     "RookUITests/testEditedTimingChangesDuration()",
+    "RookUITests/testPlateCalculatorLoadsTheBarFromTheSetRow()",
+    "RookUITests/testCapturePlateCalculatorLightDarkAndLargeText()",
     "RookUITests/testInterruptedRestoreAfterMetadataWriteRequiresRetry()",
     "RookUITests/testInterruptedRestoreAfterMetadataSyncRequiresRetry()",
     "RookUITests/testInterruptedRestoreAfterPrepareRequiresRetry()",
