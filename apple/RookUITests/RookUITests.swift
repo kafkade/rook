@@ -316,6 +316,8 @@ final class RookUITests: XCTestCase {
         let footer = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Rest 2:00")).firstMatch
         reveal(footer, in: app)
         XCTAssertTrue(footer.appears(within: 10), "The footer shows the chosen rest")
+        // Revealing the footer can scroll set 2 out of the lazy list (run 50517156261).
+        reveal(app.buttons["complete-0-1"], in: app, towardTop: true)
         app.buttons["complete-0-1"].tap()
         XCTAssertTrue(clock.appears(within: 10))
         XCTAssertGreaterThan(seconds(), 100, "The next rest uses the chosen time")
@@ -324,9 +326,12 @@ final class RookUITests: XCTestCase {
         let paused = app.staticTexts["paused-clock"]
         XCTAssertTrue(paused.appears(within: 10))
         XCTAssertFalse(clock.exists, "Pausing ends rest")
+        reveal(app.buttons["complete-0-2"], in: app)
         app.buttons["complete-0-2"].tap()
-        XCTAssertTrue(paused.disappears(within: 10), "Completing a set resumes the workout")
+        // The rest block is the list's first section, so reaching set 3 can scroll it out.
+        reveal(clock, in: app, towardTop: true)
         XCTAssertTrue(clock.appears(within: 10))
+        XCTAssertFalse(paused.exists, "Completing a set resumes the workout")
         app.buttons["pause-workout"].tap()
         XCTAssertTrue(paused.appears(within: 10))
         app.buttons["resume-workout-clock"].tap()
@@ -940,10 +945,12 @@ final class RookUITests: XCTestCase {
         XCTFail(message, file: file, line: line)
     }
 
-    private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
+    /// Swipes are flings whose distance varies with runner speed, and lazy lists drop
+    /// rows that scroll out, so scroll back toward the top for rows above the fold.
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication, towardTop: Bool = false) {
         var attempts = 0
         while !(element.exists && element.isHittable) && attempts < 6 {
-            app.swipeUp()
+            if towardTop { app.swipeDown() } else { app.swipeUp() }
             attempts += 1
         }
     }
