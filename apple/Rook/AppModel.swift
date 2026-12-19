@@ -37,6 +37,12 @@ struct PreviewedMerge: Identifiable {
     var id: String { preview.fingerprint }
 }
 
+struct PlateRequest: Hashable {
+    let target: Double
+    let barWeight: Double
+    let plates: [PlateCount]
+}
+
 enum RookNumber {
     static func parse(_ text: String) throws -> Double {
         let decimal = Locale.current.decimalSeparator ?? "."
@@ -97,6 +103,7 @@ final class RookModel: ObservableObject {
     /// Count of stacked sheets that host their own issue alerts.
     @Published var issueLayers = 0
     private(set) var edits: [String: SetEdit] = [:]
+    private var plateLoadings: [PlateRequest: PlateLoading] = [:]
     private let repository: RookRepository
     private let notifications: any RestNotifications
     private let activities: any RestActivities
@@ -160,6 +167,32 @@ final class RookModel: ObservableObject {
         return current
     }
     var unitLabel: String { unit == .kg ? "kg" : "lb" }
+
+    /// One unit's plates and bars from the snapshot (spec 003).
+    func plateInventory(_ unit: WeightUnit) -> PlateInventory? {
+        snapshot.map { unit == .kg ? $0.plates.kg : $0.plates.lb }
+    }
+
+    /// The exercise's remembered bar in `unit`, otherwise the default (rule in Rust).
+    func plateBar(exerciseID: String, unit: WeightUnit) -> Bar? {
+        guard let plates = snapshot?.plates else { return nil }
+        return try? RookKit.plateBar(plates: plates, exerciseId: exerciseID, unit: unit)
+    }
+
+    /// Plates per side for `target` on `bar` with `unit`'s plates. The
+    /// calculation is pure, so results are cached by their inputs; nil when
+    /// the target isn't a valid weight.
+    func plateLoading(target: Double, unit: WeightUnit, bar: Bar) -> PlateLoading? {
+        guard let plates = plateInventory(unit)?.plates else { return nil }
+        let request = PlateRequest(target: target, barWeight: bar.weight, plates: plates)
+        if let cached = plateLoadings[request] { return cached }
+        guard let loading = try? RookKit.plateLoading(target: target, barWeight: bar.weight, plates: plates) else {
+            return nil
+        }
+        if plateLoadings.count >= 256 { plateLoadings.removeAll() }
+        plateLoadings[request] = loading
+        return loading
+    }
 
     private func apply(_ update: StoreUpdate) {
         guard update.epoch == sessionEpoch, update.sequence > latestSequence, !privacyCover else { return }

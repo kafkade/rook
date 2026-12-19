@@ -241,4 +241,58 @@ final class EngineTests: XCTestCase {
         let reopened = try RookEngine.openExisting(path: path, key: key)
         XCTAssertTrue(try reopened.readSnapshot().history.isEmpty, "The delete stands and the stale edit changed nothing")
     }
+
+    func testPlateCalculatorAndInventoriesWorkThroughTheBindings() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rook-plates-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            do { try FileManager.default.removeItem(at: directory) }
+            catch { XCTFail("Could not clean the synthetic test directory: \(error)") }
+        }
+        let engine = try RookEngine(
+            path: directory.appendingPathComponent("plates.sqlite").path,
+            key: Data(repeating: 9, count: 32)
+        )
+        let defaults = defaultPlateSettings()
+        let snapshot = try engine.readSnapshot()
+        XCTAssertEqual(snapshot.plates, defaults)
+
+        let loading = try plateLoading(target: 140, barWeight: 20, plates: defaults.kg.plates)
+        XCTAssertEqual(loading.outcome, .reachable(perSide: [25, 25, 10]))
+        let missing = try plateLoading(target: 141, barWeight: 20, plates: defaults.kg.plates)
+        guard case .unreachable(.noCombination, let below, let above) = missing.outcome else {
+            return XCTFail("141 kg should be unreachable")
+        }
+        XCTAssertEqual(below?.total, 140)
+        XCTAssertEqual(above?.total, 142.5)
+        XCTAssertThrowsError(try plateLoading(target: -1, barWeight: 20, plates: defaults.kg.plates))
+
+        XCTAssertTrue(offersPlateCalculator(measure: .weightReps, equipment: .barbell))
+        XCTAssertTrue(offersPlateCalculator(measure: .weightReps, equipment: .smithMachine))
+        XCTAssertFalse(offersPlateCalculator(measure: .weightReps, equipment: .dumbbell))
+        XCTAssertFalse(offersPlateCalculator(measure: .weightReps, equipment: nil))
+        XCTAssertFalse(offersPlateCalculator(measure: .bodyweightReps, equipment: .barbell))
+
+        let technique = Bar(id: UUID().uuidString.lowercased(), name: "Technique bar", weight: 15)
+        var inventory = defaults.kg
+        inventory.bars.append(technique)
+        var changed = try engine.replacePlateInventory(unit: .kg, inventory: inventory)
+        XCTAssertEqual(changed.plates.kg.bars.count, 2)
+        changed = try engine.chooseExerciseBar(exerciseId: "rook:barbell-back-squat", unit: .kg, barId: technique.id)
+        XCTAssertEqual(try plateBar(plates: changed.plates, exerciseId: "rook:barbell-back-squat", unit: .kg), technique)
+        XCTAssertEqual(try plateBar(plates: changed.plates, exerciseId: "rook:barbell-bench-press", unit: .kg).weight, 20)
+        XCTAssertEqual(changed.plates.lb, defaults.lb)
+
+        var invalid = inventory
+        invalid.plates[0].weight = 1.125
+        XCTAssertThrowsError(try engine.replacePlateInventory(unit: .kg, inventory: invalid)) { error in
+            guard case RookError.Operation = error else { return XCTFail("Expected Operation, got \(error)") }
+        }
+        XCTAssertEqual(try engine.readSnapshot().plates, changed.plates)
+        var empty = defaults
+        empty.kg.bars = []
+        XCTAssertThrowsError(try plateBar(plates: empty, exerciseId: "rook:barbell-back-squat", unit: .kg))
+        try engine.close()
+    }
 }

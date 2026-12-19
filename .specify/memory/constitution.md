@@ -42,6 +42,12 @@ every change uncommitted for maintainer review and don't create or change
 branches, commits, pull requests, issues, or milestones without explicit
 authorization.
 
+### VI. Specs are not releases
+
+Implementing a spec adds `Unreleased` changelog entries; it doesn't bump a
+version, tag, or publish. The maintainer cuts releases, following the release
+policy in `AGENTS.md`.
+
 ## Principle sections
 
 - Product Constraints
@@ -57,4 +63,4 @@ Change this file only when the list of principle sections or the product
 truth documents change, and bump its version: MINOR when a section is added
 or removed, PATCH for wording.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-10 | **Last Amended**: 2026-12-10
+**Version**: 1.1.0 | **Ratified**: 2026-12-10 | **Last Amended**: 2026-12-13

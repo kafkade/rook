@@ -277,6 +277,15 @@ fn fingerprint(
     {
         (id, seconds).hash(&mut hasher);
     }
+    for (id, choice) in archive
+        .settings
+        .plates
+        .bar_choices
+        .iter()
+        .filter(|(id, _)| sources.contains(id.as_str()) || *id == target)
+    {
+        (id, choice).hash(&mut hasher);
+    }
     Ok(format!("{:016x}", hasher.finish()))
 }
 
@@ -394,6 +403,13 @@ pub fn merge_exercises(
             .rest_defaults
             .entry(target.to_owned())
             .or_insert(seconds);
+    }
+    // Remembered bars follow the same rule.
+    let choices = &mut merged.settings.plates.bar_choices;
+    let inherited = ordered.iter().find_map(|id| choices.get(*id).cloned());
+    choices.retain(|id, _| !set.contains(id.as_str()));
+    if let Some(choice) = inherited {
+        choices.entry(target.to_owned()).or_insert(choice);
     }
     for exercise in merged
         .workouts
@@ -645,6 +661,83 @@ mod tests {
         }
         let usage = combined_usage(&merged, &HashSet::from([target]));
         assert_eq!((usage.sessions, usage.completed_sets), (2, 4));
+    }
+
+    #[test]
+    fn merged_bar_choices_follow_the_rest_default_rule_and_the_fingerprint() {
+        let (mut archive, source, other) = fixture();
+        let technique = crate::Bar {
+            id: crate::new_id(),
+            name: "Technique bar".into(),
+            weight: 15.0,
+        };
+        let mut inventory = crate::PlateInventory::default_kg();
+        inventory.bars.push(technique.clone());
+        let plates = &mut archive.settings.plates;
+        plates
+            .replace_inventory(crate::WeightUnit::Kg, inventory)
+            .expect("inventory");
+        plates
+            .choose_bar(&other.id, crate::WeightUnit::Kg, &technique.id)
+            .expect("choice");
+        let target = "rook:barbell-bench-press";
+        let sources = vec![source.id.clone(), other.id.clone()];
+        let preview = merge_preview(&archive, &sources, target).expect("preview");
+        let merged =
+            merge_exercises(&archive, &sources, target, &preview.fingerprint).expect("merge");
+        let choices = &merged.settings.plates.bar_choices;
+        assert_eq!(
+            choices.keys().collect::<Vec<_>>(),
+            [target],
+            "sources removed"
+        );
+        assert_eq!(
+            merged
+                .settings
+                .plates
+                .bar_for(target, crate::WeightUnit::Kg)
+                .expect("bar"),
+            &technique
+        );
+
+        let mut kept = archive.clone();
+        kept.settings
+            .plates
+            .choose_bar(target, crate::WeightUnit::Kg, crate::DEFAULT_KG_BAR_ID)
+            .expect("default");
+        let mut own = crate::PlateInventory::default_kg();
+        let heavy = crate::Bar {
+            id: crate::new_id(),
+            name: "Heavy bar".into(),
+            weight: 25.0,
+        };
+        own.bars.extend([technique.clone(), heavy.clone()]);
+        kept.settings
+            .plates
+            .replace_inventory(crate::WeightUnit::Kg, own)
+            .expect("inventory");
+        kept.settings
+            .plates
+            .choose_bar(target, crate::WeightUnit::Kg, &heavy.id)
+            .expect("target choice");
+        let preview = merge_preview(&kept, &sources, target).expect("preview");
+        assert_ne!(
+            preview.fingerprint,
+            merge_preview(&archive, &sources, target)
+                .expect("preview")
+                .fingerprint,
+            "bar choices are part of the fingerprint"
+        );
+        let merged = merge_exercises(&kept, &sources, target, &preview.fingerprint).expect("merge");
+        assert_eq!(
+            merged
+                .settings
+                .plates
+                .bar_for(target, crate::WeightUnit::Kg)
+                .expect("bar"),
+            &heavy,
+            "the target keeps its own bar"
+        );
     }
 
     #[test]

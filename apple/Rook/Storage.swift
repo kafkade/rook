@@ -150,6 +150,8 @@ enum EngineCommand: Sendable {
     case setExerciseArchived(String, Bool)
     case mergeExercises([String], String, String)
     case saveHistoryEdit(HistoryEdit)
+    case replacePlateInventory(WeightUnit, PlateInventory)
+    case chooseExerciseBar(String, WeightUnit, String)
 }
 
 /// One change to a completed workout's in-memory edit (ADR 0015). Rust
@@ -492,6 +494,10 @@ actor RookRepository {
         case .mergeExercises(let sources, let target, let fingerprint):
             snapshot = try engine.mergeExercises(sourceIds: sources, targetId: target, fingerprint: fingerprint)
         case .saveHistoryEdit(let edit): snapshot = try engine.saveHistoryEdit(edit: edit)
+        case .replacePlateInventory(let unit, let inventory):
+            snapshot = try engine.replacePlateInventory(unit: unit, inventory: inventory)
+        case .chooseExerciseBar(let exercise, let unit, let bar):
+            snapshot = try engine.chooseExerciseBar(exerciseId: exercise, unit: unit, barId: bar)
         }
         var result = update(snapshot)
         result.createdExerciseId = createdExerciseId

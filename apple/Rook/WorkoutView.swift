@@ -6,6 +6,7 @@ struct ActiveWorkoutView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var discard = false
     @State private var noteTarget: NoteTarget?
+    @State private var plateTarget: PlateTarget?
     @State private var picking = false
     @State private var removing: WorkoutExercise?
 
@@ -32,7 +33,10 @@ struct ActiveWorkoutView: View {
                                         .accessibilityLabel("\(exercise.name): \(completed) of \(exercise.sets.count) sets complete")
                                 }
                             }
-                        }.padding(.vertical, 6)
+                        }
+                        // One element: the 4 pt progress bars alone are too small a target.
+                        .accessibilityElement(children: .combine)
+                        .padding(.vertical, 6)
                         Button {
                             noteTarget = .workout(note: workout.note)
                         } label: {
@@ -52,7 +56,7 @@ struct ActiveWorkoutView: View {
                             }
                             if !typeSize.isAccessibilitySize {
                                 HStack(spacing: 8) {
-                                    Text("Set").frame(width: 26, alignment: .leading)
+                                    Text("Set").fixedSize().frame(width: 26, alignment: .leading)
                                     Text("Previous").frame(maxWidth: .infinity, alignment: .leading)
                                     ForEach(SetColumns(measure: exercise.measure).fields, id: \.self) { column in
                                         Text(column.title(unit: model.unitLabel)).frame(width: column.width)
@@ -61,7 +65,10 @@ struct ActiveWorkoutView: View {
                                 }.font(.caption).foregroundStyle(RookColor.secondary)
                             }
                             ForEach(Array(exercise.sets.enumerated()), id: \.element.id) { index, set in
-                                SetRow(set: set, exercise: exercise, index: index, position: position) { noteTarget = $0 }
+                                SetRow(
+                                    set: set, exercise: exercise, index: index, position: position,
+                                    editNote: { noteTarget = $0 }, openPlates: { plateTarget = $0 }
+                                )
                             }
                             .onDelete { indices in
                                 let sets = indices.map { exercise.sets[$0] }
@@ -76,9 +83,11 @@ struct ActiveWorkoutView: View {
                                 guard to != from else { return }
                                 Task { _ = await model.perform(.moveSet(exercise.sets[from].id, UInt32(to))) }
                             }
-                            Button("Add set", systemImage: "plus") {
+                            Button {
                                 Task { _ = await model.perform(.addSet(exercise.id)) }
-                            }.frame(minHeight: 44)
+                            } label: {
+                                RowAction("Add set", systemImage: "plus")
+                            }
                         } header: {
                             ExerciseHeader(
                                 exercise: exercise, position: position, count: workout.exercises.count,
@@ -90,6 +99,7 @@ struct ActiveWorkoutView: View {
                                  ? "Rest off · Changes save when valid."
                                  : "Rest \(RestChoices.label(exercise.restSeconds)) · Changes save when valid. Complete a set to start rest.")
                                 .foregroundStyle(RookColor.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         .listRowBackground(RookColor.surface)
                     }
@@ -109,8 +119,8 @@ struct ActiveWorkoutView: View {
                         }.listRowBackground(RookColor.surface)
                     } else {
                         Section {
-                            Button("Add exercise", systemImage: "plus") { picking = true }
-                                .frame(minHeight: 44).accessibilityIdentifier("add-exercise")
+                            Button { picking = true } label: { RowAction("Add exercise", systemImage: "plus") }
+                                .accessibilityIdentifier("add-exercise")
                         }.listRowBackground(RookColor.surface)
                     }
                     Section {
@@ -148,6 +158,13 @@ struct ActiveWorkoutView: View {
         .disabled(model.busy)
         .interactiveDismissDisabled()
         .sheet(item: $noteTarget) { target in NoteEditor(target: target).rookPrivacyCover() }
+        // Presented here, not by the row, so a lazily rebuilt row can't dismiss it.
+        .sheet(item: $plateTarget) { target in
+            PlateCalculatorSheet(
+                exerciseID: target.exerciseID, exerciseName: target.exerciseName, unit: target.unit,
+                current: target.current
+            ) { total in model.useWeight(total, for: target) }
+        }
         .sheet(isPresented: $picking) {
             ExercisePicker { exercise in
                 Task { _ = await model.perform(.addWorkoutExercise(exercise.id)) }
@@ -393,8 +410,28 @@ private struct NoteLine: View {
                 .lineLimit(3).multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            Label(placeholder, systemImage: "square.and.pencil").frame(minHeight: 44, alignment: .leading)
+            RowAction(placeholder, systemImage: "square.and.pencil")
         }
+    }
+}
+
+/// A list-row action's icon and title. Unlike a `Label` row, the title wraps at
+/// larger text sizes instead of truncating (accessibility audit, 2026-12-16).
+private struct RowAction: View {
+    let title: LocalizedStringKey
+    let systemImage: String
+
+    init(_ title: LocalizedStringKey, systemImage: String) {
+        self.title = title
+        self.systemImage = systemImage
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: systemImage).accessibilityHidden(true)
+            Text(title).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }
 }
 
@@ -408,7 +445,7 @@ private struct SetColumns {
             case .load: 68
             case .signedLoad: 86
             case .optionalLoad: 60
-            case .reps: 52
+            case .reps: 58
             case .wideReps: 96
             case .time: 74
             case .distance: 96
@@ -450,6 +487,7 @@ private struct SetRow: View {
     let index: Int
     let position: Int
     let editNote: (NoteTarget) -> Void
+    let openPlates: (PlateTarget) -> Void
     @State private var fields = SetFields()
     @State private var initialized = false
     @FocusState private var focused: SetColumns.Column?
@@ -475,22 +513,15 @@ private struct SetRow: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(accessibleTitle(column))
                             field(column)
+                            if column == .load { plateLine }
                         }
                     }
                 }.padding(.vertical, 5)
             } else {
-                HStack(spacing: 8) {
-                    kindMenu.frame(width: 26, alignment: .leading)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(previousLabel).font(.caption.monospacedDigit())
-                        if let details = set.details(includingKind: false) { Text(details).font(.caption) }
-                    }
-                    .foregroundStyle(RookColor.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                    ForEach(SetColumns(measure: measure).fields, id: \.self) { column in
-                        field(column).frame(width: column.width)
-                    }
-                    completeButton.frame(width: 44)
-                }.padding(.vertical, 3)
+                VStack(alignment: .leading, spacing: 0) {
+                    standardRow
+                    plateLine.padding(.leading, 34)
+                }
             }
         }
         .onAppear {
@@ -502,6 +533,69 @@ private struct SetRow: View {
         }
         .onChange(of: stored) { _, latest in
             if focused == nil, model.edits[set.id] == nil { fields = latest }
+        }
+    }
+
+    private var standardRow: some View {
+        HStack(spacing: 8) {
+            kindMenu.frame(width: 26, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(previousLabel).font(.caption.monospacedDigit())
+                if let details = set.details(includingKind: false) { Text(details).font(.caption) }
+            }
+            .foregroundStyle(RookColor.secondary).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            // One element as tall as the row: the em dash alone is too small a target (audit).
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(previousAccessibilityLabel)
+            ForEach(SetColumns(measure: measure).fields, id: \.self) { column in
+                field(column).frame(width: column.width)
+            }
+            completeButton.frame(width: 44)
+        }.padding(.vertical, 3)
+    }
+
+    /// Barbell and Smith machine rows only (D1; the rule is in Rust).
+    private var offersPlates: Bool {
+        let equipment = model.snapshot?.exercises.first { $0.id == exercise.exerciseId }?.equipment
+        return offersPlateCalculator(measure: measure, equipment: equipment)
+    }
+
+    /// The row's typed weight, so the plate line follows typing.
+    private var plateTarget: Double? {
+        guard let value = try? RookNumber.parse(fields.load), value > 0 else { return nil }
+        return value
+    }
+
+    private var plateSummary: PlateSummary? {
+        guard offersPlates, let bar = model.plateBar(exerciseID: exercise.exerciseId, unit: fields.loadUnit) else {
+            return nil
+        }
+        guard let plateTarget, let loading = model.plateLoading(target: plateTarget, unit: fields.loadUnit, bar: bar) else {
+            return .prompt
+        }
+        return .loading(loading)
+    }
+
+    @ViewBuilder
+    private var plateLine: some View {
+        if let plateSummary {
+            Button {
+                focused = nil
+                openPlates(PlateTarget(
+                    set: set, measure: measure, exerciseID: exercise.exerciseId, exerciseName: exercise.name,
+                    unit: fields.loadUnit, current: plateTarget, defaultDistanceUnit: defaultDistanceUnit
+                ))
+            } label: {
+                PlateSummaryLine(
+                    summary: plateSummary, unit: fields.loadUnit,
+                    reference: model.plateInventory(fields.loadUnit)?.plates.first?.weight ?? 25,
+                    completed: set.completed
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the plate calculator")
+            .accessibilityIdentifier("plate-summary-\(position)-\(index)")
         }
     }
 
@@ -565,6 +659,12 @@ private struct SetRow: View {
         self.set.kind == .working ? String(localized: "Set \(marker)") : "\(self.set.kind.title) \(index + 1)"
     }
 
+    private var previousAccessibilityLabel: String {
+        let previous = String(localized: "Previous: \(previousLabel)")
+        guard let details = set.details(includingKind: false) else { return previous }
+        return "\(previous). \(details)"
+    }
+
     private var previousLabel: String {
         self.set.previous?.summary(measure, fallbackUnit: model.unit) ?? "—"
     }
@@ -604,7 +704,7 @@ private struct SetRow: View {
                 numberField(column, text: \.load, placeholder: "0", keyboard: .decimalPad, identifier: "weight", suffix: unitSuffix)
             }
         case .reps, .wideReps:
-            numberField(column, text: \.reps, placeholder: String(localized: "Reps"), keyboard: .numberPad, identifier: "reps", suffix: nil)
+            numberField(column, text: \.reps, placeholder: "—", keyboard: .numberPad, identifier: "reps", suffix: nil)
         case .time:
             numberField(column, text: \.time, placeholder: "0:00", keyboard: .numbersAndPunctuation, identifier: "time", suffix: nil)
         case .distance:
@@ -667,7 +767,8 @@ private struct SetRow: View {
                 Circle().fill(set.completed ? RookColor.accent : RookColor.track)
                 if set.completed {
                     Image(systemName: "checkmark")
-                        .font(.system(size: markSize * 0.45, weight: .bold))
+                        .resizable().scaledToFit().fontWeight(.bold)
+                        .frame(width: markSize * 0.42, height: markSize * 0.42)
                         .foregroundStyle(RookColor.onAccent)
                 }
             }

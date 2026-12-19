@@ -101,6 +101,11 @@ mirror_enum!(SetKind {
     Failure
 });
 mirror_enum!(EffortScale { Off, Rpe, Rir });
+mirror_enum!(UnreachableReason {
+    BelowBar,
+    BeyondInventory,
+    NoCombination
+});
 
 /// Effort as entered: RPE 1–10 in half steps or RIR 0–10.
 #[derive(Clone, Copy, uniffi::Enum)]
@@ -462,6 +467,196 @@ impl From<Pause> for core::Pause {
     }
 }
 
+/// Plates of one weight owned; only pairs are loaded (spec 003).
+#[derive(Clone, uniffi::Record)]
+pub struct PlateCount {
+    pub weight: f64,
+    pub count: u32,
+}
+
+#[derive(Clone, uniffi::Record)]
+pub struct Bar {
+    pub id: String,
+    pub name: String,
+    pub weight: f64,
+}
+
+/// One unit's plates and bars; weights are in that unit.
+#[derive(Clone, uniffi::Record)]
+pub struct PlateInventory {
+    pub plates: Vec<PlateCount>,
+    pub bars: Vec<Bar>,
+    pub default_bar: String,
+}
+
+/// The bar remembered for an exercise, per unit, when not the default.
+#[derive(Clone, uniffi::Record)]
+pub struct BarChoice {
+    pub exercise_id: String,
+    pub kg: Option<String>,
+    pub lb: Option<String>,
+}
+
+#[derive(Clone, uniffi::Record)]
+pub struct PlateSettings {
+    pub kg: PlateInventory,
+    pub lb: PlateInventory,
+    pub bar_choices: Vec<BarChoice>,
+}
+
+#[derive(Clone, uniffi::Record)]
+pub struct LoadOption {
+    pub total: f64,
+    /// One side's plates, heaviest first; empty means the bar alone.
+    pub per_side: Vec<f64>,
+}
+
+#[derive(Clone, uniffi::Enum)]
+pub enum PlateOutcome {
+    Reachable {
+        per_side: Vec<f64>,
+    },
+    Unreachable {
+        reason: UnreachableReason,
+        below: Option<LoadOption>,
+        above: Option<LoadOption>,
+    },
+}
+
+#[derive(Clone, uniffi::Record)]
+pub struct PlateLoading {
+    pub target: f64,
+    pub bar_weight: f64,
+    pub outcome: PlateOutcome,
+}
+
+impl From<core::PlateCount> for PlateCount {
+    fn from(value: core::PlateCount) -> Self {
+        Self {
+            weight: value.weight,
+            count: value.count,
+        }
+    }
+}
+
+impl From<PlateCount> for core::PlateCount {
+    fn from(value: PlateCount) -> Self {
+        Self {
+            weight: value.weight,
+            count: value.count,
+        }
+    }
+}
+
+impl From<core::Bar> for Bar {
+    fn from(value: core::Bar) -> Self {
+        Self {
+            id: value.id,
+            name: value.name,
+            weight: value.weight,
+        }
+    }
+}
+
+impl From<Bar> for core::Bar {
+    fn from(value: Bar) -> Self {
+        Self {
+            id: value.id,
+            name: value.name,
+            weight: value.weight,
+        }
+    }
+}
+
+impl From<core::PlateInventory> for PlateInventory {
+    fn from(value: core::PlateInventory) -> Self {
+        Self {
+            plates: value.plates.into_iter().map(Into::into).collect(),
+            bars: value.bars.into_iter().map(Into::into).collect(),
+            default_bar: value.default_bar,
+        }
+    }
+}
+
+impl From<PlateInventory> for core::PlateInventory {
+    fn from(value: PlateInventory) -> Self {
+        Self {
+            plates: value.plates.into_iter().map(Into::into).collect(),
+            bars: value.bars.into_iter().map(Into::into).collect(),
+            default_bar: value.default_bar,
+        }
+    }
+}
+
+impl From<core::PlateSettings> for PlateSettings {
+    fn from(value: core::PlateSettings) -> Self {
+        Self {
+            kg: value.kg.into(),
+            lb: value.lb.into(),
+            bar_choices: value
+                .bar_choices
+                .into_iter()
+                .map(|(exercise_id, choice)| BarChoice {
+                    exercise_id,
+                    kg: choice.kg,
+                    lb: choice.lb,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<PlateSettings> for core::PlateSettings {
+    fn from(value: PlateSettings) -> Self {
+        Self {
+            kg: value.kg.into(),
+            lb: value.lb.into(),
+            bar_choices: value
+                .bar_choices
+                .into_iter()
+                .map(|choice| {
+                    let BarChoice {
+                        exercise_id,
+                        kg,
+                        lb,
+                    } = choice;
+                    (exercise_id, core::BarChoice { kg, lb })
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<core::LoadOption> for LoadOption {
+    fn from(value: core::LoadOption) -> Self {
+        Self {
+            total: value.total,
+            per_side: value.per_side,
+        }
+    }
+}
+
+impl From<core::PlateLoading> for PlateLoading {
+    fn from(value: core::PlateLoading) -> Self {
+        Self {
+            target: value.target,
+            bar_weight: value.bar_weight,
+            outcome: match value.outcome {
+                core::PlateOutcome::Reachable { per_side } => PlateOutcome::Reachable { per_side },
+                core::PlateOutcome::Unreachable {
+                    reason,
+                    below,
+                    above,
+                } => PlateOutcome::Unreachable {
+                    reason: reason.into(),
+                    below: below.map(Into::into),
+                    above: above.map(Into::into),
+                },
+            },
+        }
+    }
+}
+
 #[derive(uniffi::Record)]
 pub struct RestDefault {
     pub exercise_id: String,
@@ -533,6 +728,8 @@ pub struct Snapshot {
     /// Lock Screen rest surfaces may name the exercise (ADR 0008).
     pub lock_screen_detail: bool,
     pub rest_defaults: Vec<RestDefault>,
+    /// Plate inventories and remembered bars; the defaults when never changed.
+    pub plates: PlateSettings,
     pub exercises: Vec<Exercise>,
     /// Usage for exercises that routines or workouts reference.
     pub usage: Vec<ExerciseUsage>,
@@ -704,6 +901,7 @@ fn snapshot(database: &Database) -> Result<Snapshot, RookError> {
                 seconds: *seconds,
             })
             .collect(),
+        plates: archive.settings.plates.clone().into(),
         exercises,
         usage,
         routines,
@@ -1232,6 +1430,31 @@ impl RookEngine {
         })
     }
 
+    /// Replaces one unit's plates and bars (spec 003).
+    pub fn replace_plate_inventory(
+        &self,
+        unit: WeightUnit,
+        inventory: PlateInventory,
+    ) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.replace_plate_inventory(unit.into(), inventory.into())?;
+            snapshot(database)
+        })
+    }
+
+    /// Remembers the bar an exercise uses in `unit`; the default clears it.
+    pub fn choose_exercise_bar(
+        &self,
+        exercise_id: String,
+        unit: WeightUnit,
+        bar_id: String,
+    ) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.choose_exercise_bar(&exercise_id, unit.into(), &bar_id)?;
+            snapshot(database)
+        })
+    }
+
     pub fn set_set_kind(&self, set_id: String, kind: SetKind) -> Result<Snapshot, RookError> {
         self.with_database(|database| {
             database.set_set_kind(&set_id, kind.into())?;
@@ -1406,6 +1629,48 @@ pub fn parse_duration(text: String) -> Result<u32, RookError> {
 #[uniffi::export]
 pub fn format_duration(seconds: u32) -> String {
     core::format_duration(seconds)
+}
+
+/// Plates per side for `target` on a `bar_weight` bar, in the plates' unit.
+/// Pure and bounded; no storage access (spec 003).
+#[uniffi::export]
+pub fn plate_loading(
+    target: f64,
+    bar_weight: f64,
+    plates: Vec<PlateCount>,
+) -> Result<PlateLoading, RookError> {
+    let plates: Vec<core::PlateCount> = plates.into_iter().map(Into::into).collect();
+    core::plate_loading(target, bar_weight, &plates)
+        .map(Into::into)
+        .map_err(invalid)
+}
+
+/// Whether a row with this performed measure and equipment offers plates (D1).
+#[uniffi::export]
+pub fn offers_plate_calculator(measure: MeasureType, equipment: Option<Equipment>) -> bool {
+    core::offers_plate_calculator(measure.into(), equipment.map(Into::into))
+}
+
+/// The bar an exercise uses in `unit`: its remembered bar, otherwise the default.
+#[uniffi::export]
+pub fn plate_bar(
+    plates: PlateSettings,
+    exercise_id: String,
+    unit: WeightUnit,
+) -> Result<Bar, RookError> {
+    let plates = core::PlateSettings::from(plates);
+    let unit = core::WeightUnit::from(unit);
+    plates.inventory(unit).validate().map_err(invalid)?;
+    plates
+        .bar_for(&exercise_id, unit)
+        .cloned()
+        .map(Into::into)
+        .ok_or_else(|| invalid(core::ValidationError("Add a bar first.".into())))
+}
+
+#[uniffi::export]
+pub fn default_plate_settings() -> PlateSettings {
+    core::PlateSettings::default().into()
 }
 
 #[uniffi::export]

@@ -1,6 +1,24 @@
 import XCTest
 
 final class RookUITests: XCTestCase {
+    /// Pays a freshly booted simulator's first-launch cost once per run (#126). On
+    /// hosted CI the first test's launch took 26 s and its first menu tap 16 s while
+    /// later tests took 5–9 s and about 1 s; on a never-used simulator the first tap
+    /// timed out after 60 s querying SpringBoard. Done here, it is not charged to
+    /// whichever test runs first alphabetically.
+    override class func setUp() {
+        super.setUp()
+        MainActor.assumeIsolated {
+            let app = XCUIApplication()
+            app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
+            app.launchEnvironment["ROOK_TEST_ANIMATIONS"] = "off"
+            app.launch()
+            let history = app.tabBars.buttons["History"]
+            if history.appears(within: 60) { history.tap() }
+            app.terminate()
+        }
+    }
+
     // One test per boundary: each scenario needs two cold launches, so a single
     // loop over every boundary exceeds the per-test execution allowance on CI.
     @MainActor
@@ -146,7 +164,7 @@ final class RookUITests: XCTestCase {
     func testCustomExercisesAreCreatedMergedAndArchivedWithHistoryKept() throws {
         // Seeds "Synthetic sled" with a finished workout; picker creation is covered by
         // testMergingFromAnOpenRoutineEditorKeepsItsEntryLinked.
-        let app = launch(fixture: "custom-exercise-history")
+        let app = launch(fixture: "custom-exercise-history", animations: false)
         XCTAssertTrue(app.tabBars.buttons["Settings"].appears(within: 20))
         app.tabBars.buttons["Settings"].tap()
         reveal(app.buttons["manage-exercises"], in: app)
@@ -156,18 +174,18 @@ final class RookUITests: XCTestCase {
         let editorName = app.textFields["exercise-editor-name"]
         XCTAssertTrue(editorName.appears(within: 10))
         editorName.tap()
-        editorName.typeText("Synthetic sled push")
+        editorName.typeText("Sled push")
         app.buttons["save-exercise"].tap()
 
         let sled = app.descendants(matching: .any)["exercise-row-Synthetic sled"].firstMatch
-        let push = app.descendants(matching: .any)["exercise-row-Synthetic sled push"].firstMatch
+        let push = app.descendants(matching: .any)["exercise-row-Sled push"].firstMatch
         XCTAssertTrue(push.appears(within: 10))
         app.buttons["edit-exercises"].tap()
         sled.tap()
         push.tap()
         XCTAssertEqual(app.buttons["merge-selected"].label, "Merge 2…")
         app.buttons["merge-selected"].tap()
-        let keep = app.buttons["merge-keep-Synthetic sled push"]
+        let keep = app.buttons["merge-keep-Sled push"]
         XCTAssertTrue(keep.appears(within: 10))
         keep.tap()
         XCTAssertTrue(app.staticTexts["What moves"].appears(within: 10))
@@ -184,7 +202,7 @@ final class RookUITests: XCTestCase {
         push.tap()
         XCTAssertTrue(app.buttons["archive-selected"].isEnabled)
         app.buttons["archive-selected"].tap()
-        XCTAssertTrue(app.buttons["Restore Synthetic sled push"].appears(within: 10))
+        XCTAssertTrue(app.buttons["Restore Sled push"].appears(within: 10))
 
         app.tabBars.buttons["History"].tap()
         XCTAssertTrue(app.staticTexts["Synthetic tidy"].appears(within: 10))
@@ -294,10 +312,10 @@ final class RookUITests: XCTestCase {
         tapHittable(app.buttons.matching(identifier: "exercise-actions-0"), "The exercise menu opens")
         tapHittable(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Rest timer")), "Rest timer is offered")
         tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "2:00")), "Rest choices are offered")
-        XCTAssertTrue(
-            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Rest 2:00")).firstMatch.appears(within: 10),
-            "The footer shows the chosen rest"
-        )
+        // Barbell rows carry a plate line (spec 003), so the footer can start below the fold.
+        let footer = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Rest 2:00")).firstMatch
+        reveal(footer, in: app)
+        XCTAssertTrue(footer.appears(within: 10), "The footer shows the chosen rest")
         app.buttons["complete-0-1"].tap()
         XCTAssertTrue(clock.appears(within: 10))
         XCTAssertGreaterThan(seconds(), 100, "The next rest uses the chosen time")
@@ -344,7 +362,7 @@ final class RookUITests: XCTestCase {
         editor.typeText("Synthetic grip")
         app.buttons["save-note"].tap()
         XCTAssertTrue(
-            app.staticTexts["RPE 8 · Note"].appears(within: 10),
+            text("RPE 8 · Note", in: app).appears(within: 10),
             "The row shows the effort and note beside the W marker"
         )
 
@@ -550,14 +568,11 @@ final class RookUITests: XCTestCase {
         app.buttons["resume-workout"].tap()
         XCTAssertTrue(app.staticTexts["rest-clock"].appears(within: 10))
         capture(app, name: "rest-large-dark")
-        app.terminate()
-        app.launchArguments = []
-        app.launch()
-        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
-        app.buttons["resume-workout"].tap()
+        // Paused in the same launch: each relaunch costs about 6 s of automation setup.
+        reveal(app.buttons["pause-workout"], in: app)
         app.buttons["pause-workout"].tap()
         XCTAssertTrue(app.staticTexts["paused-clock"].appears(within: 10))
-        capture(app, name: "paused-dark")
+        capture(app, name: "paused-large-dark")
     }
 
     @MainActor
@@ -565,6 +580,7 @@ final class RookUITests: XCTestCase {
         let app = XCUIApplication()
         let store = UUID().uuidString
         app.launchEnvironment["ROOK_TEST_ID"] = store
+        app.launchEnvironment["ROOK_TEST_ANIMATIONS"] = "off"
         app.launch()
         let startEmpty = app.buttons["start-empty-workout"]
         XCTAssertTrue(startEmpty.appears(within: 20))
@@ -576,22 +592,22 @@ final class RookUITests: XCTestCase {
         settle()
         capture(app, name: "adhoc-empty")
         add.tap()
-        searchPicker(app, for: "bench")
-        let bench = app.buttons["exercise-option-rook:barbell-bench-press"]
-        XCTAssertTrue(bench.appears(within: 10))
-        bench.tap()
+        // The library's first rows need no search, which the picker test covers;
+        // each search cost about 3.5 s on hosted runners (#126).
+        let first = app.buttons["exercise-option-rook:ab-wheel-rollout"]
+        XCTAssertTrue(first.appears(within: 10))
+        first.tap()
         XCTAssertTrue(app.buttons["complete-0-0"].appears(within: 10))
         app.buttons["add-exercise"].tap()
-        searchPicker(app, for: "cable row")
-        let row = app.buttons["exercise-option-rook:seated-cable-row"]
-        XCTAssertTrue(row.appears(within: 10))
-        row.tap()
+        let next = app.buttons["exercise-option-rook:arnold-press"]
+        XCTAssertTrue(next.appears(within: 10))
+        next.tap()
         let second = app.buttons["exercise-actions-1"]
         XCTAssertTrue(second.appears(within: 10))
         second.tap()
         tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "Move up")), "Exercises move up")
         XCTAssertTrue(
-            app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "exercise-actions-0", "Seated cable row"))
+            app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "exercise-actions-0", "Arnold press"))
                 .firstMatch.appears(within: 10),
             "The moved exercise is first"
         )
@@ -603,7 +619,7 @@ final class RookUITests: XCTestCase {
         XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
         app.buttons["resume-workout"].tap()
         XCTAssertTrue(app.buttons["exercise-actions-0"].appears(within: 10))
-        XCTAssertTrue(app.buttons["exercise-actions-0"].label.contains("Seated cable row"), "The order survives relaunch")
+        XCTAssertTrue(app.buttons["exercise-actions-0"].label.contains("Arnold press"), "The order survives relaunch")
         XCTAssertEqual(app.buttons["complete-0-0"].value as? String, "Completed")
 
         app.buttons["finish-workout"].tap()
@@ -613,13 +629,15 @@ final class RookUITests: XCTestCase {
         XCTAssertTrue(title.hasSuffix("workout"), "The offer starts from the workout's title")
         settle()
         capture(app, name: "adhoc-offer")
-        name.tap()
-        name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: title.count) + "Synthetic pull")
+        // Appending keeps typing short (about 0.4 s per key on hosted runners).
+        let routine = title + " pull"
+        typeAtEnd(name, " pull")
+        XCTAssertEqual(name.value as? String, routine, "Every key reached the name")
         app.buttons["save-workout-routine"].tap()
         let saved = app.alerts["Routine saved"]
         XCTAssertTrue(saved.appears(within: 10))
         saved.buttons["OK"].tap()
-        XCTAssertTrue(app.staticTexts["Synthetic pull"].appears(within: 10))
+        XCTAssertTrue(app.staticTexts[routine].appears(within: 10))
         app.tabBars.buttons["History"].tap()
         let record = app.staticTexts[title]
         XCTAssertTrue(record.appears(within: 10), "History keeps the workout's own title")
@@ -629,7 +647,7 @@ final class RookUITests: XCTestCase {
 
     @MainActor
     func testCaptureEmptyStartedWorkoutLightDarkAndLargeText() throws {
-        let app = launch(fixture: "empty-started-workout")
+        let app = launch(fixture: "empty-started-workout", animations: false)
         XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
         app.buttons["resume-workout"].tap()
         XCTAssertTrue(app.buttons["exercise-actions-1"].appears(within: 10))
@@ -638,19 +656,16 @@ final class RookUITests: XCTestCase {
         app.buttons["exercise-actions-0"].tap()
         XCTAssertTrue(app.buttons["Remove exercise"].appears(within: 10))
         capture(app, name: "adhoc-actions")
-        app.buttons["Remove exercise"].tap()
+        // Menu items exist before the menu accepts touches; a bare tap during its opening
+        // was ignored on the hosted runner (PR #136, run 49864813529).
+        tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "Remove exercise")), "The exercise menu offers Remove")
         XCTAssertTrue(app.alerts.firstMatch.appears(within: 10), "Removing an exercise asks first")
         capture(app, name: "adhoc-remove")
         app.alerts.buttons["Keep exercise"].tap()
+        // Dark and large text share one relaunch: each costs about 6 s of automation setup.
         app.terminate()
         app.launchEnvironment["ROOK_FIXTURE"] = nil
         app.launchEnvironment["ROOK_TEST_APPEARANCE"] = "dark"
-        app.launch()
-        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
-        app.buttons["resume-workout"].tap()
-        XCTAssertTrue(app.buttons["exercise-actions-1"].appears(within: 10))
-        capture(app, name: "adhoc-dark")
-        app.terminate()
         app.launchArguments = [
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
         ]
@@ -658,7 +673,123 @@ final class RookUITests: XCTestCase {
         XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
         app.buttons["resume-workout"].tap()
         XCTAssertTrue(app.buttons["exercise-actions-0"].appears(within: 10))
-        capture(app, name: "adhoc-large")
+        capture(app, name: "adhoc-large-dark")
+    }
+
+    @MainActor
+    func testPlateCalculatorLoadsTheBarFromTheSetRow() throws {
+        let app = launch(fixture: "plates", animations: false)
+        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
+        app.buttons["resume-workout"].tap()
+        let line = { (index: Int) in app.buttons["plate-summary-0-\(index)"] }
+        XCTAssertTrue(line(1).appears(within: 10), "Barbell rows show plates without a tap")
+        XCTAssertEqual(line(0).label, "Plates per side: 20 kilograms")
+        XCTAssertEqual(line(1).label, "Plates per side: 25, 25, 10 kilograms")
+        XCTAssertTrue(line(3).label.hasPrefix("Can’t make 141 kilograms."), line(3).label)
+
+        // One tap opens the sheet at the row's weight; editing its target changes nothing.
+        line(2).tap()
+        let target = app.textFields["plates-target"]
+        XCTAssertTrue(target.appears(within: 10))
+        XCTAssertEqual(target.value as? String, "140")
+        XCTAssertTrue(app.descendants(matching: .any)["plates-result"].label.contains("25, 25, 10"))
+        typeAtEnd(target, XCUIKeyboardKey.delete.rawValue)  // 140 → 14, lighter than the bar
+        XCTAssertTrue(app.descendants(matching: .any)["plates-unreachable"].appears(within: 10))
+        app.buttons["plates-done"].tap()
+        XCTAssertTrue(target.disappears(within: 10))
+        XCTAssertEqual(app.textFields["weight-0-2"].value as? String, "140", "The sheet never writes its target")
+        XCTAssertEqual(app.buttons["complete-0-2"].value as? String, "Not completed")
+
+        // Unreachable: Use this weight sets the nearest load without completing the set.
+        line(3).tap()
+        XCTAssertTrue(app.descendants(matching: .any)["plates-unreachable"].appears(within: 10))
+        app.buttons["use-weight-142.5"].tap()
+        XCTAssertTrue(target.disappears(within: 10))
+        XCTAssertTrue(app.textFields.matching(NSPredicate(format: "identifier == %@ AND value == %@", "weight-0-3", "142.5")).firstMatch.appears(within: 10))
+        XCTAssertEqual(app.buttons["complete-0-3"].value as? String, "Not completed")
+        XCTAssertEqual(line(3).label, "Plates per side: 25, 25, 10, 1.25 kilograms")
+
+        // A row without a weight still opens the calculator.
+        reveal(line(4), in: app)
+        XCTAssertEqual(line(4).label, "Plate calculator")
+        line(4).tap()
+        XCTAssertTrue(text("Enter a target weight to see the plates.", in: app).appears(within: 10))
+        app.buttons["plates-done"].tap()
+        XCTAssertTrue(target.disappears(within: 10))
+
+        // The chosen bar is remembered for the exercise across relaunch.
+        line(2).tap()
+        XCTAssertTrue(target.appears(within: 10))
+        app.buttons["plates-bar"].tap()
+        tapHittable(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Technique bar")), "The bar menu lists the Technique bar")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "plates-result", "25, 25, 10, 2.5")).firstMatch.appears(within: 10))
+        app.buttons["plates-done"].tap()
+        XCTAssertTrue(target.disappears(within: 10))
+        app.terminate()
+        app.launchEnvironment["ROOK_FIXTURE"] = nil
+        app.launch()
+        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
+        app.buttons["resume-workout"].tap()
+        XCTAssertTrue(line(2).appears(within: 10))
+        XCTAssertEqual(line(2).label, "Plates per side: 25, 25, 10, 2.5 kilograms", "Back squat keeps the Technique bar")
+
+        // SC-004: change one plate count in Settings and see the row follow.
+        let started = Date()
+        app.buttons["Close"].tap()
+        app.tabBars.buttons["Settings"].tap()
+        tapHittable(app.buttons.matching(identifier: "plates-and-bars"), "Settings links to Plates and bars")
+        let tens = app.steppers["plate-count-10"]
+        XCTAssertTrue(tens.appears(within: 10))
+        let count = { (weight: String, value: Int) in
+            app.steppers.matching(NSPredicate(format: "identifier == %@ AND value == %@", "plate-count-\(weight)", "\(value)")).firstMatch
+        }
+        for remaining in [3, 2, 1, 0] {
+            app.buttons["plate-count-10-Decrement"].tap()
+            XCTAssertTrue(count("10", remaining).appears(within: 5), "Each step saves")
+        }
+        app.buttons["lb"].tap()
+        XCTAssertTrue(count("45", 10).appears(within: 10), "The lb inventory is separate and unchanged")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 60, "SC-004: under a minute")
+        app.tabBars.buttons["Routines"].tap()
+        app.buttons["resume-workout"].tap()
+        XCTAssertTrue(line(2).appears(within: 10))
+        XCTAssertEqual(line(2).label, "Plates per side: 25, 25, 5, 5, 2.5 kilograms")
+    }
+
+    @MainActor
+    func testCapturePlateCalculatorLightDarkAndLargeText() throws {
+        let app = launch(fixture: "plates", animations: false)
+        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
+        app.buttons["resume-workout"].tap()
+        XCTAssertTrue(app.buttons["plate-summary-0-3"].appears(within: 10))
+        capture(app, name: "plates-rows-light")
+        app.buttons["plate-summary-0-2"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["plates-result"].appears(within: 10))
+        settle()
+        capture(app, name: "plates-sheet-light")
+        app.buttons["plates-done"].tap()
+        XCTAssertTrue(app.buttons["plates-done"].disappears(within: 10))
+        app.buttons["plate-summary-0-3"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["plates-unreachable"].appears(within: 10))
+        settle()
+        capture(app, name: "plates-unreachable-light")
+        // Dark and large text share one relaunch: each costs about 6 s of automation setup.
+        app.terminate()
+        app.launchEnvironment["ROOK_FIXTURE"] = nil
+        app.launchEnvironment["ROOK_TEST_APPEARANCE"] = "dark"
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
+        app.buttons["resume-workout"].tap()
+        let line = app.buttons["plate-summary-0-1"]
+        XCTAssertTrue(app.buttons["plate-summary-0-0"].appears(within: 10) || app.buttons["complete-0-0"].appears(within: 10))
+        reveal(line, in: app)
+        XCTAssertTrue(line.isHittable, "The plate line is reachable at the largest text size")
+        capture(app, name: "plates-rows-large-dark")
+        line.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["plates-result"].appears(within: 10))
+        settle()
+        capture(app, name: "plates-sheet-large-dark")
     }
 
     @MainActor

@@ -944,3 +944,100 @@ fn deleting_removes_only_finished_workouts_and_keeps_routines() {
     assert_eq!(archive.routines, routines);
     assert_eq!(archive.workouts, vec![active]);
 }
+
+#[test]
+fn plate_inventories_and_bar_choices_persist_validate_and_restore_on_a_replacement_device() {
+    let directory = TempDir::new().expect("temporary fixture directory");
+    let path = directory.path().join("plates.sqlite");
+    let mut store = database(&path);
+    let squat = "rook:barbell-back-squat";
+    let defaults = rook_core::PlateSettings::default();
+    assert_eq!(store.archive().expect("archive").settings.plates, defaults);
+
+    let technique = rook_core::Bar {
+        id: rook_core::new_id(),
+        name: "Technique bar".into(),
+        weight: 15.0,
+    };
+    let mut kg_inventory = rook_core::PlateInventory::default_kg();
+    kg_inventory.bars.push(technique.clone());
+    kg_inventory.plates[0].count = 0;
+    store
+        .replace_plate_inventory(WeightUnit::Kg, kg_inventory.clone())
+        .expect("kg inventory");
+    store
+        .choose_exercise_bar(squat, WeightUnit::Kg, &technique.id)
+        .expect("bar choice");
+    let mut lb_inventory = rook_core::PlateInventory::default_lb();
+    lb_inventory.plates.retain(|plate| plate.weight != 35.0);
+    store
+        .replace_plate_inventory(WeightUnit::Lb, lb_inventory.clone())
+        .expect("lb inventory");
+
+    let mut store = reopen(store, &path);
+    let plates = store.archive().expect("archive").settings.plates;
+    assert_eq!((&plates.kg, &plates.lb), (&kg_inventory, &lb_inventory));
+    assert_eq!(
+        plates.bar_for(squat, WeightUnit::Kg).expect("bar"),
+        &technique
+    );
+    assert_eq!(
+        plates
+            .bar_for("rook:barbell-bench-press", WeightUnit::Kg)
+            .expect("bar")
+            .weight,
+        20.0
+    );
+    assert_eq!(
+        plates.bar_for(squat, WeightUnit::Lb).expect("bar").weight,
+        45.0
+    );
+
+    let before = store.archive().expect("archive");
+    let mut invalid = kg_inventory.clone();
+    invalid.plates[1].weight = 1.125;
+    assert!(
+        store
+            .replace_plate_inventory(WeightUnit::Kg, invalid)
+            .is_err()
+    );
+    assert!(
+        store
+            .choose_exercise_bar("not-an-exercise", WeightUnit::Kg, &technique.id)
+            .is_err()
+    );
+    assert!(
+        store
+            .choose_exercise_bar(squat, WeightUnit::Lb, &technique.id)
+            .is_err(),
+        "a kg bar can't be chosen for lb"
+    );
+    assert_eq!(
+        store.archive().expect("archive"),
+        before,
+        "rejections change nothing"
+    );
+
+    let backup = store.export_backup(PASSPHRASE.into()).expect("backup");
+    let restored = Database::create_restored(
+        &directory.path().join("replacement.sqlite"),
+        vec![77; 32],
+        backup,
+        PASSPHRASE.into(),
+    )
+    .expect("restore on a replacement device");
+    assert_eq!(restored.archive().expect("archive").settings.plates, plates);
+
+    store
+        .replace_plate_inventory(WeightUnit::Kg, rook_core::PlateInventory::default_kg())
+        .expect("remove the technique bar");
+    let plates = store.archive().expect("archive").settings.plates;
+    assert!(
+        plates.bar_choices.is_empty(),
+        "the removed bar's choice is gone"
+    );
+    assert_eq!(
+        plates.bar_for(squat, WeightUnit::Kg).expect("bar").weight,
+        20.0
+    );
+}
