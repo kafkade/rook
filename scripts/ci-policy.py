@@ -25,6 +25,7 @@ APPLE_SCRIPTS = frozenset({
 PR_TITLE = re.compile(r"^(feat|fix|docs|test|refactor|chore)(\([^()\n]+\))?!?: \S[^\n]*$")
 REQUIRED_NATIVE_TESTS = {
     "RookUITests/testExampleWorkoutPersistsAndFinishesIntoHistory()",
+    "RookUITests/testWarmUpsAreAddedFromTheExerciseMenu()",
     "RookUITests/testEmptyFirstRunHasNoFabricatedHistory()",
     "RookUITests/testInvalidRoutineShowsAnActionableErrorAboveTheEditor()",
     "RookUITests/testLibraryPickerSearchesAliasesAndLinksAnExercise()",

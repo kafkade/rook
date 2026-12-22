@@ -33,6 +33,9 @@ enum TestFixture: String {
     /// with no weight yet, with a 15 kg Technique bar added to the kg
     /// inventory. For the plate calculator.
     case plates = "plates"
+    /// A workout started from the routine "Squat day": barbell back squat,
+    /// three 140 kg × 5 sets, none completed. For the warm-up generator.
+    case warmupWorkout = "warmup-workout"
 
     static func seed(named name: String, into engine: RookEngine) throws {
         guard let fixture = TestFixture(rawValue: name) else {
@@ -93,6 +96,17 @@ enum TestFixture: String {
         case .exampleWithRPE:
             _ = try engine.updatePreferences(patch: PreferencesPatch(effortScale: .rpe))
             _ = try engine.saveRoutine(id: nil, name: RookModel.exampleName, exercises: RookModel.exampleExercises)
+        case .warmupWorkout:
+            let routines = try engine.saveRoutine(id: nil, name: "Squat day", exercises: [
+                ExerciseDraft(
+                    id: nil, exerciseId: "rook:barbell-back-squat", name: "Barbell back squat",
+                    sets: 3, reps: 5, weightKg: 140, restSeconds: 120
+                )
+            ]).routines
+            guard let routine = routines.first else {
+                throw StorageFailure.message("The warm-up fixture has no routine.")
+            }
+            _ = try engine.startWorkout(routineId: routine.id)
         case .emptyStartedWorkout:
             _ = try engine.startEmptyWorkout(name: "Evening workout")
             _ = try engine.addWorkoutExercise(exerciseId: "rook:barbell-bench-press")

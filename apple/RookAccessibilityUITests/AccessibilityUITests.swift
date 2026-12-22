@@ -4,7 +4,8 @@ import XCTest
 /// contrast, hit regions, clipped text, Dynamic Type, traits) on the screens spec 002 added or
 /// changed (History, the workout detail, the history editor, and the delete and discard
 /// confirmations) and spec 003 added (barbell rows' plate lines, the plate calculator, and
-/// Plates and bars), at the default and the largest accessibility text size. Modeled on toku's
+/// Plates and bars), and spec 004 added (generated warm-up rows and Settings → Warm-ups), at
+/// the default and the largest accessibility text size. Modeled on toku's
 /// `AccessibilityUITests`. Issues that come from system controls are allowed one by one in
 /// `isSystemIssue`, each with its reason; anything else fails with the element and the issue.
 ///
@@ -44,7 +45,47 @@ final class AccessibilityUITests: XCTestCase {
         try auditPlateScreens(largestText: true)
     }
 
+    @MainActor
+    func testWarmUpScreensPassTheAccessibilityAudit() throws {
+        try auditWarmupScreens(largestText: false)
+    }
+
+    @MainActor
+    func testWarmUpScreensAtAccessibilityTextSize() throws {
+        try auditWarmupScreens(largestText: true)
+    }
+
     // MARK: - Screens
+
+    @MainActor
+    private func auditWarmupScreens(largestText: Bool) throws {
+        self.largestText = largestText
+        launch(fixture: "warmup-workout", largestText: largestText)
+        let resume = app.buttons["resume-workout"]
+        try waitFor(resume, timeout: 30)
+        resume.tap()
+        let actions = app.buttons["exercise-actions-0"]
+        try scrollTo(actions)
+        actions.tap()
+        let add = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Add warm-ups")).firstMatch
+        try waitFor(add)
+        // Menu items accept taps only once the menu finishes opening.
+        for _ in 0..<25 where add.exists {
+            if add.isHittable { add.tap() } else { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        }
+        // The first warm-up is near the top at every size; later rows may be below the fold.
+        try waitFor(app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "set-kind-0-0", "Set 1, Warm-up")).firstMatch)
+        try scrollTo(app.buttons["set-kind-0-0"])
+        try audit("workout with warm-ups")
+
+        app.buttons["Close"].tap()
+        app.tabBars.buttons["Settings"].tap()
+        let link = app.buttons["warmup-scheme"]
+        try scrollTo(link)
+        link.tap()
+        try waitFor(app.buttons["warmup-step-0-load"])
+        try audit("warm-up scheme")
+    }
 
     /// The workout screen is audited at its top and, scrolled, at its end, so rows below the
     /// fold are audited where they show.

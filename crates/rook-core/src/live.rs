@@ -118,7 +118,9 @@ impl Workout {
             distance_unit: None,
         };
         reset_plan_targets(&mut plan, exercise.measure, unit);
-        let count = row.map_or(1, |row| row.sets.len().clamp(1, MAX_SETS as usize));
+        let count = row.map_or(1, |row| {
+            row.matched_sets().count().clamp(1, MAX_SETS as usize)
+        });
         let mut sets: Vec<WorkoutSet> = Vec::with_capacity(count);
         for index in 0..count {
             let mut set = planned_set(&plan, exercise.measure, unit, settings);
@@ -129,7 +131,7 @@ impl Workout {
                 copy_values(last, &mut set);
             }
             set.kind = same_measure
-                .and_then(|row| row.sets.get(index))
+                .and_then(|row| row.matched_sets().nth(index))
                 .map_or(SetKind::Working, |set| set.kind);
             sets.push(set);
         }
@@ -242,7 +244,9 @@ impl Routine {
         validate_name(name)?;
         let mut plans = Vec::new();
         for row in &workout.exercises {
-            let completed: Vec<&WorkoutSet> = row.sets.iter().filter(|set| set.completed).collect();
+            // Generated warm-ups aren't planned; the next workout regenerates them (spec 004, D2).
+            let completed: Vec<&WorkoutSet> =
+                row.matched_sets().filter(|set| set.completed).collect();
             if completed.is_empty() {
                 continue;
             }
@@ -415,6 +419,91 @@ mod tests {
                 .iter()
                 .all(|set| set.effort.is_none() && set.note.is_none())
         );
+    }
+
+    fn generated(weight_kg: f64, reps: u32) -> WorkoutSet {
+        WorkoutSet {
+            generated: true,
+            ..set(weight_kg, reps, SetKind::Warmup, true)
+        }
+    }
+
+    /// A finished session with four generated warm-ups then three working sets.
+    fn warmed_up(press: &Exercise, offset: i64) -> Workout {
+        session(
+            vec![row(
+                press,
+                120,
+                vec![
+                    generated(20.0, 10),
+                    generated(55.0, 5),
+                    generated(85.0, 3),
+                    generated(112.5, 2),
+                    set(140.0, 5, SetKind::Working, true),
+                    set(140.0, 5, SetKind::Working, true),
+                    set(140.0, 5, SetKind::Working, true),
+                ],
+            )],
+            offset,
+        )
+    }
+
+    #[test]
+    fn generated_warm_ups_are_left_out_when_matching_sets_between_sessions() {
+        let press = user("Synthetic press", MeasureType::WeightReps);
+        let history = vec![warmed_up(&press, 10)];
+        let mut workout = Workout::empty("Evening workout", START + 100).expect("empty");
+        workout
+            .add_exercise(&press, &history, &Settings::default())
+            .expect("add");
+        let values: Vec<_> = workout.exercises[0]
+            .sets
+            .iter()
+            .map(|set| (set.weight_kg, set.reps, set.kind, set.generated))
+            .collect();
+        assert_eq!(values, vec![(140.0, 5, SetKind::Working, false); 3]);
+
+        let previous = PreviousSessions::new(&history, [press.id.as_str()]);
+        let first = previous
+            .set(&press.id, MeasureType::WeightReps, 0, 0)
+            .expect("first matched set");
+        assert_eq!((first.weight_kg, first.kind), (140.0, SetKind::Working));
+        assert!(
+            previous
+                .set(&press.id, MeasureType::WeightReps, 0, 3)
+                .is_none()
+        );
+
+        let routine = Routine::from_workout(
+            &history[0],
+            "Synthetic",
+            std::slice::from_ref(&press),
+            &Settings::default(),
+        )
+        .expect("routine");
+        assert_eq!(
+            (routine.exercises[0].sets, routine.exercises[0].weight_kg),
+            (3, 140.0)
+        );
+    }
+
+    #[test]
+    fn a_session_with_only_generated_warm_ups_completed_is_not_the_previous_one() {
+        let press = user("Synthetic press", MeasureType::WeightReps);
+        let mut newer = warmed_up(&press, 20);
+        for set in &mut newer.exercises[0].sets[4..] {
+            set.completed = false;
+        }
+        let older = session(
+            vec![row(&press, 90, vec![set(100.0, 5, SetKind::Working, true)])],
+            10,
+        );
+        let history = vec![newer, older];
+        let previous = PreviousSessions::new(&history, [press.id.as_str()]);
+        let first = previous
+            .set(&press.id, MeasureType::WeightReps, 0, 0)
+            .expect("older session");
+        assert_eq!(first.weight_kg, 100.0);
     }
 
     #[test]

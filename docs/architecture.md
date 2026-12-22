@@ -173,6 +173,23 @@ archive version 9 add the optional `settings.plates` without tables; it is
 omitted while it equals the defaults, and version 5–8 archives read with
 the defaults.
 
+Warm-ups (spec 004) live in `rook-core`'s `warmups` module. One scheme in
+settings lists steps (the empty bar or a percentage of the target, with
+reps). The target is the heaviest set that isn't a warm-up, in its entered
+unit; each step rounds to the nearest load the exercise's bar and plate
+inventory make, through the plate calculation, with ties to the lighter.
+`Workout::add_warmups` replaces a row's incomplete generated warm-ups with
+new ones before its first working set, in one transaction. Generated sets
+carry `generated` (only ever on warm-ups; a kind change clears it), and set
+matching between sessions skips them (`WorkoutExercise::matched_sets`):
+`PreviousSessions`, the next workout's kinds and prefill, an added
+exercise's set count, Previous values, and saving a workout as a routine.
+Hand-marked warm-ups still match by position. Swift labels the menu item with
+a pure `warmup_target` export given the row's displayed values, so the label
+matches what the command uses after drafts are saved. Schema 11 and archive
+version 10 add the optional `settings.warmups` and set `generated` without
+tables; version 5–9 archives read with the default scheme.
+
 Schema 4 adds no tables: it marks stores whose routines and workouts may
 reference bundled `rook:` IDs, so older binaries refuse them as newer instead
 of failing validation. Archive version 3 does the same for backups; version 2

@@ -762,6 +762,65 @@ final class RookUITests: XCTestCase {
     }
 
     @MainActor
+    func testWarmUpsAreAddedFromTheExerciseMenu() throws {
+        let app = launch(fixture: "warmup-workout", animations: false)
+        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
+        app.buttons["resume-workout"].tap()
+        XCTAssertTrue(app.textFields["weight-0-0"].appears(within: 10))
+        let weight = { (index: Int, value: String) in
+            app.textFields.matching(NSPredicate(format: "identifier == %@ AND value == %@", "weight-0-\(index)", value)).firstMatch
+        }
+        let item = { (title: String) in app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)) }
+
+        // SC-001: the menu, then its warm-up item; no typing.
+        tapHittable(app.buttons.matching(identifier: "exercise-actions-0"), "The exercise menu opens")
+        XCTAssertTrue(item("Add warm-ups").firstMatch.appears(within: 10))
+        XCTAssertEqual(item("Add warm-ups").firstMatch.label, "Add warm-ups, to 140 kg", "The item names its target")
+        tapHittable(item("Add warm-ups"), "Add warm-ups is offered")
+        for (index, load) in ["20", "55", "85", "112.5"].enumerated() {
+            XCTAssertTrue(weight(index, load).appears(within: 10), "Warm-up \(index + 1) is \(load) kg")
+            XCTAssertEqual(app.buttons["set-kind-0-\(index)"].label, "Set \(index + 1), Warm-up")
+            XCTAssertEqual(app.buttons["complete-0-\(index)"].value as? String, "Not completed")
+        }
+        reveal(weight(4, "140"), in: app)
+        XCTAssertTrue(weight(4, "140").exists, "The working sets follow the warm-ups")
+
+        // Redo keeps the same rows for the same target.
+        reveal(app.buttons["exercise-actions-0"], in: app, towardTop: true)
+        tapHittable(app.buttons.matching(identifier: "exercise-actions-0"), "The exercise menu opens again")
+        XCTAssertTrue(item("Redo warm-ups").firstMatch.appears(within: 10))
+        XCTAssertEqual(item("Redo warm-ups").firstMatch.label, "Redo warm-ups, to 140 kg")
+        tapHittable(item("Redo warm-ups"), "Redo warm-ups is offered")
+        XCTAssertTrue(weight(3, "112.5").appears(within: 10))
+        reveal(weight(4, "140"), in: app)
+        XCTAssertTrue(weight(4, "140").exists, "Redo replaces the warm-ups instead of adding more")
+
+        // SC-005 and FR-011: change one step, see a refused change, restore the default.
+        let started = Date()
+        app.buttons["Close"].tap()
+        app.tabBars.buttons["Settings"].tap()
+        tapHittable(app.buttons.matching(identifier: "warmup-scheme"), "Settings links to Warm-ups")
+        let step = { (index: Int, value: String) in
+            app.buttons.matching(NSPredicate(
+                format: "identifier == %@ AND (label CONTAINS %@ OR value CONTAINS %@)", "warmup-step-\(index)-load", value, value
+            )).firstMatch
+        }
+        XCTAssertTrue(step(3, "80%").appears(within: 10))
+        tapHittable(app.buttons.matching(identifier: "warmup-step-3-load"), "The last step's load opens")
+        tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "85%")), "85% is offered")
+        XCTAssertTrue(step(3, "85%").appears(within: 10), "The change saves")
+        tapHittable(app.buttons.matching(identifier: "warmup-step-2-load"), "The third step's load opens")
+        tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "40%")), "40% is offered")
+        XCTAssertTrue(text("Warm-up percentages must rise from step to step.", in: app).appears(within: 10))
+        app.alerts.buttons["OK"].tap()
+        XCTAssertTrue(step(2, "60%").appears(within: 10), "A refused change keeps the stored scheme")
+        app.buttons["restore-warmup-default"].tap()
+        XCTAssertTrue(step(3, "80%").appears(within: 10))
+        XCTAssertTrue(app.buttons["restore-warmup-default"].disappears(within: 10), "The default needs no restore")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 60, "SC-005: under a minute")
+    }
+
+    @MainActor
     func testCapturePlateCalculatorLightDarkAndLargeText() throws {
         let app = launch(fixture: "plates", animations: false)
         XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))

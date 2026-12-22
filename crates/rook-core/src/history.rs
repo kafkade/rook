@@ -107,8 +107,12 @@ impl HistoryEdit {
         self.edit_set(set_id, |measure, set| apply_patch(measure, set, patch))
     }
 
+    /// Changing a set's kind makes a generated warm-up an ordinary set (spec 004, FR-009).
     pub fn set_kind(&mut self, set_id: &str, kind: SetKind) -> Result<(), ValidationError> {
         self.edit_set(set_id, |_, set| {
+            if set.kind != kind {
+                set.generated = false;
+            }
             set.kind = kind;
             Ok(())
         })
@@ -374,6 +378,42 @@ mod tests {
         );
         active.finished_ms = Some(active.started_ms + HOUR);
         active.validate().expect("a finished workout may carry it");
+    }
+
+    #[test]
+    fn a_kind_change_makes_a_generated_warm_up_ordinary_and_other_edits_keep_it() {
+        let mut fixture = fixture();
+        let workout = fixture
+            .archive
+            .workouts
+            .iter_mut()
+            .find(|workout| workout.id == fixture.edited)
+            .expect("edited");
+        // A generated warm-up last in its row, so Add set copies from it.
+        let mut warmup = WorkoutSet::new(60.0, 3, SetKind::Warmup);
+        (warmup.completed, warmup.generated) = (true, true);
+        warmup.weight_unit = Some(WeightUnit::Kg);
+        workout.exercises[1].sets.push(warmup);
+        let mut edit = edit(&fixture);
+        let row = edit.workout().exercises[1].id.clone();
+        let id = edit.workout().exercises[1].sets[1].id.clone();
+        edit.update_set(
+            &id,
+            SetPatch {
+                reps: Some(4),
+                ..SetPatch::default()
+            },
+        )
+        .expect("reps");
+        edit.set_note(&id, Some("easy".into())).expect("note");
+        edit.set_kind(&id, SetKind::Warmup).expect("same kind");
+        assert!(edit.workout().exercises[1].sets[1].generated, "kept");
+        edit.add_set(&row).expect("add");
+        let added = &edit.workout().exercises[1].sets[2];
+        assert_eq!((added.kind, added.generated), (SetKind::Warmup, false));
+        edit.set_kind(&id, SetKind::Working).expect("kind");
+        let set = &edit.workout().exercises[1].sets[1];
+        assert_eq!((set.kind, set.generated), (SetKind::Working, false));
     }
 
     #[test]

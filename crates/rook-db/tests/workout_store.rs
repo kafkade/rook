@@ -1041,3 +1041,117 @@ fn plate_inventories_and_bar_choices_persist_validate_and_restore_on_a_replaceme
         20.0
     );
 }
+
+#[test]
+fn warm_ups_and_the_scheme_persist_validate_and_restore_on_a_replacement_device() {
+    let directory = TempDir::new().expect("temporary fixture directory");
+    let path = directory.path().join("warmups.sqlite");
+    let mut store = database(&path);
+    assert_eq!(
+        store.archive().expect("archive").settings.warmups,
+        rook_core::WarmupScheme::default()
+    );
+    store
+        .start_empty_workout("Synthetic squat day")
+        .expect("workout");
+    let row = store
+        .add_workout_exercise("rook:barbell-back-squat")
+        .expect("squat");
+    let set = active(&store).exercises[0].sets[0].id.clone();
+    store.update_set(&set, kg(0.0, 5), None).expect("no weight");
+    let before = store.archive().expect("archive");
+    assert!(store.add_warmups(&row).is_err(), "no working weight yet");
+    assert!(store.add_warmups("not-a-row").is_err());
+    assert_eq!(
+        store.archive().expect("archive"),
+        before,
+        "refusals change nothing"
+    );
+
+    store.update_set(&set, kg(140.0, 5), None).expect("weight");
+    assert_eq!(store.add_warmups(&row).expect("add"), 4);
+    let mut store = reopen(store, &path);
+    let sets = active(&store).exercises[0].sets.clone();
+    let loads: Vec<(f64, bool)> = sets
+        .iter()
+        .map(|set| (set.weight_kg, set.generated))
+        .collect();
+    assert_eq!(
+        loads,
+        [
+            (20.0, true),
+            (55.0, true),
+            (85.0, true),
+            (112.5, true),
+            (140.0, false)
+        ]
+    );
+
+    // A kind change makes a generated warm-up ordinary; other edits keep the mark.
+    store
+        .update_set(&sets[1].id, kg(57.5, 5), None)
+        .expect("edit");
+    store
+        .set_set_kind(&sets[1].id, rook_core::SetKind::Warmup)
+        .expect("same kind");
+    assert!(active(&store).exercises[0].sets[1].generated);
+    store
+        .set_set_kind(&sets[1].id, rook_core::SetKind::Working)
+        .expect("kind");
+    assert!(!active(&store).exercises[0].sets[1].generated);
+
+    let custom = rook_core::WarmupScheme {
+        steps: vec![
+            rook_core::WarmupStep {
+                percent: None,
+                reps: 5,
+            },
+            rook_core::WarmupStep {
+                percent: None,
+                reps: 5,
+            },
+            rook_core::WarmupStep {
+                percent: Some(50),
+                reps: 5,
+            },
+        ],
+    };
+    store.replace_warmup_scheme(custom.clone()).expect("scheme");
+    let before = store.archive().expect("archive");
+    let invalid = rook_core::WarmupScheme {
+        steps: vec![
+            rook_core::WarmupStep {
+                percent: Some(50),
+                reps: 5,
+            },
+            rook_core::WarmupStep {
+                percent: None,
+                reps: 5,
+            },
+        ],
+    };
+    assert!(store.replace_warmup_scheme(invalid).is_err());
+    assert_eq!(
+        store.archive().expect("archive"),
+        before,
+        "rejections change nothing"
+    );
+
+    let store = reopen(store, &path);
+    let archive = store.archive().expect("archive");
+    assert_eq!(archive.settings.warmups, custom);
+    let backup = store.export_backup(PASSPHRASE.into()).expect("backup");
+    let restored = Database::create_restored(
+        &directory.path().join("replacement.sqlite"),
+        vec![77; 32],
+        backup,
+        PASSPHRASE.into(),
+    )
+    .expect("restore on a replacement device");
+    let restored = restored.archive().expect("archive");
+    assert_eq!(restored.settings.warmups, custom);
+    assert_eq!(
+        restored.workouts, archive.workouts,
+        "generated marks restore"
+    );
+}

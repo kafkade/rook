@@ -48,6 +48,8 @@ struct SettingsView: View {
                 .accessibilityIdentifier("effort-scale")
                 NavigationLink("Plates and bars") { PlatesAndBarsView(initialUnit: model.unit) }
                     .accessibilityIdentifier("plates-and-bars")
+                NavigationLink("Warm-ups") { WarmupSchemeView() }
+                    .accessibilityIdentifier("warmup-scheme")
             } header: {
                 Text("Training")
             } footer: {

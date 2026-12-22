@@ -24,8 +24,10 @@ record, and commits only if all succeed. Schema 7 only marks stores that may
 hold workouts started without a routine; schema 8 marks stores that may hold
 pauses, rest starts, and rest preferences; schema 9 marks finished workouts
 that may carry an edit date; schema 10 marks settings that may carry plate
-inventories and bar choices. None rewrites records. Portable archives are
-version 9; version 1–8 backups still restore and are converted on import,
+inventories and bar choices; schema 11 marks settings that may carry a
+warm-up scheme and sets that may be marked generated. None rewrites records.
+Portable archives are version 10; version 1–9 backups still restore and are
+converted on import,
 taking units from the backup's own settings and the standard plates. A version 5 or 6
 archive with a loaded set but no entered unit is rejected rather than guessed.
 
