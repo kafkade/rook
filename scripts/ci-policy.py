@@ -21,6 +21,7 @@ HYGIENE_ONLY = frozenset({
 })
 APPLE_SCRIPTS = frozenset({
     "scripts/check-apple.sh", "scripts/build-apple.sh", "scripts/simulator.py", "scripts/app-icon.sh",
+    "scripts/wait-for-xcodebuild.sh",
 })
 PR_TITLE = re.compile(r"^(feat|fix|docs|test|refactor|chore)(\([^()\n]+\))?!?: \S[^\n]*$")
 REQUIRED_NATIVE_TESTS = {

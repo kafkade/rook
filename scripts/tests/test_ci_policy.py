@@ -84,7 +84,7 @@ class ClassificationTests(unittest.TestCase):
         for path in (
             "apple/project.yml", "apple/Rook/Storage.swift", "brand/assets/glyph.svg",
             "scripts/build-apple.sh", "scripts/check-apple.sh", "scripts/simulator.py",
-            "scripts/app-icon.sh",
+            "scripts/app-icon.sh", "scripts/wait-for-xcodebuild.sh",
         ):
             with self.subTest(path=path):
                 self.assertGroups([path], (APPLE,))
