@@ -409,7 +409,9 @@ pub fn copy_values(from: &WorkoutSet, to: &mut WorkoutSet) {
 /// occurrence: the Nth row of an exercise in a workout maps to the Nth row of
 /// the same exercise in that one session, counting every row. Positions the
 /// session lacks, did not complete, or performed in another measure have no
-/// previous value; older sessions are never consulted for them.
+/// previous value; older sessions are never consulted for them. Positions
+/// count only matched sets: generated warm-ups are skipped (spec 004, D2).
+/// A session whose only completed sets were generated warm-ups doesn't count.
 pub struct PreviousSessions<'a> {
     /// One entry per wanted exercise; a workout holds few exercises.
     sessions: Vec<(String, Option<&'a Workout>)>,
@@ -431,7 +433,7 @@ impl<'a> PreviousSessions<'a> {
         {
             for (id, best) in &mut sessions {
                 let performed = workout.exercises.iter().any(|exercise| {
-                    exercise.exercise_id == *id && exercise.sets.iter().any(|set| set.completed)
+                    exercise.exercise_id == *id && exercise.matched_sets().any(|set| set.completed)
                 });
                 let newer = best.is_none_or(|best| {
                     (workout.started_ms, std::cmp::Reverse(&workout.id))
@@ -458,7 +460,8 @@ impl<'a> PreviousSessions<'a> {
             .nth(occurrence)
     }
 
-    /// The previous completed set at `index` of the `occurrence`-th row of
+    /// The previous completed set at matched position `index` (see
+    /// [`WorkoutExercise::matched_sets`]) of the `occurrence`-th row of
     /// `exercise_id` (see [`occurrences`]), if that row used `measure`.
     pub fn set(
         &self,
@@ -469,8 +472,8 @@ impl<'a> PreviousSessions<'a> {
     ) -> Option<&'a WorkoutSet> {
         self.row(exercise_id, occurrence)
             .filter(|row| row.measure == measure)?
-            .sets
-            .get(index)
+            .matched_sets()
+            .nth(index)
             .filter(|set| set.completed)
     }
 }

@@ -11,18 +11,20 @@ mod manage;
 mod measure;
 mod plates;
 mod session;
+mod warmups;
 pub use history::*;
 pub use library::*;
 pub use manage::*;
 pub use measure::*;
 pub use plates::*;
 pub use session::{active_ms, paused_ms};
+pub use warmups::*;
 
 pub const MAX_EXERCISES: usize = 50;
 pub const MAX_SETS: u32 = 100;
 pub const MAX_REST_SECONDS: u32 = 3_600;
 pub const KG_PER_POUND: f64 = 0.453_592_37;
-pub const ARCHIVE_VERSION: u32 = 9;
+pub const ARCHIVE_VERSION: u32 = 10;
 /// Rest for an exercise added mid-workout that was never performed before.
 pub const DEFAULT_REST_SECONDS: u32 = 90;
 pub const MAX_SET_NOTE_CHARS: usize = 500;
@@ -78,6 +80,9 @@ pub struct Settings {
     /// Plate inventories and remembered bars (spec 003); omitted while default.
     #[serde(default, skip_serializing_if = "PlateSettings::is_default")]
     pub plates: PlateSettings,
+    /// The warm-up scheme (spec 004); omitted while default.
+    #[serde(default, skip_serializing_if = "WarmupScheme::is_default")]
+    pub warmups: WarmupScheme,
 }
 
 fn enabled() -> bool {
@@ -92,6 +97,10 @@ fn is_disabled(value: &bool) -> bool {
     !*value
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -103,6 +112,7 @@ impl Default for Settings {
             lock_screen_detail: false,
             rest_defaults: BTreeMap::new(),
             plates: PlateSettings::default(),
+            warmups: WarmupScheme::default(),
         }
     }
 }
@@ -401,6 +411,10 @@ pub struct WorkoutSet {
     pub effort: Option<Effort>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Added by the warm-up generator (spec 004); only ever a warm-up. Set
+    /// matching between sessions skips these sets.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub generated: bool,
 }
 
 impl WorkoutSet {
@@ -417,6 +431,7 @@ impl WorkoutSet {
             distance_unit: None,
             effort: None,
             note: None,
+            generated: false,
         }
     }
 
@@ -440,6 +455,15 @@ pub struct WorkoutExercise {
     /// The measure as performed; history keeps it when the exercise changes.
     #[serde(default, skip_serializing_if = "MeasureType::is_weight_reps")]
     pub measure: MeasureType,
+}
+
+impl WorkoutExercise {
+    /// The sets matched by position between sessions: every set except
+    /// generated warm-ups, which are left out so they never shift the next
+    /// workout's kinds, prefill, or previous values (spec 004, D2).
+    pub fn matched_sets(&self) -> impl Iterator<Item = &WorkoutSet> {
+        self.sets.iter().filter(|set| !set.generated)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -734,8 +758,8 @@ impl Workout {
                         // The kind repeats (warm-ups stay warm-ups); effort and notes do not.
                         set.kind = match (latest, earlier) {
                             (Some(_), Some(exercise)) => exercise
-                                .sets
-                                .get(index)
+                                .matched_sets()
+                                .nth(index)
                                 .map_or(SetKind::Working, |set| set.kind),
                             (Some(_), None) => SetKind::Working,
                             (None, _) => last.map_or(SetKind::Working, |set| set.kind),
@@ -830,6 +854,10 @@ impl Workout {
             for set in &exercise.sets {
                 unique_id(&set.id, &mut ids)?;
                 validate_set(exercise.measure, set)?;
+                require(
+                    !set.generated || set.kind == SetKind::Warmup,
+                    "Only warm-up sets can be generated.",
+                )?;
                 if let Some(effort) = &set.effort {
                     effort.validate()?;
                 }
@@ -869,6 +897,7 @@ impl Archive {
             validate_rest(*seconds)?;
         }
         self.settings.plates.validate(known)?;
+        self.settings.warmups.validate()?;
         let mut routine_ids = HashSet::new();
         let mut template_ids = HashSet::new();
         for routine in &self.routines {
@@ -1424,6 +1453,58 @@ mod tests {
                 .sets
                 .iter()
                 .all(|set| set.effort.is_none() && set.note.is_none())
+        );
+    }
+
+    #[test]
+    fn the_next_session_skips_generated_warm_ups_but_keeps_hand_marked_ones() {
+        let (routine, _) = Routine::from_draft(
+            None,
+            "Synthetic".into(),
+            vec![ExerciseDraft {
+                sets: 3,
+                weight_kg: 140.0,
+                ..draft(None, "Synthetic press")
+            }],
+            &[],
+            &Settings::default(),
+        )
+        .expect("routine");
+        let catalog = vec![Exercise {
+            id: routine.exercises[0].exercise_id.clone(),
+            ..Exercise::user("Synthetic press").expect("exercise")
+        }];
+        let mut first = Workout::from_routine(&routine, &catalog, &[], &Settings::default(), 1_000)
+            .expect("first");
+        let warmups: Vec<WorkoutSet> = [20.0, 55.0, 85.0, 112.5]
+            .into_iter()
+            .map(|kg| WorkoutSet {
+                generated: true,
+                weight_unit: Some(WeightUnit::Kg),
+                ..WorkoutSet::new(kg, 3, SetKind::Warmup)
+            })
+            .collect();
+        first.exercises[0].sets.splice(0..0, warmups);
+        // A hand-marked warm-up among the planned sets keeps its kind next time.
+        first.exercises[0].sets[4].kind = SetKind::Warmup;
+        for set in &mut first.exercises[0].sets {
+            set.completed = true;
+        }
+        first.finished_ms = Some(1_500);
+        let next = Workout::from_routine(&routine, &catalog, &[first], &Settings::default(), 2_000)
+            .expect("next");
+        let sets: Vec<_> = next.exercises[0]
+            .sets
+            .iter()
+            .map(|set| (set.weight_kg, set.reps, set.kind, set.generated))
+            .collect();
+        assert_eq!(
+            sets,
+            [
+                (140.0, 8, SetKind::Warmup, false),
+                (140.0, 8, SetKind::Working, false),
+                (140.0, 8, SetKind::Working, false),
+            ]
         );
     }
 

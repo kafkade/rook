@@ -51,3 +51,9 @@ approved sheet mockup, with Done only (accepted with plan 003). Built and
 captured in light, dark, and accessibility XXXL; the sheet, unreachable
 state, and Plates and bars pass the accessibility audit at both sizes, and
 the workout screen with plate lines at the largest size.
+The warm-up generator (#28, spec 004) follows user-picked mockup A: the
+exercise's ••• menu offers "Add warm-ups" (or "Redo warm-ups") with its target
+as the subtitle, between Rest timer and Move up, and adds W rows with plate
+lines at once. Settings › Warm-ups follows the rendered scheme mockup. The
+exercise title now uses the explicit secondary role (the header gray measured
+3.3:1 in the audit).

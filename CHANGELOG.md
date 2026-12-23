@@ -88,6 +88,14 @@
   lb in Settings › Plates and bars; the bar you choose for an exercise is
   remembered. Backups are now archive version 9; older backups still restore
   with the standard plates.
+- Add warm-ups toward a barbell or Smith machine lift's working weight from
+  the exercise's ••• menu ("Add warm-ups · to 140 kg"). Each warm-up is rounded
+  to a load your bar and plates can make and is marked W, so it stays out of
+  volume, Progress, and records. "Redo warm-ups" follows a changed working
+  weight. Edit the steps (empty bar or a percentage, with reps) in
+  Settings › Warm-ups. Generated warm-ups don't shift the next workout's sets
+  or Previous values. Backups are now archive version 10; older backups still
+  restore with the default scheme.
 
 ### Changed
 
@@ -133,6 +141,8 @@
   the reps placeholder, Set header, row actions, and exercise footer no longer
   truncate, the progress summary and previous values are larger VoiceOver
   targets, and the completion checkmark scales with text size.
+- Exercise titles in the active workout use the app's secondary text color,
+  which passes the contrast audit; the system's header gray measured 3.3:1.
 
 - Align Rust and bundled native host dependencies with RookKit's macOS 14
   deployment floor, with archive/dylib metadata checks before Swift linking.

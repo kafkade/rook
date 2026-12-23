@@ -6,8 +6,14 @@ export PATH="$ROOT/target/ci-tools/bin:$PATH"
 if [[ "${CI:-}" == true ]]; then
   EXPECTED="$(python3 -c 'import json; print(json.load(open("scripts/tool-versions.json"))["xcode"])')"
   if [[ "$(xcodebuild -version | head -1)" != "Xcode $EXPECTED" ]]; then
-    printf 'CI requires Xcode %s; set DEVELOPER_DIR to the pinned installation.\n' "$EXPECTED" >&2
-    exit 1
+    if [[ "${ROOK_CI_SELF_HOSTED:-}" == true ]]; then
+      # The temporary self-hosted Mac (docs/ci-self-hosted-mac.md) runs its own Xcode.
+      printf '::warning::The self-hosted Mac runs %s, not the pinned Xcode %s.\n' \
+        "$(xcodebuild -version | head -1)" "$EXPECTED"
+    else
+      printf 'CI requires Xcode %s; set DEVELOPER_DIR to the pinned installation.\n' "$EXPECTED" >&2
+      exit 1
+    fi
   fi
 fi
 SIMULATOR="$(python3 scripts/simulator.py)"

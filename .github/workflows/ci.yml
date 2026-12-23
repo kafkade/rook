@@ -28,7 +28,33 @@ jobs:
       rust: ${{ steps.classify.outputs.rust }}
       dependencies: ${{ steps.classify.outputs.dependencies }}
       apple: ${{ steps.classify.outputs.apple }}
+      # Labels of the self-hosted Mac for this run, or empty for GitHub's macOS image.
+      local-mac: ${{ steps.runner.outputs.labels }}
     steps:
+      # Temporary fallback when GitHub's macOS runners are short of capacity (see
+      # docs/ci-self-hosted-mac.md): with the repository variable MACOS_RUNNER set to a JSON
+      # list of runner labels, Apple validation runs there instead. Only pushes to main,
+      # manual runs, and pull requests from this repository's own branches go to it; a fork's
+      # pull request runs its code on GitHub's machines, never on the maintainer's Mac.
+      - name: Choose the macOS runner
+        id: runner
+        env:
+          MACOS_RUNNER: ${{ vars.MACOS_RUNNER }}
+          TRUSTED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          if [ -z "$MACOS_RUNNER" ]; then
+            exit 0
+          fi
+          if ! labels=$(jq -ce 'select(type == "array" and length > 0 and all(.[]; type == "string"))' <<<"$MACOS_RUNNER"); then
+            echo "::error::MACOS_RUNNER must be a JSON list of runner labels, for example [\"self-hosted\", \"rook-mac\"]"
+            exit 1
+          fi
+          if [ "$TRUSTED" != true ]; then
+            echo "::notice::A fork's pull request: Apple validation runs on GitHub's runners."
+            exit 0
+          fi
+          echo "::notice::Apple validation runs on the self-hosted runner $labels."
+          echo "labels=$labels" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -110,10 +136,15 @@ jobs:
     name: Apple validation
     needs: classify
     if: needs.classify.outputs.apple == 'true'
-    runs-on: macos-26
+    runs-on: ${{ fromJSON(needs.classify.outputs.local-mac || '"macos-26"') }}
     timeout-minutes: 45
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      # The self-hosted Mac uses its own Xcode (MACOS_RUNNER_DEVELOPER_DIR, or the default
+      # Xcode.app) and its own simulator (MACOS_RUNNER_SIMULATOR_UDID); check-apple.sh then
+      # reports a different Xcode instead of failing. GitHub's image keeps the pins.
+      DEVELOPER_DIR: ${{ needs.classify.outputs.local-mac == '' && '/Applications/Xcode_26.6.app/Contents/Developer' || vars.MACOS_RUNNER_DEVELOPER_DIR || '/Applications/Xcode.app/Contents/Developer' }}
+      ROOK_CI_SELF_HOSTED: ${{ needs.classify.outputs.local-mac != '' }}
+      SIMULATOR_UDID: ${{ needs.classify.outputs.local-mac != '' && vars.MACOS_RUNNER_SIMULATOR_UDID || '' }}
       # Rust dependency outputs only; see "Trust and dependency maintenance" in docs/ci.md.
       RUST_CACHE_PATHS: |
         ~/.cargo/registry/index
@@ -128,6 +159,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Wait for other UI test runs (self-hosted Mac)
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/wait-for-xcodebuild.sh
       - name: Show selected SDK and compiler
         run: |
           xcodebuild -version
@@ -143,8 +177,11 @@ jobs:
           XCODE="$(python3 -c 'import json; print(json.load(open("scripts/tool-versions.json"))["xcode"])')"
           printf 'key=apple-rust-v1-%s-%s-xcode%s-%s\n' \
             "$RUNNER_OS" "$RUNNER_ARCH" "$XCODE" "$INPUTS_HASH" >> "$GITHUB_OUTPUT"
+      # The cache is for GitHub's runners only: the self-hosted Mac neither restores nor saves
+      # it, so nothing built there reaches a later hosted run (key pins Xcode 26.6).
       - name: Restore Rust build cache
         id: rust-cache
+        if: runner.environment != 'self-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.RUST_CACHE_PATHS }}
@@ -161,7 +198,7 @@ jobs:
       - name: Save Rust build cache
         if: >-
           success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
-          && steps.rust-cache.outputs.cache-hit != 'true'
+          && runner.environment != 'self-hosted' && steps.rust-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.RUST_CACHE_PATHS }}

@@ -399,12 +399,15 @@ pub struct WorkoutSet {
     pub seconds: Option<u32>,
     pub distance_m: Option<f64>,
     pub distance_unit: Option<DistanceUnit>,
-    /// For the active workout: the completed set at the same position in the
-    /// exercise's previous session, in any routine (`core::PreviousSessions`).
+    /// For the active workout: the completed set at the same matched position
+    /// in the exercise's previous session, in any routine
+    /// (`core::PreviousSessions`); generated warm-ups have none (spec 004, D2).
     /// The same lookup prefills a new workout.
     pub previous: Option<PreviousSet>,
     pub effort: Option<Effort>,
     pub note: Option<String>,
+    /// Added by the warm-up generator (spec 004); always a warm-up.
+    pub generated: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -528,6 +531,62 @@ pub struct PlateLoading {
     pub target: f64,
     pub bar_weight: f64,
     pub outcome: PlateOutcome,
+}
+
+/// One warm-up step: the empty bar (`percent` nil) or a percentage of the target.
+#[derive(Clone, Copy, uniffi::Record)]
+pub struct WarmupStep {
+    pub percent: Option<u8>,
+    pub reps: u32,
+}
+
+#[derive(Clone, uniffi::Record)]
+pub struct WarmupScheme {
+    pub steps: Vec<WarmupStep>,
+}
+
+/// A row's load as displayed: the entered value, its unit, and the set's kind.
+#[derive(Clone, Copy, uniffi::Record)]
+pub struct WarmupSource {
+    pub weight: f64,
+    pub unit: WeightUnit,
+    pub kind: SetKind,
+}
+
+#[derive(Clone, Copy, uniffi::Record)]
+pub struct WarmupTarget {
+    pub value: f64,
+    pub unit: WeightUnit,
+}
+
+impl From<core::WarmupScheme> for WarmupScheme {
+    fn from(value: core::WarmupScheme) -> Self {
+        Self {
+            steps: value
+                .steps
+                .into_iter()
+                .map(|step| WarmupStep {
+                    percent: step.percent,
+                    reps: step.reps,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<WarmupScheme> for core::WarmupScheme {
+    fn from(value: WarmupScheme) -> Self {
+        Self {
+            steps: value
+                .steps
+                .into_iter()
+                .map(|step| core::WarmupStep {
+                    percent: step.percent,
+                    reps: step.reps,
+                })
+                .collect(),
+        }
+    }
 }
 
 impl From<core::PlateCount> for PlateCount {
@@ -730,6 +789,8 @@ pub struct Snapshot {
     pub rest_defaults: Vec<RestDefault>,
     /// Plate inventories and remembered bars; the defaults when never changed.
     pub plates: PlateSettings,
+    /// The warm-up scheme; the default when never changed (spec 004).
+    pub warmups: WarmupScheme,
     pub exercises: Vec<Exercise>,
     /// Usage for exercises that routines or workouts reference.
     pub usage: Vec<ExerciseUsage>,
@@ -822,12 +883,12 @@ impl Workout {
                                 .map(PreviousSet::from)
                         })
                     };
+                    let mut matched = 0;
                     WorkoutExercise {
                         sets: exercise
                             .sets
                             .iter()
-                            .enumerate()
-                            .map(|(index, set)| WorkoutSet {
+                            .map(|set| WorkoutSet {
                                 id: set.id.clone(),
                                 weight_kg: set.weight_kg,
                                 reps: set.reps,
@@ -837,9 +898,15 @@ impl Workout {
                                 seconds: set.seconds,
                                 distance_m: set.distance_m,
                                 distance_unit: set.distance_unit.map(Into::into),
-                                previous: previous(index),
+                                previous: if set.generated {
+                                    None
+                                } else {
+                                    matched += 1;
+                                    previous(matched - 1)
+                                },
                                 effort: set.effort.map(Into::into),
                                 note: set.note.clone(),
+                                generated: set.generated,
                             })
                             .collect(),
                         id: exercise.id,
@@ -902,6 +969,7 @@ fn snapshot(database: &Database) -> Result<Snapshot, RookError> {
             })
             .collect(),
         plates: archive.settings.plates.clone().into(),
+        warmups: archive.settings.warmups.clone().into(),
         exercises,
         usage,
         routines,
@@ -1455,6 +1523,22 @@ impl RookEngine {
         })
     }
 
+    /// Adds or redoes the warm-ups for an active-workout row (spec 004).
+    pub fn add_warmups(&self, workout_exercise_id: String) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.add_warmups(&workout_exercise_id)?;
+            snapshot(database)
+        })
+    }
+
+    /// Replaces the warm-up scheme; an invalid scheme changes nothing.
+    pub fn replace_warmup_scheme(&self, scheme: WarmupScheme) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.replace_warmup_scheme(scheme.into())?;
+            snapshot(database)
+        })
+    }
+
     pub fn set_set_kind(&self, set_id: String, kind: SetKind) -> Result<Snapshot, RookError> {
         self.with_database(|database| {
             database.set_set_kind(&set_id, kind.into())?;
@@ -1673,6 +1757,33 @@ pub fn default_plate_settings() -> PlateSettings {
     core::PlateSettings::default().into()
 }
 
+/// The target warm-ups would lead to for these displayed loads (spec 004, R3);
+/// nil when no set other than a warm-up has a weight.
+#[uniffi::export]
+pub fn warmup_target(sets: Vec<WarmupSource>) -> Option<WarmupTarget> {
+    let sources = sets
+        .into_iter()
+        .filter(|set| set.weight.is_finite())
+        .map(|set| {
+            let unit = core::WeightUnit::from(set.unit);
+            core::WarmupSource {
+                weight_kg: unit.to_kg(set.weight),
+                unit: Some(unit),
+                kind: set.kind.into(),
+            }
+        });
+    // Every source carries its unit, so the fallback unit is never used.
+    core::warmup_target(sources, core::WeightUnit::Kg).map(|target| WarmupTarget {
+        value: target.value,
+        unit: target.unit.into(),
+    })
+}
+
+#[uniffi::export]
+pub fn default_warmup_scheme() -> WarmupScheme {
+    core::WarmupScheme::default().into()
+}
+
 #[uniffi::export]
 pub fn canonical_weight(weight: f64, unit: WeightUnit) -> Result<f64, RookError> {
     let kg = core::WeightUnit::from(unit).to_kg(weight);
@@ -1790,6 +1901,93 @@ mod tests {
         assert_eq!(set.reps, 9, "prefilled values stay editable");
         assert!(!set.completed);
         assert_eq!(set.previous.as_ref().map(|previous| previous.reps), Some(7));
+        engine.close().expect("close");
+    }
+    #[test]
+    fn generated_warm_ups_have_no_previous_and_working_sets_match_working_sets() {
+        let directory = tempfile::tempdir().expect("directory");
+        let path = directory.path().join("synthetic.sqlite");
+        let engine =
+            RookEngine::new(path.to_string_lossy().into_owned(), vec![7; 32]).expect("engine");
+        let squat = "rook:barbell-back-squat";
+        let routine = engine
+            .save_routine(
+                None,
+                "Synthetic".into(),
+                vec![plan(squat, "Barbell back squat", 2)],
+            )
+            .expect("routine")
+            .routines[0]
+            .id
+            .clone();
+        let active = engine
+            .start_workout(routine.clone())
+            .expect("start")
+            .active
+            .expect("active");
+        let row = active.exercises[0].id.clone();
+        for set in &active.exercises[0].sets {
+            let patch = SetPatch {
+                reps: Some(5),
+                seconds: None,
+                load: Some(LoadPatch::Set {
+                    value: 140.0,
+                    unit: WeightUnit::Kg,
+                }),
+                distance: None,
+            };
+            engine
+                .update_set(set.id.clone(), patch, None)
+                .expect("weight");
+        }
+        let target = warmup_target(vec![WarmupSource {
+            weight: 140.0,
+            unit: WeightUnit::Kg,
+            kind: SetKind::Working,
+        }])
+        .expect("target");
+        assert_eq!(target.value, 140.0);
+        let active = engine
+            .add_warmups(row)
+            .expect("warm-ups")
+            .active
+            .expect("active");
+        assert_eq!(active.exercises[0].sets.len(), 6);
+        for set in &active.exercises[0].sets {
+            engine
+                .set_completed(set.id.clone(), true)
+                .expect("complete");
+        }
+        engine.skip_rest().expect("skip");
+        engine.finish_workout().expect("finish");
+
+        let active = engine
+            .start_workout(routine)
+            .expect("next")
+            .active
+            .expect("active");
+        let row = active.exercises[0].id.clone();
+        let sets = &active.exercises[0].sets;
+        assert_eq!(sets.len(), 2, "generated warm-ups aren't carried forward");
+        assert!(sets.iter().all(|set| !set.generated
+            && matches!(set.kind, SetKind::Working)
+            && set.weight_kg == 140.0));
+        let active = engine
+            .add_warmups(row)
+            .expect("warm-ups again")
+            .active
+            .expect("active");
+        let sets = &active.exercises[0].sets;
+        assert!(
+            sets[..4]
+                .iter()
+                .all(|set| set.generated && set.previous.is_none())
+        );
+        let previous: Vec<f64> = sets[4..]
+            .iter()
+            .map(|set| set.previous.as_ref().expect("previous").weight_kg)
+            .collect();
+        assert_eq!(previous, [140.0, 140.0], "working sets match working sets");
         engine.close().expect("close");
     }
 }

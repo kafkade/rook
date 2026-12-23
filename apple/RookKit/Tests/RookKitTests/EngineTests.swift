@@ -295,4 +295,48 @@ final class EngineTests: XCTestCase {
         XCTAssertThrowsError(try plateBar(plates: empty, exerciseId: "rook:barbell-back-squat", unit: .kg))
         try engine.close()
     }
+    func testWarmUpsWorkThroughTheBindings() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rook-warmups-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            do { try FileManager.default.removeItem(at: directory) }
+            catch { XCTFail("Could not clean the synthetic test directory: \(error)") }
+        }
+        let engine = try RookEngine(
+            path: directory.appendingPathComponent("warmups.sqlite").path,
+            key: Data(repeating: 11, count: 32)
+        )
+        XCTAssertEqual(try engine.readSnapshot().warmups, defaultWarmupScheme())
+        XCTAssertEqual(defaultWarmupScheme().steps.map(\.percent), [nil, 40, 60, 80])
+
+        let sources = [
+            WarmupSource(weight: 60, unit: .kg, kind: .warmup),
+            WarmupSource(weight: 140, unit: .kg, kind: .working),
+            WarmupSource(weight: 140, unit: .kg, kind: .working)
+        ]
+        XCTAssertEqual(warmupTarget(sets: sources), WarmupTarget(value: 140, unit: .kg))
+        XCTAssertNil(warmupTarget(sets: [WarmupSource(weight: 0, unit: .kg, kind: .working)]))
+
+        let plan = ExerciseDraft(
+            id: nil, exerciseId: "rook:barbell-back-squat", name: "Barbell back squat",
+            sets: 3, reps: 5, weightKg: 140, restSeconds: 120, measure: .weightReps,
+            targetSeconds: nil, targetDistance: nil, distanceUnit: nil
+        )
+        let routine = try XCTUnwrap(engine.saveRoutine(id: nil, name: "Squat day", exercises: [plan]).routines.first)
+        let row = try XCTUnwrap(engine.startWorkout(routineId: routine.id).active?.exercises.first)
+        let added = try XCTUnwrap(engine.addWarmups(workoutExerciseId: row.id).active?.exercises.first)
+        XCTAssertEqual(added.sets.map(\.weightKg), [20, 55, 85, 112.5, 140, 140, 140])
+        XCTAssertEqual(added.sets.map(\.generated), [true, true, true, true, false, false, false])
+        XCTAssertTrue(added.sets.prefix(4).allSatisfy { $0.kind == .warmup && $0.previous == nil && !$0.completed })
+
+        let custom = WarmupScheme(steps: [WarmupStep(percent: nil, reps: 5), WarmupStep(percent: 50, reps: 5)])
+        XCTAssertEqual(try engine.replaceWarmupScheme(scheme: custom).warmups, custom)
+        let invalid = WarmupScheme(steps: [WarmupStep(percent: 50, reps: 5), WarmupStep(percent: nil, reps: 5)])
+        XCTAssertThrowsError(try engine.replaceWarmupScheme(scheme: invalid)) { error in
+            guard case RookError.Operation = error else { return XCTFail("Expected Operation, got \(error)") }
+        }
+        XCTAssertEqual(try engine.readSnapshot().warmups, custom)
+        try engine.close()
+    }
 }

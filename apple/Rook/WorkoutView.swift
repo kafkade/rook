@@ -351,7 +351,8 @@ private struct ExerciseHeader: View {
     }
 
     private var title: some View {
-        Text(exercise.name).font(.headline).textCase(nil)
+        // The explicit secondary role: the default section-header gray measures 3.3:1 (spec 004 audit).
+        Text(exercise.name).font(.headline).textCase(nil).foregroundStyle(RookColor.secondary)
     }
 
     private var noteButton: some View {
@@ -381,6 +382,7 @@ private struct ExerciseHeader: View {
                 Text(RestChoices.label(exercise.restSeconds))
             }
             .accessibilityIdentifier("rest-timer-\(position)")
+            if offersWarmups { warmupButton }
             Divider()
             Button("Move up", systemImage: "arrow.up") { move(to: position - 1) }
                 .disabled(position == 0)
@@ -396,6 +398,32 @@ private struct ExerciseHeader: View {
 
     private func move(to index: Int) {
         Task { _ = await model.perform(.moveWorkoutExercise(exercise.id, UInt32(index))) }
+    }
+
+    /// Barbell and Smith machine rows only (spec 004, D1; the rule is in Rust).
+    private var offersWarmups: Bool {
+        let equipment = model.snapshot?.exercises.first { $0.id == exercise.exerciseId }?.equipment
+        return offersPlateCalculator(measure: exercise.measure, equipment: equipment)
+    }
+
+    /// Adds warm-ups at once (spec 004, D4); the subtitle names the target the
+    /// command will use, or why there is none.
+    private var warmupButton: some View {
+        let target = model.warmupTarget(for: exercise)
+        let title = exercise.sets.contains { $0.generated }
+            ? String(localized: "Redo warm-ups") : String(localized: "Add warm-ups")
+        let detail = target.map { String(localized: "to \(PlateText.weight($0.value, $0.unit))") }
+            ?? String(localized: "Enter a working weight first")
+        return Button {
+            Task { await model.addWarmups(to: exercise.id) }
+        } label: {
+            Label(title, systemImage: "stairs")
+            Text(detail)
+        }
+        .disabled(target == nil)
+        // Menu items don't read their subtitle aloud; the target matters (FR-014).
+        .accessibilityLabel("\(title), \(detail)")
+        .accessibilityIdentifier("warmups-\(position)")
     }
 }
 
@@ -417,7 +445,7 @@ private struct NoteLine: View {
 
 /// A list-row action's icon and title. Unlike a `Label` row, the title wraps at
 /// larger text sizes instead of truncating (accessibility audit, 2026-12-16).
-private struct RowAction: View {
+struct RowAction: View {
     let title: LocalizedStringKey
     let systemImage: String
 

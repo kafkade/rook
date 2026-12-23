@@ -324,8 +324,15 @@ never interpolated into shell source.
 
 PRs use `pull_request`, read-only token permissions, SHA-pinned actions, and
 checkout without persistent credentials. No privileged PR checkout,
-self-hosted personal runner, production certificate, signing secret, or
-release workflow is included.
+production certificate, signing secret, or release workflow is included.
+
+The only exception to hosted runners is an opt-in fallback for when GitHub's
+macOS runners are short of capacity ([CI on a self-hosted Mac](ci-self-hosted-mac.md)).
+It is off unless the repository variable `MACOS_RUNNER` is set, moves only
+Apple validation, and never runs a fork's pull request: `Classify changes`
+sends only pushes to `main`, manual runs, and pull requests from this
+repository's own branches to the maintainer's Mac. That Mac neither restores
+nor saves the Rust build cache below.
 
 Apple validation is the only job with a cache: Rust build outputs, added for
 its time budget (#130) under these rules:

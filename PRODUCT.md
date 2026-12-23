@@ -59,6 +59,9 @@ must remain independent of later routine edits.
   and lb plate inventories and named bars kept on the device. Loads the
   plates can't make are flagged with the nearest ones; choosing one sets the
   weight without completing the set.
+- Warm-up sets toward a barbell lift's working weight are added from the
+  exercise's menu, rounded to the lifter's plates, from one scheme the lifter
+  sets in Settings. They're marked warm-up, so they never count as work.
 - No silent plaintext or new-key fallback on storage errors.
 - A native macOS review and planning app is planned for 1.0 (ADR 0013).
 - A bundled starter exercise library with search and muscle/equipment
