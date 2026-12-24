@@ -4,7 +4,7 @@
 
 **Input**: Feature specification from `specs/004-warmup-set-generator/spec.md` (accepted 2026-12-22; D1 = A, D2 = B, D3 = A, D4 = A)
 
-**Status**: Accepted 2026-12-22; implementation authorized 2026-12-22.
+**Status**: Implemented 2026-12-22 (merged in #139). Accepted 2026-12-22; implementation authorized 2026-12-22. All local and hosted checks pass.
 
 ## Summary
 
@@ -180,7 +180,7 @@ Covering runs on 2026-12-22 (local Apple silicon, Xcode 27, dedicated iPhone 17 
 - The accessibility audits (the `RookAccessibility` scheme, as `scripts/check-accessibility.sh` runs it): 6 of 6 passed.
 - Debug simulator build with `-warn-long-expression-type-checking=150`: no warnings.
 
-Hosted CI (Xcode 26.6) has not run yet; the change is uncommitted.
+Hosted CI: on PR #139, run [51131261860](https://github.com/kafkade/rook/actions/runs/51131261860) ended with `CI Pass` failing because Apple validation was cancelled, while the branch also moved Apple validation to a self-hosted runner (`docs/ci-self-hosted-mac.md`, outside this spec). No spec 004 check failed. The final run [51211132933](https://github.com/kafkade/rook/actions/runs/51211132933) passed every job, with Apple validation in 14 minutes. The PR merged on 2026-12-23 (UTC) as `0dcb021`. Issue #28's acceptance criteria were ticked with an evidence comment, and the issue was closed on 2026-12-23 with the maintainer's authorization.
 
 Suggested delivery is two PRs:
 

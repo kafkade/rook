@@ -339,4 +339,50 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(try engine.readSnapshot().warmups, custom)
         try engine.close()
     }
+    func testRecordsWorkThroughTheBindings() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rook-records-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            do { try FileManager.default.removeItem(at: directory) }
+            catch { XCTFail("Could not clean the synthetic test directory: \(error)") }
+        }
+        let engine = try RookEngine(
+            path: directory.appendingPathComponent("records.sqlite").path,
+            key: Data(repeating: 13, count: 32)
+        )
+        let estimate = try XCTUnwrap(estimatedOneRepMax(weightKg: 145, reps: 5))
+        XCTAssertEqual(estimate, 169.17, accuracy: 0.01)
+        XCTAssertNil(estimatedOneRepMax(weightKg: 100, reps: 13))
+
+        let plan = ExerciseDraft(
+            id: nil, exerciseId: "rook:barbell-back-squat", name: "Barbell back squat",
+            sets: 2, reps: 5, weightKg: 140, restSeconds: 120, measure: .weightReps,
+            targetSeconds: nil, targetDistance: nil, distanceUnit: nil
+        )
+        let routine = try XCTUnwrap(engine.saveRoutine(id: nil, name: "Squat day", exercises: [plan]).routines.first)
+        let log = { (weights: [Double]) throws -> [WorkoutSet] in
+            let row = try XCTUnwrap(engine.startWorkout(routineId: routine.id).active?.exercises.first)
+            var snapshot = try engine.readSnapshot()
+            for (set, weight) in zip(row.sets, weights) {
+                snapshot = try engine.updateSet(setId: set.id, patch: SetPatch(reps: 5, seconds: nil, load: .set(value: weight, unit: .kg), distance: nil), completed: true)
+            }
+            let sets = try XCTUnwrap(snapshot.active?.exercises.first?.sets)
+            _ = try engine.skipRest()
+            _ = try engine.finishWorkout()
+            Thread.sleep(forTimeInterval: 0.01)
+            return sets
+        }
+        let baseline = try log([140, 140])
+        XCTAssertTrue(baseline.allSatisfy { $0.records.isEmpty }, "The first session is a baseline")
+        let today = try log([140, 145])
+        XCTAssertEqual(today[0].records, [])
+        XCTAssertEqual(today[1].records, [.heaviestWeight, .estimatedOneRepMax, .bestSetVolume])
+
+        let series = try XCTUnwrap(engine.readSnapshot().records.first { $0.exerciseId == "rook:barbell-back-squat" })
+        XCTAssertEqual(series.records.map(\.kind), [.heaviestWeight, .estimatedOneRepMax, .bestSetVolume, .bestSessionVolume])
+        XCTAssertEqual(series.records.first?.value, 145)
+        XCTAssertEqual(series.repsAtWeight.map(\.weightKg), [145])
+        try engine.close()
+    }
 }

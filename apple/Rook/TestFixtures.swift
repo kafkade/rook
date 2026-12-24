@@ -36,6 +36,9 @@ enum TestFixture: String {
     /// A workout started from the routine "Squat day": barbell back squat,
     /// three 140 kg × 5 sets, none completed. For the warm-up generator.
     case warmupWorkout = "warmup-workout"
+    /// A finished baseline back squat session (140 kg × 5 and 100 kg × 12), then a
+    /// workout from the same routine with 140 × 5 and 145 × 5 not completed. For records.
+    case recordsHistory = "records-history"
 
     static func seed(named name: String, into engine: RookEngine) throws {
         guard let fixture = TestFixture(rawValue: name) else {
@@ -107,6 +110,30 @@ enum TestFixture: String {
                 throw StorageFailure.message("The warm-up fixture has no routine.")
             }
             _ = try engine.startWorkout(routineId: routine.id)
+        case .recordsHistory:
+            let routines = try engine.saveRoutine(id: nil, name: "Squat day", exercises: [
+                ExerciseDraft(
+                    id: nil, exerciseId: "rook:barbell-back-squat", name: "Barbell back squat",
+                    sets: 2, reps: 5, weightKg: 140, restSeconds: 120
+                )
+            ]).routines
+            guard let routine = routines.first,
+                  let baseline = try engine.startWorkout(routineId: routine.id).active?.exercises.first,
+                  baseline.sets.count == 2 else {
+                throw StorageFailure.message("The records fixture did not start a workout.")
+            }
+            _ = try engine.updateSet(setId: baseline.sets[0].id, patch: .weight(140, unit: .kg, reps: 5), completed: true)
+            _ = try engine.updateSet(setId: baseline.sets[1].id, patch: .weight(100, unit: .kg, reps: 12), completed: true)
+            _ = try engine.skipRest()
+            _ = try engine.finishWorkout()
+            // A distinct start time keeps the record order independent of IDs.
+            Thread.sleep(forTimeInterval: 0.01)
+            guard let today = try engine.startWorkout(routineId: routine.id).active?.exercises.first,
+                  today.sets.count == 2 else {
+                throw StorageFailure.message("The records fixture did not start today's workout.")
+            }
+            _ = try engine.updateSet(setId: today.sets[0].id, patch: .weight(140, unit: .kg, reps: 5), completed: false)
+            _ = try engine.updateSet(setId: today.sets[1].id, patch: .weight(145, unit: .kg, reps: 5), completed: false)
         case .emptyStartedWorkout:
             _ = try engine.startEmptyWorkout(name: "Evening workout")
             _ = try engine.addWorkoutExercise(exerciseId: "rook:barbell-bench-press")

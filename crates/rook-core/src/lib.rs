@@ -10,6 +10,7 @@ mod live;
 mod manage;
 mod measure;
 mod plates;
+mod records;
 mod session;
 mod warmups;
 pub use history::*;
@@ -17,6 +18,7 @@ pub use library::*;
 pub use manage::*;
 pub use measure::*;
 pub use plates::*;
+pub use records::*;
 pub use session::{active_ms, paused_ms};
 pub use warmups::*;
 

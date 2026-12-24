@@ -821,6 +821,74 @@ final class RookUITests: XCTestCase {
     }
 
     @MainActor
+    func testRecordIsMarkedWhenSetAndListedInProgress() throws {
+        let app = launch(fixture: "records-history", animations: false)
+        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
+        app.buttons["resume-workout"].tap()
+        // VoiceOver hears a record on the completion button that set it.
+        let recorded = { (index: Int) in
+            app.buttons.matching(NSPredicate(format: "identifier == %@ AND value CONTAINS %@", "complete-0-\(index)", "Record:")).firstMatch
+        }
+        XCTAssertTrue(app.buttons["complete-0-1"].appears(within: 10))
+        XCTAssertFalse(recorded(1).exists, "No record before the set is completed")
+
+        // SC-005: completing 145 × 5 marks it at once; 140 × 5 ties the baseline.
+        app.buttons["complete-0-1"].tap()
+        XCTAssertTrue(recorded(1).appears(within: 10))
+        XCTAssertEqual(recorded(1).value as? String, "Completed. Record: Heaviest weight, Estimated 1RM")
+        app.buttons["complete-0-0"].tap()
+        XCTAssertEqual(app.buttons["complete-0-0"].value as? String, "Completed", "A tie is not a record")
+        app.buttons["complete-0-1"].tap()
+        XCTAssertTrue(recorded(1).disappears(within: 10), "Un-completing removes the record")
+        app.buttons["complete-0-1"].tap()
+        XCTAssertTrue(recorded(1).appears(within: 10))
+
+        // D4: History keeps the marker on the set that set it, and the baseline has none.
+        app.buttons["skip-rest"].tap()
+        app.buttons["finish-workout"].tap()
+        XCTAssertTrue(app.tabBars.buttons["History"].appears(within: 10))
+        app.tabBars.buttons["History"].tap()
+        let sessions = app.staticTexts.matching(NSPredicate(format: "label == %@", "Squat day"))
+        XCTAssertTrue(sessions.firstMatch.appears(within: 10))
+        XCTAssertEqual(sessions.count, 2)
+        sessions.element(boundBy: 0).tap()
+        let marked = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Record: Heaviest weight"))
+        XCTAssertTrue(marked.firstMatch.appears(within: 10))
+        let row = { (load: String) in
+            app.descendants(matching: .any).matching(NSPredicate(
+                format: "label CONTAINS %@ AND label CONTAINS %@", load, "Record:"
+            )).firstMatch
+        }
+        XCTAssertTrue(row("145 kg × 5").exists, "145 × 5 carries the record")
+        XCTAssertFalse(row("140 kg × 5").exists, "Only 145 × 5 is marked")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(sessions.element(boundBy: 1).appears(within: 10))
+        sessions.element(boundBy: 1).tap()
+        XCTAssertTrue(app.staticTexts["Barbell back squat"].appears(within: 10))
+        XCTAssertFalse(marked.firstMatch.exists, "The first session is a baseline")
+
+        // FR-010: Progress lists the records after the chart; a row opens its workout.
+        app.tabBars.buttons["Progress"].tap()
+        let record = { (identifier: String, value: String) in
+            app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", identifier, value)).firstMatch
+        }
+        let heaviest = record("record-heaviestWeight", "145 kg")
+        reveal(heaviest, in: app)
+        XCTAssertTrue(heaviest.appears(within: 10))
+        XCTAssertTrue(record("record-estimatedOneRepMax", "169.2 kg").exists)
+        XCTAssertTrue(record("record-bestSetVolume", "100 × 12").exists, "100 × 12 still holds set volume")
+        let session = record("record-bestSessionVolume", "1")
+        reveal(session, in: app)
+        XCTAssertTrue(session.label.contains("1900") || session.label.contains("1,900"), session.label)
+        let reps = record("reps-at-1", "12 reps")
+        reveal(reps, in: app)
+        XCTAssertTrue(reps.exists && reps.label.contains("100 kg"), reps.label)
+        reveal(heaviest, in: app, towardTop: true)
+        heaviest.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Record: Heaviest weight")).firstMatch.appears(within: 10), "The row opens the workout that set it")
+    }
+
+    @MainActor
     func testCapturePlateCalculatorLightDarkAndLargeText() throws {
         let app = launch(fixture: "plates", animations: false)
         XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))

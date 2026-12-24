@@ -101,6 +101,17 @@ mirror_enum!(SetKind {
     Failure
 });
 mirror_enum!(EffortScale { Off, Rpe, Rir });
+mirror_enum!(RecordKind {
+    HeaviestWeight,
+    EstimatedOneRepMax,
+    BestSetVolume,
+    MostRepsAtWeight,
+    BestSessionVolume,
+    MostReps,
+    HeaviestAddedLoad,
+    LongestTime,
+    LongestDistance,
+});
 mirror_enum!(UnreachableReason {
     BelowBar,
     BeyondInventory,
@@ -408,6 +419,9 @@ pub struct WorkoutSet {
     pub note: Option<String>,
     /// Added by the warm-up generator (spec 004); always a warm-up.
     pub generated: bool,
+    /// Record types this set set when performed (spec 005); empty for the
+    /// first session of an exercise, warm-ups, incomplete sets, and edit drafts.
+    pub records: Vec<RecordKind>,
 }
 
 #[derive(uniffi::Record)]
@@ -531,6 +545,57 @@ pub struct PlateLoading {
     pub target: f64,
     pub bar_weight: f64,
     pub outcome: PlateOutcome,
+}
+
+/// One current best and what holds it (spec 005); canonical value (kg, reps, seconds, or metres).
+#[derive(Clone, uniffi::Record)]
+pub struct RecordEntry {
+    pub kind: RecordKind,
+    pub value: f64,
+    pub workout_id: String,
+    pub started_ms: i64,
+    /// Nil for best session volume.
+    pub set_id: Option<String>,
+    pub weight_kg: Option<f64>,
+    pub reps: Option<u32>,
+    pub weight_unit: Option<WeightUnit>,
+    pub distance_unit: Option<DistanceUnit>,
+}
+
+#[derive(Clone, uniffi::Record)]
+pub struct SeriesRecords {
+    pub exercise_id: String,
+    pub measure: MeasureType,
+    pub records: Vec<RecordEntry>,
+    /// The rep-record frontier, heaviest weight first.
+    pub reps_at_weight: Vec<RecordEntry>,
+}
+
+impl From<core::RecordEntry> for RecordEntry {
+    fn from(value: core::RecordEntry) -> Self {
+        Self {
+            kind: value.kind.into(),
+            value: value.value,
+            workout_id: value.workout_id,
+            started_ms: value.started_ms,
+            set_id: value.set_id,
+            weight_kg: value.weight_kg,
+            reps: value.reps,
+            weight_unit: value.weight_unit.map(Into::into),
+            distance_unit: value.distance_unit.map(Into::into),
+        }
+    }
+}
+
+impl From<core::SeriesRecords> for SeriesRecords {
+    fn from(value: core::SeriesRecords) -> Self {
+        Self {
+            exercise_id: value.exercise_id,
+            measure: value.measure.into(),
+            records: value.records.into_iter().map(Into::into).collect(),
+            reps_at_weight: value.reps_at_weight.into_iter().map(Into::into).collect(),
+        }
+    }
 }
 
 /// One warm-up step: the empty bar (`percent` nil) or a percentage of the target.
@@ -791,6 +856,8 @@ pub struct Snapshot {
     pub plates: PlateSettings,
     /// The warm-up scheme; the default when never changed (spec 004).
     pub warmups: WarmupScheme,
+    /// Current records per exercise and performed measure (spec 005).
+    pub records: Vec<SeriesRecords>,
     pub exercises: Vec<Exercise>,
     /// Usage for exercises that routines or workouts reference.
     pub usage: Vec<ExerciseUsage>,
@@ -833,8 +900,13 @@ impl Routine {
 }
 
 impl Workout {
-    /// Converts a workout; `history` fills each set's previous values (active only).
-    fn resolve(value: core::Workout, history: Option<&[core::Workout]>) -> Self {
+    /// Converts a workout; `history` fills each set's previous values (active
+    /// only), and `markers` each set's record types (spec 005).
+    fn resolve(
+        value: core::Workout,
+        history: Option<&[core::Workout]>,
+        markers: Option<&HashMap<String, Vec<core::RecordKind>>>,
+    ) -> Self {
         let completed_sets = value.completed_sets();
         let ids = || {
             value
@@ -907,6 +979,10 @@ impl Workout {
                                 effort: set.effort.map(Into::into),
                                 note: set.note.clone(),
                                 generated: set.generated,
+                                records: markers
+                                    .and_then(|markers| markers.get(&set.id))
+                                    .map(|kinds| kinds.iter().copied().map(Into::into).collect())
+                                    .unwrap_or_default(),
                             })
                             .collect(),
                         id: exercise.id,
@@ -929,13 +1005,18 @@ fn snapshot(database: &Database) -> Result<Snapshot, RookError> {
         .into_iter()
         .map(Into::into)
         .collect();
+    let book = core::RecordBook::build(&archive.workouts);
     let mut history = Vec::new();
     let mut active = None;
     for workout in archive.workouts.iter().cloned() {
         if workout.finished_ms.is_some() {
-            history.push(Workout::resolve(workout, None));
+            history.push(Workout::resolve(workout, None, Some(&book.markers)));
         } else {
-            active = Some(Workout::resolve(workout, Some(&archive.workouts)));
+            active = Some(Workout::resolve(
+                workout,
+                Some(&archive.workouts),
+                Some(&book.markers),
+            ));
         }
     }
     let catalog = core::catalog(&archive.exercises).map_err(DataError::from)?;
@@ -970,6 +1051,7 @@ fn snapshot(database: &Database) -> Result<Snapshot, RookError> {
             .collect(),
         plates: archive.settings.plates.clone().into(),
         warmups: archive.settings.warmups.clone().into(),
+        records: book.series.into_iter().map(Into::into).collect(),
         exercises,
         usage,
         routines,
@@ -1007,7 +1089,7 @@ impl HistoryEdit {
     ) -> Result<Workout, RookError> {
         self.with_edit(|edit| {
             operation(edit)?;
-            Ok(Workout::resolve(edit.workout().clone(), None))
+            Ok(Workout::resolve(edit.workout().clone(), None, None))
         })
     }
 }
@@ -1015,7 +1097,7 @@ impl HistoryEdit {
 #[uniffi::export]
 impl HistoryEdit {
     pub fn workout(&self) -> Result<Workout, RookError> {
-        self.with_edit(|edit| Ok(Workout::resolve(edit.workout().clone(), None)))
+        self.with_edit(|edit| Ok(Workout::resolve(edit.workout().clone(), None, None)))
     }
 
     pub fn is_changed(&self) -> Result<bool, RookError> {
@@ -1777,6 +1859,12 @@ pub fn warmup_target(sets: Vec<WarmupSource>) -> Option<WarmupTarget> {
         value: target.value,
         unit: target.unit.into(),
     })
+}
+
+/// Epley estimated 1RM for 1–12 reps and a positive weight, else nil (spec 005).
+#[uniffi::export]
+pub fn estimated_one_rep_max(weight_kg: f64, reps: u32) -> Option<f64> {
+    core::estimated_one_rep_max(weight_kg, reps)
 }
 
 #[uniffi::export]

@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-21
 
-**Status**: Accepted 2026-12-22.
+**Status**: Accepted 2026-12-22. Implemented 2026-12-22 (merged in #139).
 
 **Input**: User description: "#28": issue "Warm-up set generator" (release requirement R-18). Lifters want sensible warm-ups toward a heavy working set. Generate warm-up sets from a configurable scheme (percentages and reps) rounded to available plates; inserted as warm-up kind. Acceptance: scheme configurable; rounding uses the plate inventory; generated sets are marked warm-up and excluded from records. Reuse the plate calculation from spec 003 (the inventory loading and the per-exercise bar, FR-014 of spec 003).
 

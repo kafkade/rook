@@ -96,6 +96,15 @@
   Settings › Warm-ups. Generated warm-ups don't shift the next workout's sets
   or Previous values. Backups are now archive version 10; older backups still
   restore with the default scheme.
+- Personal records: a completed set that beats your previous best shows a
+  quiet "Record" line naming what it beat (heaviest weight, estimated 1RM,
+  best set volume, most reps at a weight, and the matching records for
+  bodyweight, timed, and distance exercises). History shows the same line,
+  and Progress lists each exercise's records with the set and date that set
+  them. Estimated 1RM uses the Epley formula for 1–12 reps. Your first
+  session of an exercise sets the baseline without a marker; warm-ups and
+  incomplete sets never count. Records are recalculated from history, so
+  edits, deletions, merges, and restores update them; backups are unchanged.
 
 ### Changed
 
@@ -143,6 +152,8 @@
   targets, and the completion checkmark scales with text size.
 - Exercise titles in the active workout use the app's secondary text color,
   which passes the contrast audit; the system's header gray measured 3.3:1.
+- Progress chart values and footnotes use the same secondary color for
+  contrast; the system gray measured 3.3–3.4:1.
 
 - Align Rust and bundled native host dependencies with RookKit's macOS 14
   deployment floor, with archive/dylib metadata checks before Swift linking.
