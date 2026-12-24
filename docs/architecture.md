@@ -190,6 +190,20 @@ matches what the command uses after drafts are saved. Schema 11 and archive
 version 10 add the optional `settings.warmups` and set `generated` without
 tables; version 5–9 archives read with the default scheme.
 
+Personal records (spec 005) live in `rook-core`'s `records` module and are
+derived, never stored: no schema or archive change. `RecordBook::build` walks
+finished workouts by start time then ID, then the active workout, in row and
+set order, considering only completed working, drop, and failure sets
+(`counts_as_work`). Records are kept per exercise ID and measure, compared in
+canonical units (kg, metres, seconds) and shown in the unit entered; the first session of a series is its baseline and marks
+nothing, and only a strictly better value marks a set. `MostRepsAtWeight` is
+a frontier of reps at or above each weight and is suppressed on a set that
+also sets `HeaviestWeight`. Estimated 1RM is Epley for 1–12 reps (a single is
+its weight). Every snapshot builds the book: `WorkoutSet.records` carries a
+set's markers and `Snapshot.records` the Progress list, so edits, deletions,
+merges, and restores are reflected on the next snapshot. A 1,000-workout
+history builds in under 50 ms in release (ignored timing test).
+
 Schema 4 adds no tables: it marks stores whose routines and workouts may
 reference bundled `rook:` IDs, so older binaries refuse them as newer instead
 of failing validation. Archive version 3 does the same for backups; version 2

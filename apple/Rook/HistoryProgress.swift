@@ -101,6 +101,8 @@ struct WorkoutHistoryDetail: View {
                             if let note = set.note {
                                 Text(note).font(.footnote).foregroundStyle(RookColor.secondary)
                             }
+                            // Records set when performed stay marked (spec 005, D4).
+                            RecordLine(kinds: set.records)
                         }
                         .accessibilityElement(children: .combine)
                     }
@@ -234,6 +236,12 @@ struct ProgressViewPage: View {
 
     private var current: ExerciseSeries? { series.first { $0.id == selected } }
 
+    /// The selected series' records (spec 005), computed in Rust with the snapshot.
+    private var records: SeriesRecords? {
+        guard let current else { return nil }
+        return model.snapshot?.records.first { $0.exerciseId == current.exerciseID && $0.measure == current.measure }
+    }
+
     private var metrics: [ProgressMetric] { current.map { ProgressMetric.options(for: $0.measure) } ?? [] }
 
     private var metric: ProgressMetric? { metrics.indices.contains(metricIndex) ? metrics[metricIndex] : metrics.first }
@@ -324,7 +332,8 @@ struct ProgressViewPage: View {
                         .accessibilityLabel("\(metric?.title ?? "") per workout")
                         ForEach(points.reversed()) { point in
                             LabeledContent {
-                                Text(label(point.value))
+                                // The explicit secondary role: the system value gray measures 3.4:1 (spec 005 audit).
+                                Text(label(point.value)).foregroundStyle(RookColor.secondary)
                             } label: {
                                 Text(point.date, format: .dateTime.month(.abbreviated).day())
                             }.monospacedDigit()
@@ -336,8 +345,12 @@ struct ProgressViewPage: View {
                     Text("One mark at a time")
                 } footer: {
                     Text("Series follow an exercise across routines, renames, and merges, separately for each measure it was logged with. Only completed sets other than warm-ups count.")
+                        .foregroundStyle(RookColor.secondary)
                 }
                 .listRowBackground(RookColor.surface)
+                if let records {
+                    RecordsSection(series: records)
+                }
             }
         }
         .rookList().navigationTitle("Progress")

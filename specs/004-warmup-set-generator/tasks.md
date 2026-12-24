@@ -295,9 +295,9 @@ The plan suggests two PRs:
 
 ## Phase N+1: Verification and documentation
 
-- [x] TV01 Fill the plan's Verification table with each command, result, and evidence. (verified: plan Verification table filled; hosted CI not run yet)
+- [x] TV01 Fill the plan's Verification table with each command, result, and evidence. (verified: plan Verification table filled; hosted CI run 51211132933 passed on PR #139, merged 2026-12-22 as 0dcb021)
 - [x] TV02 Update directly related documentation and the Unreleased section of `CHANGELOG.md`: (verified: CHANGELOG.md Unreleased, PRODUCT.md, docs/architecture.md, SECURITY.md, DESIGN.md, surface brief; Markdown lint passed)
   - `docs/architecture.md`: the warm-ups module, the `generated` mark, and the matching rule;
   - `SECURITY.md`: schema 11 and archive 10;
   - `PRODUCT.md`: capabilities.
-- [ ] TV03 Update the release contract or issue checklists (R-18, #28) only as far as the evidence supports, and change issues only with authorization.
+- [x] TV03 Update the release contract or issue checklists (R-18, #28) only as far as the evidence supports, and change issues only with authorization. (verified: release contract unchanged (R-18 wording already fits); #28 acceptance criteria ticked with an evidence comment and closed as completed, authorized by the maintainer 2026-12-23)

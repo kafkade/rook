@@ -541,14 +541,16 @@ private struct SetRow: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(accessibleTitle(column))
                             field(column)
-                            if column == .load { plateLine }
+                            if column == .load { plateLine; recordLine }
                         }
                     }
+                    if !SetColumns(measure: measure).fields.contains(.load) { recordLine }
                 }.padding(.vertical, 5)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     standardRow
                     plateLine.padding(.leading, 34)
+                    recordLine.padding(.leading, 34)
                 }
             }
         }
@@ -625,6 +627,19 @@ private struct SetRow: View {
             .accessibilityHint("Opens the plate calculator")
             .accessibilityIdentifier("plate-summary-\(position)-\(index)")
         }
+    }
+
+    /// The records this set set when completed (spec 005); empty otherwise. VoiceOver hears
+    /// them on the completion button, which sets them; a separate one-line element would be
+    /// too small a target (accessibility audit).
+    private var recordLine: some View {
+        RecordLine(kinds: set.records).accessibilityHidden(true)
+    }
+
+    private var completionValue: String {
+        guard set.completed else { return String(localized: "Not completed") }
+        guard !set.records.isEmpty else { return String(localized: "Completed") }
+        return String(localized: "Completed. \(RecordText.spoken(set.records))")
     }
 
     /// Position among working sets, so a warm-up first doesn't shift the numbering.
@@ -806,7 +821,7 @@ private struct SetRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(set.completed ? "Unmark" : "Complete") \(exercise.name), set \(index + 1)")
-        .accessibilityValue(set.completed ? "Completed" : "Not completed")
+        .accessibilityValue(completionValue)
         .accessibilityIdentifier("complete-\(position)-\(index)")
     }
 

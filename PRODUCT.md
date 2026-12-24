@@ -62,6 +62,10 @@ must remain independent of later routine edits.
 - Warm-up sets toward a barbell lift's working weight are added from the
   exercise's menu, rounded to the lifter's plates, from one scheme the lifter
   sets in Settings. They're marked warm-up, so they never count as work.
+- Personal records (heaviest weight, estimated 1RM, set and session volume,
+  reps at a weight, and the bodyweight, time, and distance equivalents) are
+  marked on the set that beats them, in the workout and History, and listed
+  per exercise in Progress. They're derived from history, never stored.
 - No silent plaintext or new-key fallback on storage errors.
 - A native macOS review and planning app is planned for 1.0 (ADR 0013).
 - A bundled starter exercise library with search and muscle/equipment

@@ -57,3 +57,10 @@ as the subtitle, between Rest timer and Move up, and adds W rows with plate
 lines at once. Settings › Warm-ups follows the rendered scheme mockup. The
 exercise title now uses the explicit secondary role (the header gray measured
 3.3:1 in the audit).
+Personal records (#29, spec 005) follow user-picked mockup A: a completed set
+that sets a record gets one quiet line under its plate line (summit mark,
+"Record" in primary, record names in secondary; never the tint, since it isn't
+tappable). VoiceOver reads it as the completion button's value ("Completed.
+Record: …") because the line alone failed the audit's hit-area check. History
+detail shows the same line; Progress › Records follows the approved records
+list mockup. Passes the accessibility audit at both sizes.

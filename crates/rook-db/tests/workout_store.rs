@@ -1155,3 +1155,152 @@ fn warm_ups_and_the_scheme_persist_validate_and_restore_on_a_replacement_device(
         "generated marks restore"
     );
 }
+
+/// Logs a finished workout of one exercise with completed weight × reps sets.
+fn logged(store: &mut Database, exercise: &str, sets: &[(f64, u32)]) -> String {
+    // Distinct start times keep the record order independent of random IDs.
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    store
+        .start_empty_workout("Synthetic session")
+        .expect("start");
+    let row = store.add_workout_exercise(exercise).expect("exercise");
+    for _ in 1..sets.len() {
+        store.add_set(&row).expect("set");
+    }
+    let ids: Vec<String> = active(store).exercises[0]
+        .sets
+        .iter()
+        .map(|set| set.id.clone())
+        .collect();
+    for (id, &(weight, reps)) in ids.iter().zip(sets) {
+        store
+            .update_set(id, kg(weight, reps), Some(true))
+            .expect("log");
+    }
+    store.skip_rest().expect("rest");
+    store.finish_workout().expect("finish");
+    store
+        .archive()
+        .expect("archive")
+        .workouts
+        .into_iter()
+        .max_by_key(|workout| workout.started_ms)
+        .expect("finished")
+        .id
+}
+
+fn heaviest(store: &Database, exercise: &str) -> (f64, Option<String>) {
+    let book = rook_core::RecordBook::build(&store.archive().expect("archive").workouts);
+    let series = book
+        .series
+        .iter()
+        .find(|series| series.exercise_id == exercise)
+        .expect("series");
+    let record = &series.records[0];
+    assert_eq!(record.kind, rook_core::RecordKind::HeaviestWeight);
+    (record.value, record.set_id.clone())
+}
+
+fn markers(store: &Database, set_id: &str) -> Vec<rook_core::RecordKind> {
+    rook_core::RecordBook::build(&store.archive().expect("archive").workouts)
+        .markers
+        .get(set_id)
+        .cloned()
+        .unwrap_or_default()
+}
+
+#[test]
+fn records_follow_history_edits_deletions_merges_and_restores() {
+    use rook_core::RecordKind::{BestSetVolume, EstimatedOneRepMax, HeaviestWeight};
+    let all = [HeaviestWeight, EstimatedOneRepMax, BestSetVolume];
+    let directory = TempDir::new().expect("temporary fixture directory");
+    let path = directory.path().join("records.sqlite");
+    let mut store = database(&path);
+    let input = |name: &str| rook_core::ExerciseInput {
+        name: name.into(),
+        measure: rook_core::MeasureType::WeightReps,
+        equipment: None,
+        primary_muscles: Vec::new(),
+        secondary_muscles: Vec::new(),
+    };
+    let squat = store
+        .create_exercise(input("Synthetic squat"))
+        .expect("squat");
+    let other = store
+        .create_exercise(input("Synthetic squat copy"))
+        .expect("copy");
+    let set_of = |store: &Database, workout: &str| -> String {
+        store
+            .archive()
+            .expect("archive")
+            .workouts
+            .iter()
+            .find(|w| w.id == workout)
+            .expect("workout")
+            .exercises[0]
+            .sets[0]
+            .id
+            .clone()
+    };
+
+    logged(&mut store, &squat, &[(100.0, 5)]);
+    let typo = logged(&mut store, &squat, &[(1000.0, 5)]);
+    let later = logged(&mut store, &squat, &[(120.0, 5)]);
+    let (typo_set, later_set) = (set_of(&store, &typo), set_of(&store, &later));
+    assert_eq!(heaviest(&store, &squat).0, 1000.0);
+    assert_eq!(markers(&store, &typo_set).first(), Some(&HeaviestWeight));
+    assert!(
+        markers(&store, &later_set).is_empty(),
+        "1000 kg still holds it"
+    );
+
+    // Correcting the typo moves the record to the later workout (FR-012).
+    let mut edit = store.begin_history_edit(&typo).expect("begin");
+    edit.update_set(&typo_set, kg(100.0, 5)).expect("correct");
+    store.save_history_edit(&edit).expect("save");
+    assert_eq!(heaviest(&store, &squat), (120.0, Some(later_set.clone())));
+    assert!(
+        markers(&store, &typo_set).is_empty(),
+        "100 kg ties the baseline"
+    );
+    assert_eq!(markers(&store, &later_set), all);
+
+    // Deleting that workout gives the record back to the earliest 100 kg.
+    store.delete_workout(&later).expect("delete");
+    let (value, holder) = heaviest(&store, &squat);
+    assert_eq!(value, 100.0);
+    assert_ne!(
+        holder,
+        Some(typo_set.clone()),
+        "the earliest equal set holds it"
+    );
+
+    // A merge combines history: the copy's own baseline now beats the squat's best.
+    let copied = logged(&mut store, &other, &[(130.0, 5)]);
+    let copied_set = set_of(&store, &copied);
+    assert!(
+        markers(&store, &copied_set).is_empty(),
+        "first session of its own exercise"
+    );
+    let preview = store
+        .merge_preview(std::slice::from_ref(&other), &squat)
+        .expect("preview");
+    store
+        .merge_exercises(&[other], &squat, &preview.fingerprint)
+        .expect("merge");
+    assert_eq!(heaviest(&store, &squat).0, 130.0);
+    assert_eq!(markers(&store, &copied_set), all);
+
+    // A restore on a replacement device gives the same records.
+    let book = rook_core::RecordBook::build(&store.archive().expect("archive").workouts);
+    let backup = store.export_backup(PASSPHRASE.into()).expect("backup");
+    let restored = Database::create_restored(
+        &directory.path().join("replacement.sqlite"),
+        vec![77; 32],
+        backup,
+        PASSPHRASE.into(),
+    )
+    .expect("restore on a replacement device");
+    let restored = rook_core::RecordBook::build(&restored.archive().expect("archive").workouts);
+    assert_eq!(restored, book);
+}
