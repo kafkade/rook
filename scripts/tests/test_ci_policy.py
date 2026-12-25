@@ -100,9 +100,12 @@ class ClassificationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             policy.required_groups([])
 
-    def test_main_manual_events_run_everything(self):
-        self.assertEqual(policy.classify("push", "", ""), policy.ALL_GROUPS)
-        self.assertEqual(policy.classify("workflow_dispatch", "", ""), policy.ALL_GROUPS)
+    def test_merges_leave_out_apple_and_other_events_run_everything(self):
+        self.assertEqual(policy.classify("push", "", ""), {RUST, DEPS})
+        self.assertEqual(policy.classify("push", "", "", tested=True), {RUST, DEPS})
+        self.assertEqual(policy.classify("workflow_dispatch", "", "", tested=True), policy.ALL_GROUPS)
+        self.assertEqual(policy.classify("schedule", "", ""), policy.ALL_GROUPS)
+        self.assertEqual(policy.classify("schedule", "", "", tested=True), frozenset())
 
     def test_invalid_commit_cannot_become_a_git_option(self):
         with self.assertRaises(ValueError):
@@ -122,8 +125,107 @@ class ClassificationTests(unittest.TestCase):
                 policy.classify("pull_request", "a" * 40, "b" * 40)
 
 
+class NativePlanTests(unittest.TestCase):
+    SOURCE = """import XCTest
+
+final class RookUITests: XCTestCase {
+    /// About A.
+    @MainActor
+    func testA() throws {
+        if true {
+            tap()
+        }
+    }
+
+    @MainActor
+    func testB() throws {
+        helper()
+    }
+
+    private func helper() {
+        tap()
+    }
+}
+"""
+
+    def edited(self, *replacements):
+        new = self.SOURCE
+        for old_text, new_text in replacements:
+            self.assertIn(old_text, new)
+            new = new.replace(old_text, new_text, 1)
+        return policy.edited_ui_tests(self.SOURCE, new)
+
+    def plan(self, event="pull_request", labels=(), paths=("apple/Rook/A.swift",), versions=None):
+        return policy.plan_native_tests(event, labels, paths, versions or {})
+
+    def test_only_edited_and_new_tests_are_selected(self):
+        self.assertEqual(self.edited(), [])
+        self.assertEqual(self.edited(("            tap()\n", "            swipe()\n")), ["testA"])
+        self.assertEqual(self.edited(("/// About A.", "/// More about A.")), [])
+        added = "    func testC() throws {\n        fresh()\n    }\n\n    private func fresh() {\n    }\n\n"
+        self.assertEqual(self.edited(("    private func helper", added + "    private func helper")), ["testC"])
+        self.assertEqual(self.edited(("    func testB() throws {\n        helper()\n    }\n", "")), [])
+        self.assertEqual(policy.edited_ui_tests("", self.SOURCE), ["testA", "testB"])
+
+    def test_shared_code_selects_everything(self):
+        self.assertIsNone(self.edited(("func helper() {\n        tap()", "func helper() {\n        swipe()")))
+        self.assertIsNone(self.edited(("import XCTest\n", "import XCTest\nlet timeout = 5\n")))
+        setup = "    override func setUp() {\n        launch()\n    }\n\n"
+        self.assertIsNone(self.edited(("    private func helper", setup + "    private func helper")))
+        self.assertIsNone(policy.edited_ui_tests(
+            self.SOURCE.replace("    private func helper", setup + "    private func helper"), self.SOURCE))
+        self.assertEqual(self.plan(versions={"x": (self.SOURCE, self.SOURCE.replace("import XCTest", "import UIKit"))}), "full")
+
+    def test_the_real_ui_tests_are_all_recognized(self):
+        source = (SCRIPTS.parent / "apple/RookUITests/RookUITests.swift").read_text()
+        functions, _ = policy.swift_functions(source)
+        required = {
+            name.removeprefix("RookUITests/").removesuffix("()")
+            for name in policy.REQUIRED_NATIVE_TESTS if name.startswith("RookUITests/")
+        }
+        self.assertLessEqual(required | set(policy.KEY_JOURNEYS), set(functions))
+        self.assertEqual(source.count("func test"), sum(name.startswith("test") for name in functions))
+
+    def test_pull_requests_run_key_journeys_and_other_events_everything(self):
+        self.assertEqual(self.plan().split(), list(policy.KEY_JOURNEYS))
+        self.assertEqual(self.plan(labels=("ci", "not-full-ui")).split(), list(policy.KEY_JOURNEYS))
+        self.assertEqual(self.plan(labels=("ci", "full-ui")), "full")
+        for event in ("push", "schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                self.assertEqual(self.plan(event=event), "full")
+
+    def test_edited_tests_are_added_once(self):
+        versions = {"x": ("", self.SOURCE.replace("testB", policy.KEY_JOURNEYS[0]))}
+        self.assertEqual(self.plan(versions=versions).split(), [*policy.KEY_JOURNEYS, "testA"])
+
+    def test_storage_changes_run_every_interrupted_restore(self):
+        for path in (
+            "crates/rook-db/src/lib.rs", "Cargo.lock", "apple/Rook/Storage.swift",
+            "apple/Rook/RecoveryStorage.swift",
+        ):
+            with self.subTest(path=path):
+                selected = self.plan(paths=(path,)).split()
+                self.assertEqual(sum(name.startswith("testInterruptedRestore") for name in selected), 8)
+                self.assertEqual(len(selected), len(set(selected)))
+
+    def test_selection_always_includes_the_recovery_suite(self):
+        self.assertEqual(policy.native_arguments("full"), [])
+        self.assertEqual(policy.native_arguments("testA"), [
+            "-only-testing:RookRecoveryTests", "-only-testing:RookUITests/RookUITests/testA",
+        ])
+        required = policy.required_native_tests("testA")
+        self.assertIn("RookUITests/testA()", required)
+        self.assertNotIn("RookUITests/testEmptyFirstRunHasNoFabricatedHistory()", required)
+        self.assertTrue(any(name.startswith("RecoveryTests/") for name in required))
+
+    def test_an_invalid_plan_fails(self):
+        for plan in ("", " ", "none", "testA;rm", "RookUITests/testA", "testA full"):
+            with self.subTest(plan=plan), self.assertRaises(ValueError):
+                policy.native_arguments(plan)
+
+
 class GateTests(unittest.TestCase):
-    COMBINATIONS = ((), (RUST,), (DEPS,), (APPLE,), (RUST, APPLE), policy.CODE_GROUPS)
+    COMBINATIONS = ((), (RUST,), (DEPS,), (APPLE,), (RUST, APPLE), (RUST, DEPS), policy.CODE_GROUPS)
 
     def test_every_classified_combination_passes_when_jobs_match(self):
         for groups in self.COMBINATIONS:
@@ -244,6 +346,23 @@ class NativeResultTests(unittest.TestCase):
             summary[key] = value
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 policy.check_native_summary(summary)
+
+    def test_a_plan_is_checked_against_its_own_tests(self):
+        plan = "testA testB"
+        required = policy.required_native_tests(plan)
+        summary = self.summary() | {"passedTests": len(required), "totalTestCount": len(required)}
+        policy.check_native_summary(summary, plan)
+        with self.assertRaises(ValueError):
+            policy.check_native_summary(summary)
+        short = summary | {"passedTests": len(required) - 1, "totalTestCount": len(required) - 1}
+        with self.assertRaises(ValueError):
+            policy.check_native_summary(short, plan)
+        nodes = [{"nodeType": "Test Case", "result": "Passed", "nodeIdentifier": name} for name in required]
+        policy.check_native_tests({"testNodes": nodes}, plan)
+        for missing in ("RookUITests/testA()", "RecoveryTests/testCleanupFailureIsWarningNotFailedRestore()"):
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                policy.check_native_tests(
+                    {"testNodes": [node for node in nodes if node["nodeIdentifier"] != missing]}, plan)
 
     def test_required_recovery_identities_cannot_be_replaced_by_extra_ui_tests(self):
         nodes = [

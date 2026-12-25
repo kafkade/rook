@@ -13,7 +13,10 @@ jobs, their names, and the `CI Pass` gate stay the same, so branch protection
 
 - The repository variable `MACOS_RUNNER` holds the runner's labels as a JSON list. When it's
   unset, the macOS jobs run on GitHub's images as before.
-- The `Classify changes` job decides once per run and logs its choice as a notice. Only pushes to `main`, manual runs, and pull requests from this repository's own branches go to the self-hosted Mac.
+- The `Classify changes` job decides once per run and logs its choice as a notice. Only manual
+  runs and pull requests from this repository's own branches go to the self-hosted Mac. The
+  nightly run always uses GitHub's runners, and a merge to `main` doesn't run Apple validation
+  ([which UI tests run](ci.md#which-ui-tests-run)).
 - **A fork's pull request always runs on GitHub's runners**, because the repository is public
   and a self-hosted runner runs a pull request's code on the maintainer's Mac, as the
   maintainer's user.
@@ -21,8 +24,8 @@ jobs, their names, and the `CI Pass` gate stay the same, so branch protection
   `/Applications/Xcode.app`), and the simulator is `MACOS_RUNNER_SIMULATOR_UDID` (through
   `SIMULATOR_UDID`, which `scripts/simulator.py` already honours) instead of the pinned
   iPhone 17 Pro and iOS 26.5 runtime.
-- Before the Apple job builds, `scripts/wait-for-xcodebuild.sh` waits up to 30 minutes for other `xcodebuild test`
-  runs on the Mac to finish. Concurrent UI test runs share testmanagerd and the desktop, and
+- Before the Apple job builds, and again right before it tests, `scripts/wait-for-xcodebuild.sh`
+  waits up to 30 minutes for other `xcodebuild test` runs on the Mac to finish. Concurrent UI test runs share testmanagerd and the desktop, and
   fail each other.
 - The Rust build cache is neither restored nor saved on the self-hosted Mac, so nothing built
   there reaches a later hosted run (the cache key pins Xcode 26.6; see
@@ -98,8 +101,8 @@ jobs, their names, and the `CI Pass` gate stay the same, so branch protection
 
 ## While it runs
 
-- UI tests move the pointer and type into the app: leave the Mac alone, awake, and unlocked
-  while they run (`caffeinate -dims` in another Terminal window keeps it awake).
+- Keep the Mac awake and logged in (`caffeinate -dims` in another Terminal window). The UI tests
+  run in the simulator, so they don't take over the pointer or keyboard.
 - One runner runs one job at a time, so the macOS jobs run one after another. Runners of other
   repositories on the same Mac run in parallel with it; the wait step above keeps their UI test
   runs apart.

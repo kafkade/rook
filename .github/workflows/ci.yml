@@ -6,13 +6,19 @@ on:
     types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
+  # Every check and every UI test, at night (11:07 UTC) when main changed. Failures open an
+  # issue ("Nightly report" below). By hand, for a branch or a release commit:
+  # `gh workflow run ci.yml --ref <branch>`. See "Which UI tests run" in docs/ci.md.
+  schedule:
+    - cron: "7 11 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# By event too, so a push to main doesn't cancel a nightly or manual run.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -24,25 +30,33 @@ jobs:
     name: Classify changes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     outputs:
       rust: ${{ steps.classify.outputs.rust }}
       dependencies: ${{ steps.classify.outputs.dependencies }}
       apple: ${{ steps.classify.outputs.apple }}
+      # Which UI tests Apple validation runs: "full", or test names.
+      native-tests: ${{ steps.classify.outputs.native-tests }}
       # Labels of the self-hosted Mac for this run, or empty for GitHub's macOS image.
       local-mac: ${{ steps.runner.outputs.labels }}
     steps:
       # Temporary fallback when GitHub's macOS runners are short of capacity (see
       # docs/ci-self-hosted-mac.md): with the repository variable MACOS_RUNNER set to a JSON
-      # list of runner labels, Apple validation runs there instead. Only pushes to main,
-      # manual runs, and pull requests from this repository's own branches go to it; a fork's
-      # pull request runs its code on GitHub's machines, never on the maintainer's Mac.
+      # list of runner labels, Apple validation runs there instead. Only manual runs and pull
+      # requests from this repository's own branches go to it; a fork's pull request runs its
+      # code on GitHub's machines, never on the maintainer's Mac. So does the nightly run, which
+      # also saves the Rust build cache.
       - name: Choose the macOS runner
         id: runner
         env:
           MACOS_RUNNER: ${{ vars.MACOS_RUNNER }}
-          TRUSTED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          TRUSTED: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
-          if [ -z "$MACOS_RUNNER" ]; then
+          if [ -z "$MACOS_RUNNER" ] || [ "$EVENT_NAME" = push ] || [ "$EVENT_NAME" = schedule ]; then
             exit 0
           fi
           if ! labels=$(jq -ce 'select(type == "array" and length > 0 and all(.[]; type == "string"))' <<<"$MACOS_RUNNER"); then
@@ -59,12 +73,38 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # A nightly run of a commit that a nightly or manual run already passed has nothing new
+      # to test. (A push run doesn't count: it leaves out Apple validation.)
+      - name: Look for an earlier full run of this commit
+        id: earlier
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f head_sha="$GITHUB_SHA" -f status=success -f per_page=100 \
+            --jq '[.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch")][0].html_url // ""')
+          if [ -n "$passed" ]; then
+            echo "::notice::main hasn't changed since the full run $passed; nothing to test."
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+          fi
+      # Labels are read now rather than from the event, so adding one and rerunning all jobs
+      # is enough.
       - id: classify
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/ci-policy.py classify
+          ALREADY_TESTED: ${{ steps.earlier.outputs.passed }}
+        run: |
+          LABELS=""
+          if [ "$EVENT_NAME" = pull_request ]; then
+            LABELS="$(gh pr view "$PR" --json labels --jq '.labels[].name')"
+          fi
+          export LABELS
+          python3 scripts/ci-policy.py classify
 
   hygiene:
     name: Repository hygiene
@@ -145,6 +185,7 @@ jobs:
       DEVELOPER_DIR: ${{ needs.classify.outputs.local-mac == '' && '/Applications/Xcode_26.6.app/Contents/Developer' || vars.MACOS_RUNNER_DEVELOPER_DIR || '/Applications/Xcode.app/Contents/Developer' }}
       ROOK_CI_SELF_HOSTED: ${{ needs.classify.outputs.local-mac != '' }}
       SIMULATOR_UDID: ${{ needs.classify.outputs.local-mac != '' && vars.MACOS_RUNNER_SIMULATOR_UDID || '' }}
+      NATIVE_TESTS: ${{ needs.classify.outputs.native-tests }}
       # Rust dependency outputs only; see "Trust and dependency maintenance" in docs/ci.md.
       RUST_CACHE_PATHS: |
         ~/.cargo/registry/index
@@ -197,7 +238,7 @@ jobs:
           retention-days: 7
       - name: Save Rust build cache
         if: >-
-          success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+          success() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'
           && runner.environment != 'self-hosted' && steps.rust-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -217,3 +258,40 @@ jobs:
       - env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: python3 scripts/ci-policy.py gate
+
+  # Nobody watches the nightly run: a failure opens an issue (or adds to the open one), and
+  # the next night that passes closes it. Not a gate.
+  nightly-report:
+    name: Nightly report
+    if: always() && github.event_name == 'schedule'
+    needs: [ci-pass, apple]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.ci-pass.result }}
+          APPLE: ${{ needs.apple.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+          TITLE: Nightly CI failed on main
+        run: |
+          issue=$(gh issue list --state open --label ci --limit 100 --json number,title \
+            --jq "[.[] | select(.title == \"$TITLE\")][0].number // \"\"")
+          if [ "$RESULT" = success ]; then
+            if [ -n "$issue" ]; then
+              gh issue close "$issue" --comment "Passed on \`${GITHUB_SHA:0:7}\`: $RUN"
+            fi
+            exit 0
+          fi
+          body="The full run failed on \`${GITHUB_SHA:0:7}\` (Apple validation: $APPLE): $RUN
+
+          Pull requests run only some of the UI tests, so the cause can be any change merged since the last nightly run that passed. \"cancelled\" usually means that no Mac was free; that job is retried up to twice, and this issue closes by itself when a run passes. See \"Which UI tests run\" in docs/ci.md."
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "$TITLE" --label ci --body "$body"
+          fi
