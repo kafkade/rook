@@ -40,6 +40,8 @@ jobs:
       apple: ${{ steps.classify.outputs.apple }}
       # Which UI tests Apple validation runs: "full", or test names.
       native-tests: ${{ steps.classify.outputs.native-tests }}
+      # Whether Apple validation runs the accessibility audits too.
+      audits: ${{ steps.classify.outputs.audits }}
       # Labels of the self-hosted Mac for this run, or empty for GitHub's macOS image.
       local-mac: ${{ steps.runner.outputs.labels }}
     steps:
@@ -177,7 +179,11 @@ jobs:
     needs: classify
     if: needs.classify.outputs.apple == 'true'
     runs-on: ${{ fromJSON(needs.classify.outputs.local-mac || '"macos-26"') }}
-    timeout-minutes: 45
+    # A full run took up to 40 minutes; the rest is for the audits, which run twice if they fail.
+    timeout-minutes: 80
+    outputs:
+      audits: ${{ steps.audits.outputs.result }}
+      audit-findings: ${{ steps.audits.outputs.findings }}
     env:
       # The self-hosted Mac uses its own Xcode (MACOS_RUNNER_DEVELOPER_DIR, or the default
       # Xcode.app) and its own simulator (MACOS_RUNNER_SIMULATOR_UDID); check-apple.sh then
@@ -234,6 +240,21 @@ jobs:
         with:
           name: rook-native-tests
           path: target/ci-results/*.xcresult
+          if-no-files-found: warn
+          retention-days: 7
+      # Never fails this job: their verdicts vary from run to run, so *Accessibility audits*
+      # reports them ("Which UI tests run" in docs/ci.md).
+      - name: Accessibility audits
+        id: audits
+        if: ${{ !cancelled() && needs.classify.outputs.audits == 'true' }}
+        continue-on-error: true
+        run: bash scripts/check-accessibility.sh
+      - name: Upload the audits' results
+        if: ${{ !cancelled() && steps.audits.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rook-accessibility-audits
+          path: target/accessibility-results
           if-no-files-found: warn
           retention-days: 7
       - name: Save Rust build cache
@@ -295,3 +316,29 @@ jobs:
           else
             gh issue create --title "$TITLE" --label ci --body "$body"
           fi
+
+  # What the accessibility audits found, apart from the other tests: a failure marks the run
+  # (and so a release commit) but isn't one of CI Pass's needs, and has its own nightly issue.
+  accessibility:
+    name: Accessibility audits
+    if: ${{ !cancelled() && needs.classify.outputs.audits == 'true' }}
+    needs: [classify, apple]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Report them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          IOS_JOB: ${{ needs.apple.result }}
+          IOS_RESULT: ${{ needs.apple.outputs.audits }}
+          IOS_FINDINGS: ${{ needs.apple.outputs.audit-findings }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: bash scripts/report-audits.sh

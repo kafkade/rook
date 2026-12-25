@@ -199,6 +199,12 @@ def plan_native_tests(event, labels, paths, versions):
     return " ".join(dict.fromkeys(selected))
 
 
+def runs_audits(event, labels):
+    """Whether to run the accessibility audits. Their verdicts vary from run to run, so nothing a
+    pull request changes, not even the audits themselves, runs them."""
+    return event in ("schedule", "workflow_dispatch") or (event == "pull_request" and FULL_LABEL in labels)
+
+
 def selected_ui_tests(plan):
     """The identities a plan selects, or None for the full suite."""
     if plan == "full":
@@ -383,7 +389,9 @@ def main():
         event, base, head = (os.environ.get(name, "") for name in ("EVENT_NAME", "BASE_SHA", "HEAD_SHA"))
         groups = classify(event, base, head, tested=os.environ.get("ALREADY_TESTED") == "true")
         value = "".join(f"{group}={str(group in groups).lower()}\n" for group in CODE_GROUPS)
-        value += f"native-tests={native_plan(event, os.environ.get('LABELS', '').splitlines(), base, head)}\n"
+        labels = os.environ.get("LABELS", "").splitlines()
+        value += f"native-tests={native_plan(event, labels, base, head)}\n"
+        value += f"audits={str(runs_audits(event, labels)).lower()}\n"
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
             output.write(value)
         print(value, end="")

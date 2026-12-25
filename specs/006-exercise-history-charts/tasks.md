@@ -211,4 +211,4 @@ The plan suggests one PR for all phases. US1 alone would replace today's per-wor
 
 - [x] TV01 Fill the Verification table in `specs/006-exercise-history-charts/plan.md` with each command, result, and evidence. (verified: plan Verification table filled)
 - [x] TV02 Update directly related documentation and the Unreleased section of `CHANGELOG.md`: `docs/architecture.md`, `PRODUCT.md`, `PROJECT-BRIEF.md`, and `README.md`. (verified: CHANGELOG, PRODUCT, PROJECT-BRIEF, README, and docs/architecture.md updated)
-- [ ] TV03 Check R-20 in `docs/release-alpha.md` and #30's criteria against the evidence. Change issues only with authorization. (R-20's wording already fits and its local evidence is complete; ticking and closing #30 waits for the merge, hosted CI, and authorization)
+- [x] TV03 Check R-20 in `docs/release-alpha.md` and #30's criteria against the evidence. Change issues only with authorization. (verified: R-20's wording already fits; #30 ticked with an evidence comment and closed, and #97 ticked, authorized by the maintainer 2026-12-24)
