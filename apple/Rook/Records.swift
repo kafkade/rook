@@ -77,7 +77,8 @@ struct RecordLine: View {
     }
 }
 
-/// Progress › Records for one series (spec 005, the approved records list mockup).
+/// An exercise page's records for one series (spec 005, the approved records list
+/// mockup). The page's chart footer names the formula and what counts (spec 006).
 struct RecordsSection: View {
     @EnvironmentObject private var model: RookModel
     let series: SeriesRecords
@@ -92,11 +93,6 @@ struct RecordsSection: View {
             }
         } header: {
             Text("Records").foregroundStyle(RookColor.secondary)
-        } footer: {
-            Text(series.measure == .weightReps
-                 ? "Estimated 1RM uses the Epley formula, weight × (1 + reps ÷ 30), for sets of 1–12 reps. Only completed sets other than warm-ups count."
-                 : "Only completed sets other than warm-ups count.")
-            .foregroundStyle(RookColor.secondary)
         }
         .listRowBackground(RookColor.surface)
         if !series.repsAtWeight.isEmpty {

@@ -103,7 +103,9 @@ On 2026-12-06 the maintainer approved these measure-type choices (#20):
 - User exercises may change measure; this resets their routine targets and
   never rewrites history.
 - Duration and distance sets accept optional added load.
-- Progress charts the natural metric for each measure.
+- Progress charts the natural metric for each measure. Since spec 006
+  (accepted 2026-12-24), weight × reps charts estimated 1RM, heaviest weight,
+  best set volume, and session volume; its total reps chart is dropped.
 - The tailored set rows follow the approved sketch, with a smaller completion
   mark inside the unchanged 44 pt target.
 

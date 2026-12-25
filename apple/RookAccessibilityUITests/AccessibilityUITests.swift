@@ -5,8 +5,8 @@ import XCTest
 /// changed (History, the workout detail, the history editor, and the delete and discard
 /// confirmations) and spec 003 added (barbell rows' plate lines, the plate calculator, and
 /// Plates and bars), spec 004 added (generated warm-up rows and Settings → Warm-ups), and spec
-/// 005 added (record lines and Progress records), at the default and the largest accessibility
-/// text size. Modeled on toku's
+/// 005 added (record lines and records), and spec 006 added (the Progress list and the exercise
+/// page), at the default and the largest accessibility text size. Modeled on toku's
 /// `AccessibilityUITests`. Issues that come from system controls are allowed one by one in
 /// `isSystemIssue`, each with its reason; anything else fails with the element and the issue.
 ///
@@ -105,11 +105,23 @@ final class AccessibilityUITests: XCTestCase {
         try audit("history detail with a record")
 
         app.tabBars.buttons["Progress"].tap()
+        let exercise = app.buttons["progress-rook:barbell-back-squat-weightReps"]
+        try scrollTo(exercise)
+        try raiseAboveTabBar(exercise)
+        try audit("progress list")
+        exercise.tap()
+        let chart = app.descendants(matching: .any)["progress-chart"]
+        try waitFor(chart)
+        try audit("exercise page, chart")
         let heaviest = app.descendants(matching: .any)["record-heaviestWeight"]
         try scrollTo(heaviest)
-        try audit("progress records")
+        try audit("exercise page, records")
         try scrollTo(app.descendants(matching: .any)["reps-at-1"])
-        try audit("progress records, most reps")
+        try audit("exercise page, most reps")
+        let workout = app.buttons["session-0"]
+        try scrollTo(workout)
+        try raiseAboveTabBar(workout)
+        try audit("exercise page, workouts")
     }
 
     @MainActor

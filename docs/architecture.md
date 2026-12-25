@@ -25,8 +25,8 @@ is used for generation, not loaded into the app.
 The engine allows one active workout. Completed history contains snapshots
 independent of later routine changes. Exercises form a catalog with one ID
 per movement (ADR 0004): routine entries reference an exercise ID, and workout
-snapshots keep the exercise ID plus the name as performed. Progress series key
-on exercise ID.
+snapshots keep the exercise ID plus the name as performed. Exercise histories
+in Progress key on exercise ID.
 
 The catalog has two sources. The bundled starter library is a versioned data
 file (`crates/rook-core/data/exercises.json`) compiled into `rook-core`, with
@@ -86,8 +86,8 @@ as entered. Each routine entry records the measure its targets were written
 for; when an exercise's measure changes (an edit or a merge), its routine
 targets reset to that measure's defaults while sets and rest are kept. Routine
 changes and live logging never rewrite history; a completed workout changes
-only through a saved history edit (below). Volume counts only weight × reps; Progress charts the
-natural metric per measure, keyed by exercise and measure. Schema 6 and archive version 5 add the
+only through a saved history edit (below). Volume counts only weight × reps; Progress charts
+each measure's own metrics, keyed by exercise and measure. Schema 6 and archive version 5 add the
 entered units; earlier stores and archives fill them from their settings.
 
 Previous performance follows the exercise, not the routine (ADR 0004, #21).
@@ -203,6 +203,18 @@ its weight). Every snapshot builds the book: `WorkoutSet.records` carries a
 set's markers and `Snapshot.records` the Progress list, so edits, deletions,
 merges, and restores are reflected on the next snapshot. A 1,000-workout
 history builds in under 50 ms in release (ignored timing test).
+
+Exercise histories (spec 006) live in `rook-core`'s `progress` module and are
+also derived with every snapshot, never stored. `exercise_histories` groups
+the same counted sets by exercise ID and measure, for finished workouts only,
+into one entry per workout with a canonical value per `ChartMetric`. Values
+come from the record rules, so a chart's peak equals the matching record
+unless the active workout holds it. A metric with no value (such as estimated
+1RM above 12 reps) is left out, never zero. `Snapshot.histories` drives the
+Progress list and the exercise page, and `WorkoutSet.counts` tells Swift which
+sets to list. Swift only formats: `ChartText` words the axis, points, list,
+and VoiceOver summary from one function. On 1,000 workouts of 20 sets,
+histories add about 1 ms to a snapshot whose archive read takes about 17 ms.
 
 Schema 4 adds no tables: it marks stores whose routines and workouts may
 reference bundled `rook:` IDs, so older binaries refuse them as newer instead

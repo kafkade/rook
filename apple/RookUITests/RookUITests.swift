@@ -207,7 +207,8 @@ final class RookUITests: XCTestCase {
         app.tabBars.buttons["History"].tap()
         XCTAssertTrue(app.staticTexts["Synthetic tidy"].appears(within: 10))
         app.staticTexts["Synthetic tidy"].tap()
-        XCTAssertTrue(app.staticTexts["Synthetic sled"].appears(within: 10), "History keeps the performed name")
+        // The exercise header links to its page (spec 006), so the name reads as a button.
+        XCTAssertTrue(app.buttons["Synthetic sled"].appears(within: 10), "History keeps the performed name")
     }
 
     @MainActor
@@ -864,11 +865,14 @@ final class RookUITests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(sessions.element(boundBy: 1).appears(within: 10))
         sessions.element(boundBy: 1).tap()
-        XCTAssertTrue(app.staticTexts["Barbell back squat"].appears(within: 10))
+        XCTAssertTrue(app.buttons["exercise-progress-rook:barbell-back-squat"].appears(within: 10))
         XCTAssertFalse(marked.firstMatch.exists, "The first session is a baseline")
 
-        // FR-010: Progress lists the records after the chart; a row opens its workout.
+        // FR-010: the exercise's page lists the records after the chart; a row opens its workout.
         app.tabBars.buttons["Progress"].tap()
+        let exercise = app.buttons["progress-rook:barbell-back-squat-weightReps"]
+        XCTAssertTrue(exercise.appears(within: 10))
+        exercise.tap()
         let record = { (identifier: String, value: String) in
             app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", identifier, value)).firstMatch
         }
@@ -886,6 +890,84 @@ final class RookUITests: XCTestCase {
         reveal(heaviest, in: app, towardTop: true)
         heaviest.tap()
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Record: Heaviest weight")).firstMatch.appears(within: 10), "The row opens the workout that set it")
+    }
+
+    /// Spec 006. The fixture's workouts, oldest first: Leg day 2 × 100 × 8, Full body 285 lb × 6,
+    /// started empty 80 × 15, and Leg day 140, 145, 140 × 5 after a warm-up.
+    @MainActor
+    func testExerciseHistoryCombinesRoutinesAndDescribesItsCharts() throws {
+        let app = launch(fixture: "exercise-history", animations: false)
+        XCTAssertTrue(app.tabBars.buttons["Progress"].appears(within: 20))
+        app.tabBars.buttons["Progress"].tap()
+        let row = app.buttons["progress-rook:barbell-back-squat-weightReps"]
+        XCTAssertTrue(row.appears(within: 10))
+        XCTAssertTrue(row.label.contains("4 workouts"), row.label)
+        row.tap()
+
+        // The page opens on Estimated 1RM; its summary gives the figures shown (FR-011).
+        let chart = { (parts: [String]) in
+            app.descendants(matching: .any).matching(NSCompoundPredicate(andPredicateWithSubpredicates:
+                parts.map { NSPredicate(format: "label CONTAINS %@", $0) })).firstMatch
+        }
+        XCTAssertTrue(
+            chart(["Estimated 1RM per workout, kilograms. 3 workouts, ", "Latest 169.2, highest 169.2."]).appears(within: 10)
+        )
+        XCTAssertTrue(text("Epley formula", in: app).exists, "The formula is named beside the chart")
+        capture(app, name: "exercise-page-light")
+
+        let session = { (index: Int) in app.buttons["session-\(index)"] }
+        let expect = { (index: Int, parts: [String]) in
+            self.reveal(session(index), in: app)
+            for part in parts { XCTAssertTrue(session(index).label.contains(part), "\(part) in \(session(index).label)") }
+        }
+        expect(0, ["169.2 kg", "Leg day", "140 kg × 5, 145 kg × 5, 140 kg × 5"])
+        XCTAssertFalse(session(0).label.contains("60 kg"), "The warm-up isn't listed")
+        expect(1, ["No estimate", "Evening workout", "80 kg × 15"])
+        expect(2, ["155.1 kg", "Full body", "285 lb × 6"])
+        expect(3, ["126.7 kg", "Leg day", "2 × 100 kg × 8"])
+
+        let picker = app.buttons["chart-metric"]
+        reveal(picker, in: app, towardTop: true)
+        // A row partly under the navigation bar reports as hittable, but the bar takes the tap.
+        let bar = app.navigationBars.firstMatch
+        for _ in 0..<3 where picker.frame.minY < bar.frame.maxY { app.swipeDown() }
+        picker.tap()
+        let choice = { (name: String) in app.buttons.matching(NSPredicate(format: "label == %@", name)) }
+        XCTAssertTrue(choice("Session volume").firstMatch.appears(within: 10))
+        for name in ["Heaviest weight", "Best set volume"] { XCTAssertTrue(choice(name).firstMatch.exists, name) }
+        tapHittable(choice("Session volume"), "The chart menu offers session volume")
+        let volume = chart(["Session volume per workout, kilograms. 4 workouts, ", "Latest 2125, highest 2125."])
+        XCTAssertTrue(volume.appears(within: 10))
+        XCTAssertTrue(
+            volume.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "775.64 kg")).firstMatch.exists,
+            "Each point reads its value"
+        )
+
+        // A row opens its workout; the exercise's name there opens the same page (D2).
+        reveal(session(0), in: app)
+        session(0).tap()
+        let link = app.buttons["exercise-progress-rook:barbell-back-squat"]
+        XCTAssertTrue(link.appears(within: 10))
+        XCTAssertGreaterThanOrEqual(link.frame.height, 44)
+        link.tap()
+        XCTAssertTrue(chart(["Estimated 1RM per workout"]).appears(within: 10), "The exercise's name opens its page")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["edit-history-workout"].appears(within: 10), "Back returns to the workout")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(session(0).appears(within: 10))
+        XCTAssertTrue(session(0).label.contains("2125 kg"), "Back returns to the same chart: \(session(0).label)")
+
+        // The unit setting changes charted values, never what was entered (FR-010).
+        app.tabBars.buttons["Settings"].tap()
+        tapHittable(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Weight unit")), "Settings has a weight unit")
+        tapHittable(choice("Pounds"), "Settings offers pounds")
+        app.tabBars.buttons["Progress"].tap()
+        XCTAssertTrue(session(0).appears(within: 10))
+        expect(2, ["1710 lb", "285 lb × 6"])
+        reveal(session(0), in: app, towardTop: true)
+        expect(0, ["4684.82 lb", "140 kg × 5"])
+        reveal(picker, in: app, towardTop: true)
+        XCTAssertTrue(chart(["Session volume per workout, pounds.", "Latest 4684.82, highest 4684.82."]).appears(within: 10))
     }
 
     @MainActor
@@ -949,7 +1031,10 @@ final class RookUITests: XCTestCase {
         XCTAssertFalse(text("1005 kg × 5", in: app).exists)
 
         app.tabBars.buttons["Progress"].tap()
-        XCTAssertTrue(text("100 kg", in: app).appears(within: 10), "Progress uses the corrected value")
+        tapHittable(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Synthetic squat")), "Progress lists the exercise")
+        let session = app.buttons["session-0"]
+        reveal(session, in: app)
+        XCTAssertTrue(session.label.contains("100 kg × 5"), "Progress uses the corrected value: \(session.label)")
         XCTAssertFalse(text("1000 kg", in: app).exists)
     }
 

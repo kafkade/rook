@@ -53,7 +53,7 @@ pub fn estimated_one_rep_max(weight_kg: f64, reps: u32) -> Option<f64> {
 
 /// A set's value for a per-set kind, in canonical units; `None` when the set
 /// can't hold that kind.
-fn value(kind: RecordKind, set: &WorkoutSet) -> Option<f64> {
+pub(crate) fn value(kind: RecordKind, set: &WorkoutSet) -> Option<f64> {
     let positive = |value: f64| (value.is_finite() && value > 0.0).then_some(value);
     match kind {
         RecordKind::HeaviestWeight | RecordKind::HeaviestAddedLoad => positive(set.weight_kg),
@@ -105,17 +105,17 @@ pub struct RecordBook {
 }
 
 /// A counted set in record order (research R2).
-struct Counted<'a> {
-    workout: &'a Workout,
-    exercise_id: &'a str,
-    measure: MeasureType,
-    set: &'a WorkoutSet,
+pub(crate) struct Counted<'a> {
+    pub workout: &'a Workout,
+    pub exercise_id: &'a str,
+    pub measure: MeasureType,
+    pub set: &'a WorkoutSet,
 }
 
 /// Completed sets other than warm-ups, in record order: finished workouts by
 /// start time then ID, then the active workout; within a workout by row, then
 /// set position.
-fn counted(workouts: &[Workout]) -> Vec<Counted<'_>> {
+pub(crate) fn counted(workouts: &[Workout]) -> Vec<Counted<'_>> {
     let mut ordered: Vec<&Workout> = workouts.iter().collect();
     ordered.sort_by(|left, right| {
         (left.finished_ms.is_none(), left.started_ms, &left.id).cmp(&(

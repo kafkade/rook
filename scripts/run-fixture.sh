@@ -5,7 +5,8 @@
 # launching rook normally afterwards opens the regular store.
 #
 # Usage: bash scripts/run-fixture.sh <fixture>   (for example history-correction)
-# Set SIMULATOR_UDID to use a specific simulator.
+# Set SIMULATOR_UDID to use a specific simulator, and ROOK_FIXTURE_FILE for a
+# fixture that reads a file (long-history).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 FIXTURE="${1:?Usage: bash scripts/run-fixture.sh <fixture>}"
@@ -33,5 +34,6 @@ BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plis
 xcrun simctl install "$SIMULATOR" "$APP"
 xcrun simctl terminate "$SIMULATOR" "$BUNDLE" 2>/dev/null || true
 SIMCTL_CHILD_ROOK_TEST_ID="$(uuidgen)" SIMCTL_CHILD_ROOK_FIXTURE="$FIXTURE" \
+  SIMCTL_CHILD_ROOK_FIXTURE_FILE="${ROOK_FIXTURE_FILE:-}" \
   xcrun simctl launch "$SIMULATOR" "$BUNDLE"
 printf '\nrook is launching with the "%s" fixture; a first Debug launch can take 30 seconds.\n' "$FIXTURE"

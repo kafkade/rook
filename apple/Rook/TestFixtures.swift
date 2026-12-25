@@ -39,6 +39,13 @@ enum TestFixture: String {
     /// A finished baseline back squat session (140 kg × 5 and 100 kg × 12), then a
     /// workout from the same routine with 140 × 5 and 145 × 5 not completed. For records.
     case recordsHistory = "records-history"
+    /// Four finished back squat workouts on different days: two from "Leg day",
+    /// one from "Full body" in lb, and one started empty with 15 reps. The newest
+    /// has a warm-up. For the exercise page (spec 006 quickstart).
+    case exerciseHistory = "exercise-history"
+    /// Restores the synthetic backup named by `ROOK_FIXTURE_FILE`, for timing the
+    /// exercise page on a long history (spec 006, SC-004).
+    case longHistory = "long-history"
 
     static func seed(named name: String, into engine: RookEngine) throws {
         guard let fixture = TestFixture(rawValue: name) else {
@@ -134,6 +141,14 @@ enum TestFixture: String {
             }
             _ = try engine.updateSet(setId: today.sets[0].id, patch: .weight(140, unit: .kg, reps: 5), completed: false)
             _ = try engine.updateSet(setId: today.sets[1].id, patch: .weight(145, unit: .kg, reps: 5), completed: false)
+        case .exerciseHistory:
+            try Self.exerciseHistory(in: engine)
+        case .longHistory:
+            guard let path = ProcessInfo.processInfo.environment["ROOK_FIXTURE_FILE"] else {
+                throw StorageFailure.message("Set ROOK_FIXTURE_FILE for the long-history fixture.")
+            }
+            let backup = try Data(contentsOf: URL(fileURLWithPath: path))
+            _ = try engine.restoreBackup(ciphertext: backup, passphrase: "synthetic long history", confirmed: true)
         case .emptyStartedWorkout:
             _ = try engine.startEmptyWorkout(name: "Evening workout")
             _ = try engine.addWorkoutExercise(exerciseId: "rook:barbell-bench-press")
@@ -148,6 +163,58 @@ enum TestFixture: String {
                 completed: true
             )
             _ = try engine.skipRest()
+        }
+    }
+
+    private struct FixtureSet {
+        var load: Double
+        var unit = WeightUnit.kg
+        var reps: UInt32
+        var warmup = false
+    }
+
+    private static func exerciseHistory(in engine: RookEngine) throws {
+        let squat = "rook:barbell-back-squat"
+        var routines: [String: String] = [:]
+        for name in ["Leg day", "Full body"] {
+            let saved = try engine.saveRoutine(id: nil, name: name, exercises: [
+                ExerciseDraft(id: nil, exerciseId: squat, name: "Barbell back squat", sets: 1, reps: 5, weightKg: 100, restSeconds: 120)
+            ]).routines
+            routines[name] = saved.first { $0.name == name }?.id
+        }
+        let sessions: [(routine: String?, daysAgo: Double, sets: [FixtureSet])] = [
+            ("Leg day", 21, [FixtureSet(load: 100, reps: 8), FixtureSet(load: 100, reps: 8)]),
+            ("Full body", 14, [FixtureSet(load: 285, unit: .lb, reps: 6)]),
+            (nil, 7, [FixtureSet(load: 80, reps: 15)]),
+            ("Leg day", 1, [
+                FixtureSet(load: 60, reps: 5, warmup: true), FixtureSet(load: 140, reps: 5),
+                FixtureSet(load: 145, reps: 5), FixtureSet(load: 140, reps: 5)
+            ])
+        ]
+        for session in sessions {
+            if let name = session.routine, let id = routines[name] {
+                _ = try engine.startWorkout(routineId: id)
+            } else {
+                _ = try engine.startEmptyWorkout(name: "Evening workout")
+                _ = try engine.addWorkoutExercise(exerciseId: squat)
+            }
+            guard var workout = try engine.readSnapshot().active, let row = workout.exercises.first else {
+                throw StorageFailure.message("The exercise history fixture did not start a workout.")
+            }
+            for _ in row.sets.count..<session.sets.count {
+                guard let next = try engine.addSet(exerciseId: row.id).active else { break }
+                workout = next
+            }
+            for (set, values) in zip(workout.exercises[0].sets, session.sets) {
+                _ = try engine.updateSet(setId: set.id, patch: .weight(values.load, unit: values.unit, reps: values.reps), completed: true)
+                if values.warmup { _ = try engine.setSetKind(setId: set.id, kind: .warmup) }
+            }
+            _ = try engine.skipRest()
+            _ = try engine.finishWorkout()
+            let edit = try engine.beginHistoryEdit(workoutId: workout.id)
+            let started = Int64(Date.now.addingTimeInterval(-session.daysAgo * 86_400).timeIntervalSince1970 * 1000)
+            _ = try edit.setTiming(startedMs: started, finishedMs: started + 3_600_000, pauses: [])
+            _ = try engine.saveHistoryEdit(edit: edit)
         }
     }
 

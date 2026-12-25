@@ -30,8 +30,9 @@ without requiring set completion. An unfinished workout can be resumed after
 relaunch. Completed history retains the exercise and routine names recorded at
 the time, independently of later routine edits.
 
-Progress shows each measure's natural records, such as top weight, best set,
-longest time, or distance, for an exercise across every routine that uses it. Inline workout charts are deferred. The first run is empty:
+Progress lists your exercises. Each has a page with charts, such as estimated
+1RM, session volume, longest time, or distance, its records, and the workouts
+behind them, across every routine that uses it. Inline workout charts are deferred. The first run is empty:
 the optional example creates a routine structure, not fabricated history or
 recommended working weights.
 
