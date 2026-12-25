@@ -156,7 +156,8 @@ RookKit's macOS 14 floor. It selects exactly one available simulator before doin
 `SIMULATOR_UDID` may select an already available iPhone on another runtime.
 CI still asserts its pinned Xcode version.
 
-Two local checks are not part of CI:
+Two more checks never decide on a pull request. CI runs the first nightly and by hand (see
+"Accessibility audits"); the second is local only:
 
 ```sh
 bash scripts/check-accessibility.sh               # accessibility audit
@@ -274,8 +275,8 @@ A local pass on a newer Xcode does not guarantee one on CI's pinned Xcode 26.6:
   library's first two rows instead of searching, which
   `testLibraryPickerSearchesAliasesAndLinksAnExercise` covers; its two searched
   picks took 16.7 s hosted. Locally it went from 33–35 s to 30 s, and the
-  capture test from 25 s to 23 s in a full run. Hosted results: pending this
-  PR's run.
+  capture test from 25 s to 23 s in a full run. Hosted, it took 34 s on run
+  [51734626896](https://github.com/kafkade/rook/actions/runs/51734626896).
 - **Lock Screen capture is opt-in.** `testCaptureRestTimerPauseAndLockScreen`
   captures the Dynamic Island; it locks the simulator for a Lock Screen capture
   only with `TEST_RUNNER_ROOK_CAPTURE_LOCK_SCREEN=1`, because the simulator
@@ -363,14 +364,34 @@ since the last nightly run that passed. The nightly run always uses GitHub's run
 has no Mac free, a job is cancelled after about 15 minutes; `ci-retry.yml` reruns such jobs, up to
 twice, on pull requests as well. It never reruns a real failure and isn't a required check.
 
+## Accessibility audits
+
+`check-accessibility.sh` runs after Apple validation's other tests on nightly and manual runs, and
+on pull requests labelled `full-ui`. Apple's audit is worth having, but its verdicts vary from run
+to run with no code change, so it never decides whether a pull request can merge: `CI Pass` doesn't
+need it, and editing the audits doesn't run them.
+
+`scripts/run-audits.py` runs the audits that fail once more and counts only the findings both
+attempts report. The others show as warnings on the run. *Accessibility audits* then fails, which
+marks the run (a release commit needs one without findings), and at night opens its own issue,
+*Nightly accessibility audit failed on main*, which lists each screen and element and closes when
+the audits pass. *Nightly CI failed on main* never mentions them.
+
+When a finding is real, fix it and pin the fix with an exact check in `apple/RookUITests`: those
+give the same answer every time, and run on pull requests that edit them. When a system control
+causes it, allow that one report in `isSystemIssue`, with the reason.
+
 ## Trust and dependency maintenance
 
 PRs use `pull_request`, read-only token permissions, SHA-pinned actions, and
 checkout without persistent credentials. No privileged PR checkout,
 production certificate, signing secret, or release workflow is included.
-Two jobs can write, and neither checks out code: *Nightly report* opens and
+Three jobs can write. Two check out no code: *Nightly report* opens and
 closes its issue (nightly runs only), and `ci-retry.yml`, which always runs from
-`main`, reruns jobs that never got a runner.
+`main`, reruns jobs that never got a runner. *Accessibility audits* checks out
+the commit for `report-audits.sh` and may write issues only, which it does on
+nightly runs of `main`. It also runs on pull requests labelled `full-ui`; a
+fork's gets a read-only token.
 
 The only exception to hosted runners is an opt-in fallback for when GitHub's
 macOS runners are short of capacity ([CI on a self-hosted Mac](ci-self-hosted-mac.md)).
@@ -410,21 +431,26 @@ the cache: PR #134 run
 [49395715207](https://github.com/kafkade/rook/actions/runs/49395715207) took
 37m26s, and the main run after its merge,
 [49403400324](https://github.com/kafkade/rook/actions/runs/49403400324), took
-39m53s and saved the cache (31 s). Their `check-apple.sh` phases:
+39m53s and saved the cache (31 s). PR #141 run
+[51734626896](https://github.com/kafkade/rook/actions/runs/51734626896) hit
+the cache and ran only its selected tests (eight UI tests and the recovery
+suite, 25 in all): 15m22s. The `check-apple.sh` phases:
 
-| Phase | PR (cold) | main (cold) | PR (warm) |
+| Phase | PR (cold) | main (cold) | PR (warm, selected tests) |
 | --- | --- | --- | --- |
-| Host Rust build (includes target install, crate index) | 2m45s | 3m06s | pending |
-| UniFFI bindgen and simulator Rust build | 4m59s | 5m54s | pending |
-| Device Rust build | 2m09s | 2m06s | pending |
-| Swift transport test | 0m50s | 0m46s | pending |
-| Release iPhone and Mac builds | 2m34s | 2m41s | pending |
-| Simulator boot (first-boot data migration) | 1m50s | 1m49s | pending |
-| UI test build and run (test execution) | 20m57s (15.9 min) | 22m01s (17.1 min) | pending |
-| Whole job | 37m26s | 39m53s | pending |
+| Host Rust build (includes target install, crate index) | 2m45s | 3m06s | 0m23s |
+| UniFFI bindgen and simulator Rust build | 4m59s | 5m54s | 0m19s |
+| Device Rust build | 2m09s | 2m06s | 0m11s |
+| Swift transport test | 0m50s | 0m46s | 0m37s |
+| Release iPhone and Mac builds | 2m34s | 2m41s | 1m33s |
+| Simulator boot (first-boot data migration) | 1m50s | 1m49s | 1m24s |
+| UI test build and run (test execution) | 20m57s (15.9 min) | 22m01s (17.1 min) | 10m00s (7.3 min) |
+| Whole job | 37m26s | 39m53s | 15m22s |
 
-Rust work is about 10–11 minutes of a cold job; the cache can remove only the
-dependency part of it, since the workspace crates always rebuild.
+Rust work is about 10–11 minutes of a cold job and under a minute of a warm
+one: the workspace crates always rebuild, and their dependencies come from the
+cache. The full suite hasn't been measured with a warm cache yet; the nightly
+run will show it.
 
 Weekly dependency monitoring checks advisories, licenses, sources, and bans
 even when no code changes occur. It reports failures in Actions without

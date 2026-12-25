@@ -4,7 +4,7 @@
 
 **Input**: Feature specification from `specs/006-exercise-history-charts/spec.md` (accepted 2026-12-24; D1 = B, D2 = B, D3 = B, D4 = B, D5 = A)
 
-**Status**: Implemented 2026-12-24, uncommitted for maintainer review. Accepted and implementation authorized 2026-12-24. Local checks pass; hosted CI hasn't run.
+**Status**: Implemented 2026-12-24 (merged in #141). Accepted and implementation authorized 2026-12-24. All local and hosted checks pass.
 
 ## Summary
 
@@ -145,6 +145,8 @@ Covering checks before review are the five commands in [quickstart.md](quickstar
 | SC-005 | Covered by FR-001: one tap from the list shows estimated 1RM | Pass | FR-001 evidence: one tap |
 | SC-006 | UI test: the summary matches displayed values in kg and lb; audit as FR-013 | Pass | FR-011 and FR-013 evidence |
 | Bindings | `EngineTests.swift`: `Snapshot.histories` and `WorkoutSet.counts` through the real bindings | Pass | `testExerciseHistoriesWorkThroughTheBindings` |
+
+Hosted CI: on PR #141, run [51734626896](https://github.com/kafkade/rook/actions/runs/51734626896) passed every job, with Apple validation in 15 minutes on Xcode 26.6. It ran 25 selected native tests (#142), including the new UI test (35 s) and the three existing UI tests this change edits. The full UI suite passed locally and hasn't run on the merged `main` yet; the nightly run covers it. The PR merged on 2026-12-25 (UTC) as `737f6f9`. Issue #30's acceptance criteria were ticked with an evidence comment, and the issue was closed on 2026-12-24 with the maintainer's authorization.
 
 Existing tests to update because Progress or a History header changes: `testRecordIsMarkedWhenSetAndListedInProgress`, `testCompletedWorkoutIsCorrectedFromHistory`, `testCustomExercisesAreCreatedMergedAndArchivedWithHistoryKept`, and the records audit.
 

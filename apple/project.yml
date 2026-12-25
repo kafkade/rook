@@ -130,8 +130,8 @@ schemes:
         Rook: all
     test:
       targets: [RookUITests, RookRecoveryTests]
-  # Local accessibility audit (scripts/check-accessibility.sh); not part of the
-  # Rook scheme's required CI tests.
+  # Accessibility audit (scripts/check-accessibility.sh): nightly, by hand, and
+  # locally; not part of the Rook scheme's required CI tests.
   RookAccessibility:
     build:
       targets:

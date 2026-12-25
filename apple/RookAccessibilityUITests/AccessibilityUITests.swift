@@ -10,7 +10,8 @@ import XCTest
 /// `AccessibilityUITests`. Issues that come from system controls are allowed one by one in
 /// `isSystemIssue`, each with its reason; anything else fails with the element and the issue.
 ///
-/// A local check, not a required CI test: run `bash scripts/check-accessibility.sh`.
+/// Its verdicts vary from run to run, so CI runs it nightly and by hand, never to decide on a pull
+/// request (docs/ci.md). Locally: `bash scripts/check-accessibility.sh`.
 final class AccessibilityUITests: XCTestCase {
     private var app: XCUIApplication!
     /// Whether this run uses the largest accessibility text size.
@@ -400,6 +401,10 @@ final class AccessibilityUITests: XCTestCase {
             add(note)
         }
         if !found.isEmpty {
+            // For scripts/run-audits.py.
+            for finding in found {
+                print("AUDIT FINDING: \(screen): \(finding.replacingOccurrences(of: "\n", with: " "))")
+            }
             attachTree()
             XCTFail("\(screen): \(found.count) accessibility issues\n" + found.joined(separator: "\n"),
                     file: file, line: line)

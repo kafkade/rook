@@ -194,6 +194,13 @@ final class RookUITests: XCTestCase {
             with self.subTest(event=event):
                 self.assertEqual(self.plan(event=event), "full")
 
+    def test_audits_run_nightly_by_hand_and_with_the_label_only(self):
+        self.assertTrue(policy.runs_audits("schedule", ()))
+        self.assertTrue(policy.runs_audits("workflow_dispatch", ()))
+        self.assertTrue(policy.runs_audits("pull_request", ("ci", "full-ui")))
+        self.assertFalse(policy.runs_audits("pull_request", ("ci",)))
+        self.assertFalse(policy.runs_audits("push", ()))
+
     def test_edited_tests_are_added_once(self):
         versions = {"x": ("", self.SOURCE.replace("testB", policy.KEY_JOURNEYS[0]))}
         self.assertEqual(self.plan(versions=versions).split(), [*policy.KEY_JOURNEYS, "testA"])

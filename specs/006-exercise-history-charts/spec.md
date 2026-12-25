@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-24
 
-**Status**: Accepted 2026-12-24. Implemented 2026-12-24, awaiting review and hosted CI.
+**Status**: Accepted 2026-12-24. Implemented 2026-12-24 (merged in #141).
 
 **Input**: User description: issue #30 "Per-exercise history and progress charts" (Alpha step 16, release requirement R-20). Progress should be visible per movement across all routines: an exercise detail screen with history, e1RM, best set, and volume charts keyed by exercise. Acceptance: charts combine history from every routine; accessible VoiceOver chart descriptions; kg/lb display; ADR 0007. Reuse the record rules from spec 005 and the existing Progress series, and keep rules in the shared core.
 
