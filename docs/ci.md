@@ -434,23 +434,27 @@ the cache: PR #134 run
 39m53s and saved the cache (31 s). PR #141 run
 [51734626896](https://github.com/kafkade/rook/actions/runs/51734626896) hit
 the cache and ran only its selected tests (eight UI tests and the recovery
-suite, 25 in all): 15m22s. The `check-apple.sh` phases:
+suite, 25 in all): 15m22s. The first nightly run,
+[51823225289](https://github.com/kafkade/rook/actions/runs/51823225289), hit
+the cache and ran all 49 tests: 32m35s. The `check-apple.sh` phases:
 
-| Phase | PR (cold) | main (cold) | PR (warm, selected tests) |
-| --- | --- | --- | --- |
-| Host Rust build (includes target install, crate index) | 2m45s | 3m06s | 0m23s |
-| UniFFI bindgen and simulator Rust build | 4m59s | 5m54s | 0m19s |
-| Device Rust build | 2m09s | 2m06s | 0m11s |
-| Swift transport test | 0m50s | 0m46s | 0m37s |
-| Release iPhone and Mac builds | 2m34s | 2m41s | 1m33s |
-| Simulator boot (first-boot data migration) | 1m50s | 1m49s | 1m24s |
-| UI test build and run (test execution) | 20m57s (15.9 min) | 22m01s (17.1 min) | 10m00s (7.3 min) |
-| Whole job | 37m26s | 39m53s | 15m22s |
+| Phase | PR (cold) | main (cold) | PR (warm, selected tests) | main (warm, nightly) |
+| --- | --- | --- | --- | --- |
+| Host Rust build (includes target install, crate index) | 2m45s | 3m06s | 0m23s | 0m29s |
+| UniFFI bindgen and simulator Rust build | 4m59s | 5m54s | 0m19s | 0m38s |
+| Device Rust build | 2m09s | 2m06s | 0m11s | 0m17s |
+| Swift transport test | 0m50s | 0m46s | 0m37s | 0m46s |
+| Release iPhone and Mac builds | 2m34s | 2m41s | 1m33s | 2m08s |
+| Simulator boot (first-boot data migration) | 1m50s | 1m49s | 1m24s | 1m49s |
+| UI test build and run (test execution) | 20m57s (15.9 min) | 22m01s (17.1 min) | 10m00s (7.3 min) | 25m04s (18.3 min) |
+| Whole job | 37m26s | 39m53s | 15m22s | 32m35s |
 
-Rust work is about 10–11 minutes of a cold job and under a minute of a warm
+Rust work is about 10–11 minutes of a cold job and under two minutes of a warm
 one: the workspace crates always rebuild, and their dependencies come from the
-cache. The full suite hasn't been measured with a warm cache yet; the nightly
-run will show it.
+cache. Most of a full warm run is UI tests; the slowest took 54 s. The nightly
+run saved no cache, because its key already had one, so saving at night is
+still untested. It started 6.5 hours after its scheduled time, which GitHub
+doesn't guarantee.
 
 Weekly dependency monitoring checks advisories, licenses, sources, and bans
 even when no code changes occur. It reports failures in Actions without
