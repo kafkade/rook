@@ -260,6 +260,11 @@ otherwise modify Git state. Read-only commands such as `git status`,
   infrastructure applies as an incidental part of development.
 - Keep signing, store credentials, and other secrets outside source control.
 
+A pull request runs the key UI journeys and the UI tests it edits; every UI test
+runs nightly on `main`, with the label `full-ui`, or by hand, and must have
+passed on a release commit. See "Which UI tests run" in `docs/ci.md`. A new UI
+test also needs its identity in `REQUIRED_NATIVE_TESTS` (`scripts/ci-policy.py`).
+
 GitHub settings belong in the existing `github-infra` project, using OpenTofu
 root modules under `repos/<name>/`, independent state, and `modules/oss-repo`.
 Inject credentials through 1Password CLI; never commit secrets or state.

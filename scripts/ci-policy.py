@@ -72,6 +72,26 @@ REQUIRED_NATIVE_TESTS = {
     "RecoveryTests/testLockScreenRestSurfacesFollowPrivacyAndEndWithTheWorkout()",
 }
 
+UI_TEST_CLASS = "RookUITests/"
+UI_TEST_SOURCES = "apple/RookUITests/"
+# UI tests every pull request with Apple changes runs (docs/ci.md, "Which UI tests run"): log
+# a routine across a relaunch, build a workout live, correct a finished one, and one restore
+# interrupted before and one after its commit. Keep this list short.
+KEY_JOURNEYS = (
+    "testExampleWorkoutPersistsAndFinishesIntoHistory",
+    "testEmptyWorkoutIsBuiltLiveSurvivesRelaunchAndSavesAsARoutine",
+    "testCompletedWorkoutIsCorrectedFromHistory",
+    "testInterruptedRestoreAfterPrepareRequiresRetry",
+    "testInterruptedRestoreAfterTransactionCommitOpensCommittedStore",
+)
+# A mistake here can lose data, so a change runs every interrupted-restore test.
+# The lockfile is here because it pins SQLCipher.
+STORAGE_PATHS = (
+    "crates/rook-db/src/", "Cargo.lock", "apple/Rook/Storage.swift", "apple/Rook/RecoveryStorage.swift",
+)
+FULL_LABEL = "full-ui"
+FUNCTION = re.compile(r"^( *)(?:@\w+ +)*(?:(?:private|fileprivate|override|class|static) +)*func (\w+)")
+
 
 def path_groups(value):
     """Return the code job groups a changed path can affect; unrecognized paths affect all."""
@@ -119,6 +139,92 @@ def required_groups(paths):
     return frozenset(groups)
 
 
+def swift_functions(source):
+    """Split a Swift test file into {function name: its code} and the code outside functions.
+
+    Comments, blank lines, and attributes outside functions are left out of the latter.
+    Overloads share an entry. Relies on the closing brace having its function's indentation."""
+    functions, outside = {}, []
+    name = indent = None
+    for line in source.splitlines():
+        if name is None:
+            match = FUNCTION.match(line)
+            if match:
+                indent, name = match[1], match[2]
+                functions[name] = functions.get(name, "") + line + "\n"
+                if line.rstrip().endswith("}"):
+                    name = None
+            elif line.strip() and not line.strip().startswith(("//", "@")):
+                outside.append(line)
+        else:
+            functions[name] += line + "\n"
+            if line.rstrip() == indent + "}":
+                name = None
+    return functions, outside
+
+
+def edited_ui_tests(old, new):
+    """The UI tests that differ between two versions of a file, or None when code that any test
+    may use changed: an existing helper, setUp or tearDown, or anything outside a function. A
+    new helper only matters to the tests that call it, and those were edited to do so."""
+    before, outside_before = swift_functions(old)
+    after, outside_after = swift_functions(new)
+    if old and outside_before != outside_after:
+        return None
+    changed = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+    if old and any(name.startswith(("setUp", "tearDown")) for name in changed):
+        return None
+    if any(name in before and name in after and not name.startswith("test") for name in changed):
+        return None
+    return sorted(name for name in changed if name in after and name.startswith("test"))
+
+
+def plan_native_tests(event, labels, paths, versions):
+    """The UI tests to run beside the recovery suite: "full", or test names. `versions` maps
+    each changed UI test source to its (old, new) contents."""
+    if event != "pull_request" or FULL_LABEL in labels:
+        return "full"
+    selected = list(KEY_JOURNEYS)
+    if any(path.startswith(STORAGE_PATHS) for path in paths):
+        selected += sorted(
+            name.removeprefix(UI_TEST_CLASS).removesuffix("()") for name in REQUIRED_NATIVE_TESTS
+            if name.startswith(UI_TEST_CLASS + "testInterruptedRestore")
+        )
+    for old, new in versions.values():
+        edited = edited_ui_tests(old, new)
+        if edited is None:
+            return "full"
+        selected += edited
+    return " ".join(dict.fromkeys(selected))
+
+
+def selected_ui_tests(plan):
+    """The identities a plan selects, or None for the full suite."""
+    if plan == "full":
+        return None
+    names = plan.split()
+    if not names or not all(re.fullmatch(r"test\w+", name) for name in names):
+        raise ValueError(f"Invalid native test plan: {plan!r}")
+    return {f"{UI_TEST_CLASS}{name}()" for name in names}
+
+
+def required_native_tests(plan):
+    selected = selected_ui_tests(plan)
+    if selected is None:
+        return REQUIRED_NATIVE_TESTS
+    return selected | {name for name in REQUIRED_NATIVE_TESTS if not name.startswith(UI_TEST_CLASS)}
+
+
+def native_arguments(plan):
+    """xcodebuild's test selection for a plan; none for the full suite."""
+    selected = selected_ui_tests(plan)
+    if selected is None:
+        return []
+    return ["-only-testing:RookRecoveryTests"] + sorted(
+        f"-only-testing:RookUITests/{name.removesuffix('()')}" for name in selected
+    )
+
+
 def check_gate(needs):
     expected = set(ALWAYS_JOBS + CODE_JOBS)
     if set(needs) != expected:
@@ -136,19 +242,20 @@ def check_gate(needs):
             raise ValueError(f"Job {job}: expected {required}, got {needs[job]['result']}")
 
 
-def check_native_summary(summary):
+def check_native_summary(summary, plan="full"):
+    required = len(required_native_tests(plan))
     if (
         summary["result"] != "Passed"
         or summary["failedTests"] != 0
         or summary["skippedTests"] != 0
         or summary["expectedFailures"] != 0
-        or summary["passedTests"] < len(REQUIRED_NATIVE_TESTS)
+        or summary["passedTests"] < required
         or summary["totalTestCount"] != summary["passedTests"]
     ):
-        raise ValueError("The complete native workout/recovery suite did not pass without skips")
+        raise ValueError("The planned native workout/recovery tests did not all pass without skips")
 
 
-def check_native_tests(tree):
+def check_native_tests(tree, plan="full"):
     passed = set()
 
     def visit(node):
@@ -159,7 +266,7 @@ def check_native_tests(tree):
 
     for node in tree["testNodes"]:
         visit(node)
-    missing = REQUIRED_NATIVE_TESTS - passed
+    missing = required_native_tests(plan) - passed
     if missing:
         raise ValueError("Required native tests absent or unsuccessful: " + ", ".join(sorted(missing)))
 
@@ -188,9 +295,7 @@ def check_host_deployment(headers):
     return count
 
 
-def classify(event, base, head):
-    if event != "pull_request":
-        return ALL_GROUPS
+def changed_paths(base, head):
     for commit in (base, head):
         if not re.fullmatch(r"[0-9a-f]{40}", commit):
             raise ValueError("PR base/head must be complete commit SHAs")
@@ -198,7 +303,45 @@ def classify(event, base, head):
         ["git", "diff", "--no-renames", "--name-only", "-z", f"{base}...{head}"],
         check=True, stdout=subprocess.PIPE,
     )
-    return required_groups(result.stdout.decode().rstrip("\0").split("\0") if result.stdout else [])
+    return result.stdout.decode().rstrip("\0").split("\0") if result.stdout else []
+
+
+def classify(event, base, head, tested=False):
+    """The job groups to run. `tested`: a full run of this commit has already passed."""
+    if event == "pull_request":
+        return required_groups(changed_paths(base, head))
+    if event == "push":
+        # A merge leaves main with exactly the files its pull request tested (strict
+        # up-to-date checks), and Apple validation takes half an hour. The nightly run repeats it.
+        return ALL_GROUPS - {"apple"}
+    if event == "schedule" and tested:
+        return NO_GROUPS
+    return ALL_GROUPS
+
+
+def native_plan(event, labels, base, head):
+    if event != "pull_request":
+        return plan_native_tests(event, labels, [], {})
+    paths = changed_paths(base, head)
+    fork = subprocess.run(
+        ["git", "merge-base", base, head], check=True, stdout=subprocess.PIPE,
+    ).stdout.decode().strip()
+
+    def contents(commit, path):
+        listed = subprocess.run(
+            ["git", "ls-tree", "-z", "--name-only", commit, "--", path], check=True, stdout=subprocess.PIPE,
+        )
+        if not listed.stdout:
+            return ""
+        return subprocess.run(
+            ["git", "show", f"{commit}:{path}"], check=True, stdout=subprocess.PIPE,
+        ).stdout.decode()
+
+    versions = {
+        path: (contents(fork, path), contents(head, path))
+        for path in paths if path.startswith(UI_TEST_SOURCES)
+    }
+    return plan_native_tests(event, labels, paths, versions)
 
 
 def check_files():
@@ -227,12 +370,19 @@ def check_files():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "command", choices=("classify", "gate", "title", "files", "native-result", "native-tests", "host-deployment")
+        "command", choices=(
+            "classify", "gate", "title", "files", "native-arguments", "native-result", "native-tests",
+            "host-deployment",
+        )
     )
     args = parser.parse_args()
+    # check-apple.sh runs the full suite unless CI passes it a plan.
+    plan = os.environ.get("NATIVE_TESTS") or "full"
     if args.command == "classify":
-        groups = classify(os.environ["EVENT_NAME"], os.environ.get("BASE_SHA", ""), os.environ.get("HEAD_SHA", ""))
+        event, base, head = (os.environ.get(name, "") for name in ("EVENT_NAME", "BASE_SHA", "HEAD_SHA"))
+        groups = classify(event, base, head, tested=os.environ.get("ALREADY_TESTED") == "true")
         value = "".join(f"{group}={str(group in groups).lower()}\n" for group in CODE_GROUPS)
+        value += f"native-tests={native_plan(event, os.environ.get('LABELS', '').splitlines(), base, head)}\n"
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
             output.write(value)
         print(value, end="")
@@ -242,12 +392,14 @@ def main():
     elif args.command == "title":
         if not PR_TITLE.fullmatch(os.environ["PR_TITLE"]):
             raise ValueError("PR title must use feat:, fix:, docs:, test:, refactor:, or chore: (optional scope/!)")
+    elif args.command == "native-arguments":
+        print("\n".join(native_arguments(plan)))
     elif args.command == "native-result":
         summary = json.load(sys.stdin)
-        check_native_summary(summary)
+        check_native_summary(summary, plan)
         print(f"Native suite passed: {summary['passedTests']} tests without skips")
     elif args.command == "native-tests":
-        check_native_tests(json.load(sys.stdin))
+        check_native_tests(json.load(sys.stdin), plan)
         print("All required native workout and recovery test identities passed")
     elif args.command == "host-deployment":
         count = check_host_deployment(sys.stdin.read())

@@ -305,7 +305,10 @@ path to the code job groups it can affect, and runs the union:
 Crate sources run Apple validation because the app links the Rust FFI library
 and its generated bindings; app icons are generated from `brand/`.
 Renames are examined as old and new paths so renaming source to Markdown
-cannot hide its removal. Main pushes and manual CI dispatches run everything.
+cannot hide its removal. Nightly and manual CI runs run everything. Main pushes run
+everything except Apple validation, which takes half an hour: strict up-to-date checks mean
+that a merge leaves `main` with exactly the files its pull request tested. If that rule is ever
+dropped, run Apple validation on pushes again (`classify` in `scripts/ci-policy.py`).
 Weekly dependency monitoring still checks advisories when no manifest changes.
 
 The aggregate always evaluates all prerequisites. Classification and hygiene
@@ -320,26 +323,70 @@ PR title validation supports the types in `CONTRIBUTING.md`; `edited` events
 rerun it. Titles and event values are passed through environment variables,
 never interpolated into shell source.
 
+## Which UI tests run
+
+UI tests take about 16 of Apple validation's 33 minutes, so a pull request runs only some of them.
+Builds, the Swift transport test, and the recovery suite (`RookRecoveryTests`) always run.
+
+| When | UI tests |
+| --- | --- |
+| Pull request with Apple changes | The key journeys, and every UI test it adds or edits |
+| … that changes storage (`crates/rook-db/src/`, `Cargo.lock`, `Storage.swift`, `RecoveryStorage.swift`) | Those, and every interrupted-restore test |
+| … that changes what UI tests share (a helper, `setUp`, or anything outside a test in `apple/RookUITests`), or has the label `full-ui` | All |
+| Merge to `main` | None; Apple validation doesn't run |
+| Every night, if `main` changed | All |
+| By hand | All |
+
+`scripts/ci-policy.py` makes the choice and checks that exactly those tests passed: `KEY_JOURNEYS`,
+`STORAGE_PATHS`, and `REQUIRED_NATIVE_TESTS`, the full list. `Classify changes` prints it as
+`native-tests`. Locally, `check-apple.sh` runs everything unless `NATIVE_TESTS` names tests.
+
+To run everything on a pull request, for example for a change to navigation or to views many
+screens share, add the label and choose *Re-run all jobs* (rerunning only the failed jobs keeps
+the earlier choice), or start a run by hand:
+
+```sh
+gh pr edit <number> --add-label full-ui
+gh workflow run ci.yml --ref <branch>
+```
+
+Before a release, the full suite must have passed on that exact commit, in a `schedule` or
+`workflow_dispatch` run:
+
+```sh
+gh run list --workflow ci.yml --commit <sha> --status success
+```
+
+A nightly run that fails opens an issue named *Nightly CI failed on main*, adds a comment for each
+night that still fails, and closes it when a run passes. The cause is one of the changes merged
+since the last nightly run that passed. The nightly run always uses GitHub's runners. When GitHub
+has no Mac free, a job is cancelled after about 15 minutes; `ci-retry.yml` reruns such jobs, up to
+twice, on pull requests as well. It never reruns a real failure and isn't a required check.
+
 ## Trust and dependency maintenance
 
 PRs use `pull_request`, read-only token permissions, SHA-pinned actions, and
 checkout without persistent credentials. No privileged PR checkout,
 production certificate, signing secret, or release workflow is included.
+Two jobs can write, and neither checks out code: *Nightly report* opens and
+closes its issue (nightly runs only), and `ci-retry.yml`, which always runs from
+`main`, reruns jobs that never got a runner.
 
 The only exception to hosted runners is an opt-in fallback for when GitHub's
 macOS runners are short of capacity ([CI on a self-hosted Mac](ci-self-hosted-mac.md)).
 It is off unless the repository variable `MACOS_RUNNER` is set, moves only
 Apple validation, and never runs a fork's pull request: `Classify changes`
-sends only pushes to `main`, manual runs, and pull requests from this
-repository's own branches to the maintainer's Mac. That Mac neither restores
+sends only manual runs and pull requests from this repository's own
+branches to the maintainer's Mac. That Mac neither restores
 nor saves the Rust build cache below.
 
 Apple validation is the only job with a cache: Rust build outputs, added for
 its time budget (#130) under these rules:
 
-- **Only `main` writes.** The save step runs on `push` to `main` after the
-  whole job succeeds. Pull requests and manual dispatches restore and never
-  save, so PR code cannot place artifacts that a later `main` run uses.
+- **Only `main` writes.** The save step runs in the nightly run of `main` after
+  the whole job succeeds. Pull requests and manual dispatches restore and never
+  save, so PR code cannot place artifacts that a later `main` run uses. After a
+  change to the key, builds are uncached until the next nightly run.
 - **Exact key, no fallback.** The key hashes `Cargo.lock`, the root
   `Cargo.toml` (release profile), `rust-toolchain.toml`,
   `scripts/build-apple.sh` (deployment targets and build flags), and the Xcode
