@@ -52,12 +52,24 @@ xcodebuild -project apple/Rook.xcodeproj -scheme RookMac \
 xcrun simctl bootstatus "$SIMULATOR" -b
 mkdir -p target/ci-results
 RESULT="$ROOT/target/ci-results/$(python3 -c 'import uuid; print(uuid.uuid4())').xcresult"
+# Everything, unless CI chose UI tests for a pull request (NATIVE_TESTS, docs/ci.md).
+ARGUMENTS="$(python3 scripts/ci-policy.py native-arguments)"
+SELECTION=()
+while IFS= read -r ARGUMENT; do
+  [[ -z "$ARGUMENT" ]] || SELECTION+=("$ARGUMENT")
+done <<<"$ARGUMENTS"
+printf 'Native tests: %s\n' "${NATIVE_TESTS:-full}"
+# The job checked this when it started, but building takes minutes, in which another
+# project's tests can start.
+if [[ "${ROOK_CI_SELF_HOSTED:-}" == true ]]; then
+  bash scripts/wait-for-xcodebuild.sh
+fi
 xcodebuild -project apple/Rook.xcodeproj -scheme Rook \
   -destination "platform=iOS Simulator,id=$SIMULATOR" \
   -derivedDataPath target/ci-apple -resultBundlePath "$RESULT" \
   -collect-test-diagnostics never -parallel-testing-enabled NO \
   -test-timeouts-enabled YES -maximum-test-execution-time-allowance 120 \
-  test -quiet
+  ${SELECTION[@]+"${SELECTION[@]}"} test -quiet
 xcrun xcresulttool get test-results summary --path "$RESULT" --compact \
   | python3 scripts/ci-policy.py native-result
 xcrun xcresulttool get test-results tests --path "$RESULT" --compact \
