@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-23
 
-**Status**: Accepted 2026-12-23.
+**Status**: Accepted 2026-12-23. Implemented 2026-12-23 (merged in #140).
 
 **Input**: User description: "#29": issue "Estimated 1RM and personal records" (release requirement R-19). Lifters want to know when they set a record, without invented achievements. Compute Epley e1RM and per-exercise records per ADR 0007; show a record marker on the set that set it and a records list per exercise. Acceptance: formula and set inclusion rules match ADR 0007 with tests; warm-ups never produce records; records recompute after edits and imports. No streaks, badges, or social comparison.
 

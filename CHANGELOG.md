@@ -105,9 +105,19 @@
   session of an exercise sets the baseline without a marker; warm-ups and
   incomplete sets never count. Records are recalculated from history, so
   edits, deletions, merges, and restores update them; backups are unchanged.
+- Exercise pages: Progress now lists your exercises, and each opens a page
+  that combines every routine. Choose a chart of estimated 1RM, heaviest
+  weight, best set volume, or session volume (or the matching charts for
+  bodyweight, timed, and distance exercises), see your records, and open any
+  workout behind the chart. The exercise's name in a finished workout opens
+  the same page. Charts follow your kg/lb setting while sets read as you
+  entered them, and VoiceOver reads a summary and each point.
 
 ### Changed
 
+- Progress no longer charts total reps for weight × reps exercises; session
+  volume replaces it. Exercises with only warm-ups or incomplete sets aren't
+  listed, and sets with no weight no longer chart as zero.
 - The rest controls are −15 and +15 seconds beside the countdown with Skip
   rest below, replacing +30 sec and Skip.
 

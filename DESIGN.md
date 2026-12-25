@@ -182,7 +182,11 @@ The rest block centers the `Rest` label and title-bold tabular clock between 44 
 
 The rest Live Activity (`apple/RookRestActivity`) uses the dark variants on the navy canvas: "rook · Rest" in secondary slate, a large-title tabular countdown in the dark accent with "Ends 9:42" trailing, and a native linear bar filling toward the deadline. The exercise name replaces "rook" only with the Lock Screen detail opt-in. Stale content reads "Rest finished · Ready for your next set" with a full bar. The Dynamic Island shows a `timer` symbol and countdown (compact), the countdown alone (minimal), and label, countdown, and bar (expanded). It has no buttons. Simulator captures do not replace physical-device Lock Screen verification (#36).
 
-The inline active-workout chart is deferred. Separate Progress remains a native Swift Charts view with a native exercise picker, segmented measure picker, accent-colored line/circle marks for the measure's natural metrics (top weight or total reps; best set or added load; best set or total reps; longest time; distance; distance or the longest effort's time) or bars for totals, and recorded-value rows. History, empty states, and charts use stored completed work, not fabricated history.
+The inline active-workout chart is deferred.
+
+### Progress and the exercise page
+
+Progress (spec 006) is a native inset list: totals, then one row per exercise with its workout count and latest date. Each opens an exercise page with an inline title: a native **Chart** menu picker with full metric names (a plain name when a measure has one metric), a 220 pt Swift Charts chart, a footer naming Epley and what counts, Records, and Workouts. Bests are an accent line with circles, which are dropped above 60 points where they would merge; session and rep totals are accent bars. The value axis starts at zero, and axis text uses the secondary role. At accessibility sizes the chart is 300 pt tall, shows fewer values and only the first and last dates, and its axis text stops growing at the first accessibility size so labels never collide; every value is also in Workouts at full size. Workout rows show the date, the charted value (or "No estimate"), and the workout's name and sets as entered. VoiceOver reads a factual summary, then each point. In History detail, an exercise's section header is an accent link with a chevron and a 44 pt target. History, empty states, and charts use stored completed work, not fabricated history.
 
 ### Set markers, effort, and notes
 
@@ -217,7 +221,8 @@ Settings › Exercises is a native inset list with a persistent search field: a 
 - `apple/Rook/PlateCalculator.swift` and `apple/Rook/PlateInventory.swift`: plate line, drawn sleeve, calculator sheet, and Plates and bars.
 - `apple/Rook/RookApp.swift`: application tint, native tab/stack/presentation hierarchy, routine and empty-state patterns.
 - `apple/Rook/RoutineEditor.swift`: native routine form, numeric presentation, steppers, save/error states.
-- `apple/Rook/HistoryProgress.swift`: stored-record lists/details, separate native charts, segmented measurement selection, honest empty/error states.
+- `apple/Rook/HistoryProgress.swift`: stored-record lists/details, the Progress exercise list, honest empty states.
+- `apple/Rook/ExerciseProgress.swift` and `apple/Rook/Records.swift`: the exercise page, its chart and spoken description, records, and workouts.
 - `apple/Rook/BackupsSettings.swift`: settings form, backup secure fields, native file presentation, busy and destructive confirmation states.
 - `apple/Rook/ExerciseManager.swift` and `apple/Rook/ExercisePicker.swift`: Exercises list and Edit mode, usage markers, exercise editor, merge sheet, and the searchable picker with create, edit, and archive. Simulator captures are in `.impeccable/review/exercises/`.
 

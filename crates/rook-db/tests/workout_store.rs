@@ -1201,6 +1201,18 @@ fn heaviest(store: &Database, exercise: &str) -> (f64, Option<String>) {
     (record.value, record.set_id.clone())
 }
 
+/// An exercise's charted heaviest weights, oldest first (spec 006).
+fn charted(store: &Database, exercise: &str) -> Vec<f64> {
+    rook_core::exercise_histories(&store.archive().expect("archive").workouts)
+        .iter()
+        .filter(|history| history.exercise_id == exercise)
+        .flat_map(|history| &history.sessions)
+        .flat_map(|session| &session.values)
+        .filter(|value| value.metric == rook_core::ChartMetric::HeaviestWeight)
+        .map(|value| value.value)
+        .collect()
+}
+
 fn markers(store: &Database, set_id: &str) -> Vec<rook_core::RecordKind> {
     rook_core::RecordBook::build(&store.archive().expect("archive").workouts)
         .markers
@@ -1248,6 +1260,7 @@ fn records_follow_history_edits_deletions_merges_and_restores() {
     let later = logged(&mut store, &squat, &[(120.0, 5)]);
     let (typo_set, later_set) = (set_of(&store, &typo), set_of(&store, &later));
     assert_eq!(heaviest(&store, &squat).0, 1000.0);
+    assert_eq!(charted(&store, &squat), [100.0, 1000.0, 120.0]);
     assert_eq!(markers(&store, &typo_set).first(), Some(&HeaviestWeight));
     assert!(
         markers(&store, &later_set).is_empty(),
@@ -1259,6 +1272,7 @@ fn records_follow_history_edits_deletions_merges_and_restores() {
     edit.update_set(&typo_set, kg(100.0, 5)).expect("correct");
     store.save_history_edit(&edit).expect("save");
     assert_eq!(heaviest(&store, &squat), (120.0, Some(later_set.clone())));
+    assert_eq!(charted(&store, &squat), [100.0, 100.0, 120.0]);
     assert!(
         markers(&store, &typo_set).is_empty(),
         "100 kg ties the baseline"
@@ -1269,6 +1283,7 @@ fn records_follow_history_edits_deletions_merges_and_restores() {
     store.delete_workout(&later).expect("delete");
     let (value, holder) = heaviest(&store, &squat);
     assert_eq!(value, 100.0);
+    assert_eq!(charted(&store, &squat), [100.0, 100.0]);
     assert_ne!(
         holder,
         Some(typo_set.clone()),
@@ -1286,13 +1301,20 @@ fn records_follow_history_edits_deletions_merges_and_restores() {
         .merge_preview(std::slice::from_ref(&other), &squat)
         .expect("preview");
     store
-        .merge_exercises(&[other], &squat, &preview.fingerprint)
+        .merge_exercises(std::slice::from_ref(&other), &squat, &preview.fingerprint)
         .expect("merge");
     assert_eq!(heaviest(&store, &squat).0, 130.0);
+    assert_eq!(charted(&store, &squat), [100.0, 100.0, 130.0]);
+    assert!(
+        charted(&store, &other).is_empty(),
+        "the copy's history moved"
+    );
     assert_eq!(markers(&store, &copied_set), all);
 
-    // A restore on a replacement device gives the same records.
-    let book = rook_core::RecordBook::build(&store.archive().expect("archive").workouts);
+    // A restore on a replacement device gives the same records and histories.
+    let workouts = store.archive().expect("archive").workouts;
+    let book = rook_core::RecordBook::build(&workouts);
+    let histories = rook_core::exercise_histories(&workouts);
     let backup = store.export_backup(PASSPHRASE.into()).expect("backup");
     let restored = Database::create_restored(
         &directory.path().join("replacement.sqlite"),
@@ -1301,6 +1323,74 @@ fn records_follow_history_edits_deletions_merges_and_restores() {
         PASSPHRASE.into(),
     )
     .expect("restore on a replacement device");
-    let restored = rook_core::RecordBook::build(&restored.archive().expect("archive").workouts);
-    assert_eq!(restored, book);
+    let restored = restored.archive().expect("archive").workouts;
+    assert_eq!(rook_core::RecordBook::build(&restored), book);
+    assert_eq!(rook_core::exercise_histories(&restored), histories);
+}
+
+/// Writes the synthetic backup that the Debug `long-history` fixture restores
+/// (spec 006, SC-004): 1,000 workouts of five exercises and 20 sets. Run with
+/// `cargo test --release -p rook-db write_long_history -- --ignored`, and delete
+/// `target/long-history.rook.age` afterwards.
+#[test]
+#[ignore = "writes a local file for a manual timing check"]
+fn write_long_history_backup() {
+    use rook_core::{MeasureType, SetKind, Workout, WorkoutExercise, WorkoutSet, new_id};
+    const EXERCISES: [(&str, &str); 5] = [
+        ("rook:barbell-back-squat", "Barbell back squat"),
+        ("rook:barbell-bench-press", "Barbell bench press"),
+        ("rook:deadlift", "Deadlift"),
+        ("rook:romanian-deadlift", "Romanian deadlift"),
+        ("rook:barbell-row", "Barbell row"),
+    ];
+    const DAY: i64 = 86_400_000;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_millis() as i64;
+    let directory = TempDir::new().expect("temporary fixture directory");
+    let mut archive = database(&directory.path().join("seed.sqlite"))
+        .archive()
+        .expect("archive");
+    for day in 1..=1_000_i64 {
+        let start = now - day * DAY;
+        let mut workout = Workout::empty("Synthetic session", start).expect("workout");
+        workout.finished_ms = Some(start + 3_600_000);
+        workout.exercises = EXERCISES
+            .iter()
+            .map(|&(id, name)| WorkoutExercise {
+                id: new_id(),
+                template_id: new_id(),
+                exercise_id: id.into(),
+                name: name.into(),
+                rest_seconds: 90,
+                sets: (0..4)
+                    .map(|index| WorkoutSet {
+                        completed: true,
+                        weight_unit: Some(WeightUnit::Kg),
+                        ..WorkoutSet::new(
+                            100.0 + (day % 40) as f64 - (day / 20) as f64,
+                            5 + index,
+                            SetKind::Working,
+                        )
+                    })
+                    .collect(),
+                note: None,
+                measure: MeasureType::WeightReps,
+            })
+            .collect();
+        archive.workouts.push(workout);
+    }
+    archive.validate().expect("valid synthetic archive");
+    let phrase = "synthetic long history";
+    let encryptor = age::Encryptor::with_user_passphrase(SecretString::from(phrase.to_owned()));
+    let mut backup = Vec::new();
+    let mut writer = encryptor.wrap_output(&mut backup).expect("age writer");
+    writer
+        .write_all(&serde_json::to_vec(&archive).expect("serialize"))
+        .expect("encrypt");
+    writer.finish().expect("finish");
+    rook_db::decrypt_backup(&backup, phrase.into()).expect("readable backup");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/long-history.rook.age");
+    fs::write(path, backup).expect("write backup");
 }

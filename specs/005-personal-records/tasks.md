@@ -229,4 +229,4 @@ The plan suggests one PR covering all phases, since the Rust and Swift halves ar
 - [x] TV02 Update directly related documentation and the Unreleased section of `CHANGELOG.md`:
   - `docs/architecture.md`: the record book, derived and never stored;
   - `PRODUCT.md`: capabilities. (verified: CHANGELOG, PRODUCT.md, docs/architecture.md updated)
-- [ ] TV03 Update the release contract or issue checklists (R-19, #29) only as far as the evidence supports, and change issues only with authorization.
+- [x] TV03 Update the release contract or issue checklists (R-19, #29) only as far as the evidence supports, and change issues only with authorization. (verified: release contract unchanged (R-19 wording already fits); #29 acceptance criteria ticked with an evidence comment and closed as completed, and #97 ticked, authorized by the maintainer 2026-12-23)

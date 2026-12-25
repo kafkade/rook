@@ -385,4 +385,51 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(series.repsAtWeight.map(\.weightKg), [145])
         try engine.close()
     }
+
+    func testExerciseHistoriesWorkThroughTheBindings() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rook-histories-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            do { try FileManager.default.removeItem(at: directory) }
+            catch { XCTFail("Could not clean the synthetic test directory: \(error)") }
+        }
+        let engine = try RookEngine(
+            path: directory.appendingPathComponent("histories.sqlite").path,
+            key: Data(repeating: 17, count: 32)
+        )
+        let squat = "rook:barbell-back-squat"
+        for (name, value, unit) in [("Leg day", 140.0, WeightUnit.kg), ("Full body", 285.0, WeightUnit.lb)] {
+            let plan = ExerciseDraft(
+                id: nil, exerciseId: squat, name: "Barbell back squat",
+                sets: 3, reps: 5, weightKg: 100, restSeconds: 120, measure: .weightReps,
+                targetSeconds: nil, targetDistance: nil, distanceUnit: nil
+            )
+            let routine = try XCTUnwrap(engine.saveRoutine(id: nil, name: name, exercises: [plan]).routines.first { $0.name == name })
+            let sets = try XCTUnwrap(engine.startWorkout(routineId: routine.id).active?.exercises.first?.sets)
+            let patch = SetPatch(reps: 5, seconds: nil, load: .set(value: value, unit: unit), distance: nil)
+            _ = try engine.updateSet(setId: sets[0].id, patch: patch, completed: true)
+            _ = try engine.setSetKind(setId: sets[0].id, kind: .warmup)
+            _ = try engine.updateSet(setId: sets[1].id, patch: patch, completed: true)
+            _ = try engine.skipRest()
+            _ = try engine.finishWorkout()
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+
+        let snapshot = try engine.readSnapshot()
+        let history = try XCTUnwrap(snapshot.histories.first)
+        XCTAssertEqual(snapshot.histories.count, 1, "Two routines make one history")
+        XCTAssertEqual(history.exerciseId, squat)
+        XCTAssertEqual(history.metrics, [.estimatedOneRepMax, .heaviestWeight, .bestSetVolume, .sessionVolume])
+        let workouts = history.sessions.map { session in snapshot.history.first { $0.id == session.workoutId } }
+        XCTAssertEqual(workouts.map { $0?.routineName }, ["Leg day", "Full body"], "Oldest first")
+        XCTAssertEqual(history.sessions[0].values.map(\.value), [140 * (1 + 5.0 / 30), 140, 700, 700])
+        let converted = try XCTUnwrap(history.sessions[1].values.first { $0.metric == .heaviestWeight })
+        XCTAssertEqual(displayLoad(weightKg: converted.value, unit: .lb), 285, "lb reads back as entered")
+        XCTAssertEqual(
+            workouts[0]?.exercises.first?.sets.map(\.counts), [false, true, false],
+            "Neither a warm-up nor an incomplete set counts"
+        )
+        try engine.close()
+    }
 }

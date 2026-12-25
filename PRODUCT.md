@@ -65,7 +65,13 @@ must remain independent of later routine edits.
 - Personal records (heaviest weight, estimated 1RM, set and session volume,
   reps at a weight, and the bodyweight, time, and distance equivalents) are
   marked on the set that beats them, in the workout and History, and listed
-  per exercise in Progress. They're derived from history, never stored.
+  on the exercise's page. They're derived from history, never stored.
+- Progress lists every exercise with completed work. Each has a page with
+  charts (estimated 1RM, heaviest weight, best set volume, and session volume
+  for weight × reps; the matching metrics for other measures), its records,
+  and its workouts, combined across routines. Charts use the unit setting,
+  and sets read as entered. The page also opens from the exercise's name in a
+  finished workout.
 - No silent plaintext or new-key fallback on storage errors.
 - A native macOS review and planning app is planned for 1.0 (ADR 0013).
 - A bundled starter exercise library with search and muscle/equipment

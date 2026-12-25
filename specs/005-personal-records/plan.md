@@ -4,7 +4,7 @@
 
 **Input**: Feature specification from `specs/005-personal-records/spec.md` (accepted 2026-12-23; D1 = C, D2 = B, D3 = B, D4 = A, D5 = C with mockup A)
 
-**Status**: Accepted 2026-12-23; implementation authorized 2026-12-23.
+**Status**: Implemented 2026-12-23 (merged in #140). Accepted 2026-12-23; implementation authorized 2026-12-23. All local and hosted checks pass.
 
 ## Summary
 
@@ -153,6 +153,8 @@ Covering checks before review: `bash scripts/check-rust.sh`, `cargo test --relea
 | SC-005 | Covered by FR-008: the line appears on completion with no extra taps | Pass | FR-008 evidence |
 | SC-006 | Covered by FR-008 and FR-015 | Pass | FR-008 and FR-015 evidence |
 | Bindings | `EngineTests.swift`: `WorkoutSet.records`, `Snapshot.records`, and `estimatedOneRepMax` through the real bindings | Pass | `testRecordsWorkThroughTheBindings` (6 transport tests) and the UI test |
+
+Hosted CI: on PR #140, run [51503385998](https://github.com/kafkade/rook/actions/runs/51503385998) passed every job, with Apple validation in 32 minutes (see #130). The PR merged on 2026-12-24 (UTC) as `d26fcbb`, and the `main` run [51508044725](https://github.com/kafkade/rook/actions/runs/51508044725) passed. Issue #29's acceptance criteria were ticked with an evidence comment, and the issue was closed on 2026-12-23 with the maintainer's authorization.
 
 The new UI test identity goes into `REQUIRED_NATIVE_TESTS` in `scripts/ci-policy.py`. Before review, build SwiftUI changes with `-Xfrontend -warn-long-expression-type-checking=150`.
 

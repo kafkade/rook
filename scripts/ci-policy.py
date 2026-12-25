@@ -28,6 +28,7 @@ REQUIRED_NATIVE_TESTS = {
     "RookUITests/testExampleWorkoutPersistsAndFinishesIntoHistory()",
     "RookUITests/testWarmUpsAreAddedFromTheExerciseMenu()",
     "RookUITests/testRecordIsMarkedWhenSetAndListedInProgress()",
+    "RookUITests/testExerciseHistoryCombinesRoutinesAndDescribesItsCharts()",
     "RookUITests/testEmptyFirstRunHasNoFabricatedHistory()",
     "RookUITests/testInvalidRoutineShowsAnActionableErrorAboveTheEditor()",
     "RookUITests/testLibraryPickerSearchesAliasesAndLinksAnExercise()",

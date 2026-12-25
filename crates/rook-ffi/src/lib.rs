@@ -112,6 +112,18 @@ mirror_enum!(RecordKind {
     LongestTime,
     LongestDistance,
 });
+mirror_enum!(ChartMetric {
+    EstimatedOneRepMax,
+    HeaviestWeight,
+    BestSetVolume,
+    SessionVolume,
+    MostReps,
+    TotalReps,
+    HeaviestAddedLoad,
+    LongestTime,
+    LongestDistance,
+    TimeOfLongestDistance,
+});
 mirror_enum!(UnreachableReason {
     BelowBar,
     BeyondInventory,
@@ -419,6 +431,9 @@ pub struct WorkoutSet {
     pub note: Option<String>,
     /// Added by the warm-up generator (spec 004); always a warm-up.
     pub generated: bool,
+    /// Completed and not a warm-up, so it counts toward volume, records, and
+    /// charts (spec 006).
+    pub counts: bool,
     /// Record types this set set when performed (spec 005); empty for the
     /// first session of an exercise, warm-ups, incomplete sets, and edit drafts.
     pub records: Vec<RecordKind>,
@@ -594,6 +609,61 @@ impl From<core::SeriesRecords> for SeriesRecords {
             measure: value.measure.into(),
             records: value.records.into_iter().map(Into::into).collect(),
             reps_at_weight: value.reps_at_weight.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// One charted value (spec 006), canonical: kg, reps, seconds, or metres.
+#[derive(Clone, uniffi::Record)]
+pub struct ChartValue {
+    pub metric: ChartMetric,
+    pub value: f64,
+}
+
+/// A finished workout with counted sets of the exercise; it is in `Snapshot.history`.
+#[derive(Clone, uniffi::Record)]
+pub struct HistorySession {
+    pub workout_id: String,
+    pub started_ms: i64,
+    /// Metrics without a value are left out.
+    pub values: Vec<ChartValue>,
+}
+
+/// An exercise as performed with one measure, across every routine.
+#[derive(Clone, uniffi::Record)]
+pub struct ExerciseHistory {
+    pub exercise_id: String,
+    pub measure: MeasureType,
+    /// What this measure charts, in menu order; the first is the default.
+    pub metrics: Vec<ChartMetric>,
+    /// Oldest first; never empty.
+    pub sessions: Vec<HistorySession>,
+}
+
+impl From<core::HistorySession> for HistorySession {
+    fn from(value: core::HistorySession) -> Self {
+        Self {
+            workout_id: value.workout_id,
+            started_ms: value.started_ms,
+            values: value
+                .values
+                .into_iter()
+                .map(|value| ChartValue {
+                    metric: value.metric.into(),
+                    value: value.value,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<core::ExerciseHistory> for ExerciseHistory {
+    fn from(value: core::ExerciseHistory) -> Self {
+        Self {
+            exercise_id: value.exercise_id,
+            measure: value.measure.into(),
+            metrics: value.metrics.into_iter().map(Into::into).collect(),
+            sessions: value.sessions.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -858,6 +928,8 @@ pub struct Snapshot {
     pub warmups: WarmupScheme,
     /// Current records per exercise and performed measure (spec 005).
     pub records: Vec<SeriesRecords>,
+    /// Chart values per exercise and performed measure, over finished workouts (spec 006).
+    pub histories: Vec<ExerciseHistory>,
     pub exercises: Vec<Exercise>,
     /// Usage for exercises that routines or workouts reference.
     pub usage: Vec<ExerciseUsage>,
@@ -979,6 +1051,7 @@ impl Workout {
                                 effort: set.effort.map(Into::into),
                                 note: set.note.clone(),
                                 generated: set.generated,
+                                counts: set.counts_as_work(),
                                 records: markers
                                     .and_then(|markers| markers.get(&set.id))
                                     .map(|kinds| kinds.iter().copied().map(Into::into).collect())
@@ -1052,6 +1125,10 @@ fn snapshot(database: &Database) -> Result<Snapshot, RookError> {
         plates: archive.settings.plates.clone().into(),
         warmups: archive.settings.warmups.clone().into(),
         records: book.series.into_iter().map(Into::into).collect(),
+        histories: core::exercise_histories(&archive.workouts)
+            .into_iter()
+            .map(Into::into)
+            .collect(),
         exercises,
         usage,
         routines,
