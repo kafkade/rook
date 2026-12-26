@@ -6,16 +6,30 @@ final class RookUITests: XCTestCase {
     /// later tests took 5–9 s and about 1 s; on a never-used simulator the first tap
     /// timed out after 60 s querying SpringBoard. Done here, it is not charged to
     /// whichever test runs first alphabetically.
+    ///
+    /// One launch isn't enough: on a slow runner the next launch stalled for another
+    /// 60 s, inside the first test's allowance. So this repeats until a round takes
+    /// a normal time, and gives up after a few so the tests report what's wrong.
     override class func setUp() {
         super.setUp()
         MainActor.assumeIsolated {
-            let app = XCUIApplication()
-            app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
-            app.launchEnvironment["ROOK_TEST_ANIMATIONS"] = "off"
-            app.launch()
-            let history = app.tabBars.buttons["History"]
-            if history.appears(within: 60) { history.tap() }
-            app.terminate()
+            for round in 1...4 {
+                let started = Date()
+                let app = XCUIApplication()
+                app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
+                app.launchEnvironment["ROOK_TEST_ANIMATIONS"] = "off"
+                app.launch()
+                let history = app.tabBars.buttons["History"]
+                var responded = history.appears(within: 60)
+                if responded {
+                    history.tap()
+                    responded = app.staticTexts["Your story starts with a session"].appears(within: 60)
+                }
+                let seconds = Date().timeIntervalSince(started)
+                app.terminate()
+                print("Simulator warm-up \(round): \(String(format: "%.1f", seconds)) s")
+                if responded && seconds < 15 { break }
+            }
         }
     }
 
