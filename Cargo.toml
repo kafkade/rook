@@ -11,7 +11,7 @@ publish = false
 
 [workspace.dependencies]
 # Rehearsal only: this branch is never merged.
-kafkade-rehearsal = { git = "https://github.com/kafkade/kafkade-core", tag = "v0.0.1", version = "0.0.1" }
+kafkade-rehearsal = { git = "https://github.com/kafkade/kafkade-core", tag = "v0.0.2", version = "0.0.2" }
 rook-core = { path = "crates/rook-core" }
 rook-db = { path = "crates/rook-db" }
 serde = { version = "1", features = ["derive"] }
