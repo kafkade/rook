@@ -10,8 +10,8 @@ protections. This is not an independently audited implementation or a blanket
 `rook-db` uses bundled SQLCipher with vendored OpenSSL, through `rusqlite`.
 Opening requires a 32-byte raw key, verifies SQLCipher is present, and checks
 the existing schema before performing migrations. It never falls back to
-plaintext SQLite. Schema version 6 stores versioned model JSON, user
-exercises, and a local restore-operation receipt inside encrypted pages; these
+plaintext SQLite. Schema version 12 stores versioned model JSON, user
+exercises, the order and folders of routines, and a local restore-operation receipt inside encrypted pages; these
 are not separate plaintext workout JSON files. The bundled starter exercise
 library is compiled into the app and is never written to the database or
 backups; records reference its entries by stable `rook:` IDs. Versions 1–5
@@ -26,9 +26,11 @@ pauses, rest starts, and rest preferences; schema 9 marks finished workouts
 that may carry an edit date; schema 10 marks settings that may carry plate
 inventories and bar choices; schema 11 marks settings that may carry a
 warm-up scheme and sets that may be marked generated. None rewrites records.
-Portable archives are version 10; version 1–9 backups still restore and are
-converted on import,
-taking units from the backup's own settings and the standard plates. A version 5 or 6
+Schema 12 adds one encrypted row with the order and folders of routines,
+starting from the alphabetical order shown before; it changes no other record.
+Portable archives are version 11; version 1–10 backups still restore and are
+converted on import, taking units from the backup's own settings, the standard
+plates, and that starting order. A version 5 or 6
 archive with a loaded set but no entered unit is rejected rather than guessed.
 
 Values are stored canonically (kilograms, metres, seconds) alongside the
@@ -76,17 +78,19 @@ The decrypted UTF-8 JSON document has these top-level fields:
 
 | Field | Contents |
 | --- | --- |
-| `version` | Integer `7` (versions `1`–`6` are still accepted) |
+| `version` | Integer `11` (versions `1`–`10` are still accepted) |
 | `settings` | Units, effort scale, rest-alert, auto-start, Lock Screen rest and detail preferences, and remembered rest per exercise ID |
 | `exercises` | User exercises with stable UUIDs, measure type, equipment, muscle groups, and an archived flag |
 | `routines` | Routines whose entries reference user exercises or bundled `rook:` library IDs |
+| `layout` | Routine folders, with their names, and the order of routines in each folder and in none |
 | `workouts` | Active and completed workout snapshots, sets (with kind, optional effort, and notes), workout and exercise notes, pause intervals, rest start/deadline and trigger set, and timestamps |
 
 The complete record schema is defined by the serde models in
 `crates/rook-core/src/lib.rs`. Times are UTC milliseconds and weights are
 canonical kilograms. Unknown fields and unsupported versions are rejected.
 Archives are validated for record IDs, duplicates, counts, finite values,
-timestamps, exercise references, and at most one active workout. The device database key is never
+timestamps, exercise references, at most one active workout, and an arrangement
+that lists every routine exactly once. The device database key is never
 part of the archive. An age-compatible passphrase decryption tool can recover
 the JSON, but doing so creates plaintext outside rook's protections.
 

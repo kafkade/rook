@@ -4,7 +4,7 @@
 
 **Input**: Feature specification from `specs/007-routine-organization/spec.md` (accepted 2026-12-25; D1 = A, D2 = A, D3 = B, D4 = A)
 
-**Status**: Accepted 2026-12-25. Implementation is not authorized.
+**Status**: Accepted 2026-12-25. The first pull request (Rust, migration, archive, bindings) is authorized; the second is not.
 
 ## Summary
 
@@ -173,7 +173,7 @@ Covering checks before review are the four commands in [quickstart.md](quickstar
 | SC-004 | `rook-db`: editing, moving, and deleting either of a pair leaves the other equal; no shared identifiers | Pending | |
 | SC-005 | `OrganizeTests`: every source and destination offset of a 20-routine arrangement gives the expected command; UI: one drag into an empty folder | Pending | |
 | SC-006 | UI: menu, then Duplicate | Pending | |
-| SC-007 | Timed `rook-db` run with 100 routines, 10 folders, and 1,000 workouts: a move and snapshot in well under 1 second; the interface by the manual walk-through | Pending | |
+| SC-007 | Timed `rook-db` run with 100 routines, 10 folders, and 1,000 workouts: a move and snapshot in well under 1 second; the interface by the manual walk-through | Core passed; interface pending | 2026-12-25: a move plus the full engine snapshot took 40 ms median, 47 ms maximum over 20 moves (release build on a Mac, 5 exercises and 20 sets per workout; temporary test, removed) |
 | SC-008 | FR-019 evidence | Pending | |
 | Bindings | `EngineTests.swift`: every new method through the real bindings | Pending | |
 | Existing tests | Full UI suite, because routine order changes from alphabetical to creation order (R12) | Pending | |
@@ -182,7 +182,7 @@ New native test identities go into `REQUIRED_NATIVE_TESTS`. Before review, build
 
 Suggested delivery is two PRs:
 
-1. Rust core, migration, archive, bindings, and transport tests, plus the spec 006 closeout and `docs/ci.md` timings already in the working tree. The app keeps working: routines show in creation order, and nothing creates folders yet. A build from this PR already moves the store to schema 12.
+1. Rust core, migration, archive, bindings, and transport tests. The app keeps working: routines show in creation order, and nothing creates folders yet. A build from this PR already moves the store to schema 12.
 2. The Swift screens, fixture, UI and accessibility tests, and documentation (`docs/architecture.md`, `SECURITY.md`, `PRODUCT.md`, `PROJECT-BRIEF.md`, `DESIGN.md`, `README.md`, `CHANGELOG.md`).
 
 Changing `rook-db` makes a pull request run every interrupted-restore test. Label both PRs `full-ui`, because order and a main tab change. The release that includes this must note that older builds can't read its data or backups.
@@ -196,3 +196,4 @@ Changing `rook-db` makes a pull request run every interrupted-restore test. Labe
 | Date | Gate | Decision |
 | --- | --- | --- |
 | 2026-12-25 | Plan | Maintainer accepted plan 007 with all four additions: the ••• menu on Organize rows, drag handles on folder headings, the delete confirmation and Move to folder menu as drawn, and ADR 0016. Implementation is not yet authorized. |
+| 2026-12-25 | Implementation, first pull request | Maintainer authorized the tasks listed for the first pull request only (Rust core, migration, archive, bindings), stopping there for review. |

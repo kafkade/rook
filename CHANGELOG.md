@@ -115,6 +115,12 @@
 
 ### Changed
 
+- Routines keep a stored order instead of sorting by name. Existing routines
+  start in the alphabetical order you saw before, and new ones go last.
+  Your data updates the first time you open this version, and backups are now
+  archive version 11; older backups still restore. Earlier versions of rook
+  can't open the updated data or its backups, so make a backup before updating
+  if you might go back.
 - Progress no longer charts total reps for weight × reps exercises; session
   volume replaces it. Exercises with only warm-ups or incomplete sets aren't
   listed, and sets with no weight no longer chart as zero.

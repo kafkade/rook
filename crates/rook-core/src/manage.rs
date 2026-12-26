@@ -542,7 +542,7 @@ mod tests {
             exercises,
             note: None,
         };
-        let archive = Archive {
+        let mut archive = Archive {
             version: ARCHIVE_VERSION,
             settings: Settings::default(),
             exercises: vec![source.clone(), other.clone()],
@@ -583,7 +583,9 @@ mod tests {
                     )],
                 ),
             ],
+            layout: crate::RoutineLayout::default(),
         };
+        archive.layout = crate::RoutineLayout::starting(&archive.routines);
         archive.validate().expect("fixture");
         (archive, source, other)
     }

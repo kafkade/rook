@@ -346,6 +346,7 @@ mod tests {
                 exercises: vec![squat.clone(), bench.clone()],
                 routines: Vec::new(),
                 workouts: vec![later, edited, earlier],
+                layout: crate::RoutineLayout::default(),
             },
             squat,
             bench,
