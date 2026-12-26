@@ -357,6 +357,9 @@ def check_files():
     for name in result.stdout.decode().split("\0"):
         if not name:
             continue
+        # Rehearsal only: this branch is never merged.
+        if name == "apple/Rook.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved":
+            continue
         path = PurePosixPath(name)
         if (
             path.parts[0] in ("target", "node_modules")

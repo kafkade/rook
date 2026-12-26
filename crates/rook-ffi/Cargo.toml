@@ -18,6 +18,8 @@ path = "src/bin/uniffi-bindgen.rs"
 required-features = ["bindgen"]
 
 [dependencies]
+# Rehearsal only: this branch is never merged.
+kafkade-rehearsal = { workspace = true }
 rook-core.workspace = true
 rook-db.workspace = true
 uniffi.workspace = true

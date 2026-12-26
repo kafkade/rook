@@ -4,6 +4,10 @@ options:
     iOS: "17.0"
     macOS: "14.0"
 packages:
+  # Rehearsal only: this branch is never merged.
+  KafkadeKit:
+    url: https://github.com/kafkade/kafkade-core
+    exactVersion: 0.0.1
   RookKit:
     path: RookKit
 settings:
@@ -20,6 +24,8 @@ targets:
     platform: iOS
     sources: [Rook, Shared]
     dependencies:
+      - package: KafkadeKit
+        product: KafkadeRehearsal
       - package: RookKit
       - target: RookRestActivity
     settings:
@@ -71,6 +77,8 @@ targets:
     platform: macOS
     sources: [RookMac]
     dependencies:
+      - package: KafkadeKit
+        product: KafkadeRehearsal
       - package: RookKit
     settings:
       base:

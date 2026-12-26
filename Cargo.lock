@@ -948,6 +948,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "kafkade-rehearsal"
+version = "0.0.1"
+source = "git+https://github.com/kafkade/kafkade-core?tag=v0.0.1#022ae9db12f84b3afc6d1515c894150d84a55bfa"
+
+[[package]]
 name = "keccak"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1377,6 +1382,7 @@ dependencies = [
 name = "rook-ffi"
 version = "0.1.0"
 dependencies = [
+ "kafkade-rehearsal",
  "rook-core",
  "rook-db",
  "tempfile",

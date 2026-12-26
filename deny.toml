@@ -23,6 +23,11 @@ allow = [
 ]
 
 # UniFFI's existing, unmodified dependencies retain their file-level MPL license.
+# Rehearsal only: this branch is never merged.
+[[licenses.exceptions]]
+name = "kafkade-rehearsal"
+allow = ["AGPL-3.0-only"]
+
 [[licenses.exceptions]]
 name = "uniffi"
 allow = ["MPL-2.0"]
