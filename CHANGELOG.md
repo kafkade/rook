@@ -176,6 +176,8 @@
 
 ### Security
 
+- Update `rustix` to 1.1.6, which fixes a published security advisory
+  (RUSTSEC-2026-0486). Existing data and backups are unaffected.
 - Update bundled SQLCipher to 4.20.0 (SQLite 3.54.1), fixing a local
   database/WAL page-cache disclosure (CVE-2026-119375). Existing SQLCipher 4
   databases remain compatible.

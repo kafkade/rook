@@ -270,6 +270,14 @@ A local pass on a newer Xcode does not guarantee one on CI's pinned Xcode 26.6:
   History, and terminates, so suite setup absorbs that cost instead of the
   first test's allowance. On a never-used local simulator the test then passed
   in 27.4 s.
+  One launch wasn't always enough. On pull requests the first UI test is
+  `testCompletedWorkoutIsCorrectedFromHistory`, one of the longest. In run
+  [51910291289](https://github.com/kafkade/rook/actions/runs/51910291289) the
+  warm-up launch took 31 s, the test's own launch then stalled for 60 s, and the
+  test met every assertion in 122.955 s, over its 120 s allowance (it passed in
+  51–87 s on the three runs before). The warm-up now repeats, up to four times,
+  until a round takes under 15 s (about 4 s locally), and prints each time as
+  `Simulator warm-up`.
 - **Picker rows without search (#126).**
   `testEmptyWorkoutIsBuiltLiveSurvivesRelaunchAndSavesAsARoutine` picks the
   library's first two rows instead of searching, which
