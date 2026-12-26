@@ -9,6 +9,7 @@ mod library;
 mod live;
 mod manage;
 mod measure;
+mod organize;
 mod plates;
 mod progress;
 mod records;
@@ -18,6 +19,7 @@ pub use history::*;
 pub use library::*;
 pub use manage::*;
 pub use measure::*;
+pub use organize::*;
 pub use plates::*;
 pub use progress::*;
 pub use records::*;
@@ -28,7 +30,7 @@ pub const MAX_EXERCISES: usize = 50;
 pub const MAX_SETS: u32 = 100;
 pub const MAX_REST_SECONDS: u32 = 3_600;
 pub const KG_PER_POUND: f64 = 0.453_592_37;
-pub const ARCHIVE_VERSION: u32 = 10;
+pub const ARCHIVE_VERSION: u32 = 11;
 /// Rest for an exercise added mid-workout that was never performed before.
 pub const DEFAULT_REST_SECONDS: u32 = 90;
 pub const MAX_SET_NOTE_CHARS: usize = 500;
@@ -518,6 +520,10 @@ pub struct Archive {
     pub exercises: Vec<Exercise>,
     pub routines: Vec<Routine>,
     pub workouts: Vec<Workout>,
+    /// The order and folders of `routines` (ADR 0016). Without it, an archive
+    /// is valid only when it has no routines.
+    #[serde(default)]
+    pub layout: RoutineLayout,
 }
 
 pub fn new_id() -> String {
@@ -912,6 +918,7 @@ impl Archive {
                 known(&exercise.exercise_id)?;
             }
         }
+        self.layout.validate(&self.routines)?;
         let mut ids = HashSet::new();
         let mut active = 0;
         for workout in &self.workouts {
@@ -1121,7 +1128,9 @@ pub fn migrate_v1(old: v1::Archive) -> Result<Archive, ValidationError> {
                 note: None,
             })
             .collect(),
+        layout: RoutineLayout::default(),
     };
+    archive.layout = RoutineLayout::starting(&archive.routines);
     archive.sort_canonical();
     archive.validate()?;
     Ok(archive)
@@ -1579,6 +1588,7 @@ mod tests {
             version: ARCHIVE_VERSION,
             settings: Settings::default(),
             exercises: vec![exercise.clone()],
+            layout: RoutineLayout::starting(std::slice::from_ref(&routine)),
             routines: vec![routine],
             workouts: Vec::new(),
         };
@@ -1642,6 +1652,7 @@ mod tests {
             version: ARCHIVE_VERSION,
             settings: Settings::default(),
             exercises: Vec::new(),
+            layout: RoutineLayout::starting(std::slice::from_ref(&routine)),
             routines: vec![routine],
             workouts: Vec::new(),
         };

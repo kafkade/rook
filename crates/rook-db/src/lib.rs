@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -7,10 +8,11 @@ use age::secrecy::SecretString;
 use rook_core::{
     ARCHIVE_VERSION, Archive, Effort, Exercise, ExerciseDraft, ExerciseInput, HistoryEdit,
     MAX_EXERCISE_NOTE_CHARS, MAX_SET_NOTE_CHARS, MAX_SETS, MAX_WORKOUT_NOTE_CHARS, MergePreview,
-    PlateInventory, PreferencesPatch, Routine, SetKind, SetPatch, Settings, ValidationError,
-    WarmupScheme, WeightUnit, Workout, WorkoutSet, apply_patch, catalog, clean_note, copy_values,
-    create_user_exercise, edit_user_exercise, fill_entered_units, merge_exercises, merge_preview,
-    migrate_v1, reset_targets_for, set_user_exercise_archived, v1, validate_id,
+    PlateInventory, PreferencesPatch, Routine, RoutineLayout, SetKind, SetPatch, Settings,
+    ValidationError, WarmupScheme, WeightUnit, Workout, WorkoutSet, apply_patch, catalog,
+    clean_note, copy_values, create_user_exercise, edit_user_exercise, fill_entered_units,
+    merge_exercises, merge_preview, migrate_v1, reset_targets_for, set_user_exercise_archived, v1,
+    validate_id,
 };
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -19,7 +21,7 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 pub const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
-/// Schemas 4–8 add no tables. Schema 4 records may reference bundled `rook:`
+/// Schemas 4–11 add no tables. Schema 4 records may reference bundled `rook:`
 /// exercise IDs; schema 5 records may carry set kinds, effort, and notes;
 /// schema 6 records carry measures and entered units; schema 7 workouts may
 /// have no routine and an active workout may have no exercises; schema 8
@@ -27,14 +29,18 @@ pub const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
 /// schema 9 finished workouts may carry a history edit mark (ADR 0015);
 /// schema 10 settings may carry plate inventories and bar choices (spec 003);
 /// schema 11 settings may carry a warm-up scheme and sets a generated mark
-/// (spec 004). Older binaries refuse them as newer instead of failing validation.
-pub const SCHEMA_VERSION: u32 = 11;
+/// (spec 004). Schema 12 adds the `routine_layout` table, which holds the order
+/// and folders of routines as one document (ADR 0016). Older binaries refuse
+/// newer schemas instead of failing validation.
+pub const SCHEMA_VERSION: u32 = 12;
 const EXERCISE_CATALOG_SCHEMA: u32 = 3;
 const ENTERED_UNITS_SCHEMA: u32 = 6;
 const OPTIONAL_ROUTINES_SCHEMA: u32 = 7;
 const PAUSES_SCHEMA: u32 = 8;
 const EDIT_MARK_SCHEMA: u32 = 9;
 const PLATES_SCHEMA: u32 = 10;
+const WARMUPS_SCHEMA: u32 = 11;
+const ROUTINE_LAYOUT_SCHEMA: u32 = 12;
 
 /// Wall-clock milliseconds since the Unix epoch, negative for pre-epoch clocks.
 fn now_ms() -> i64 {
@@ -66,6 +72,9 @@ pub enum DataError {
     #[error("{0}")]
     Conflict(String),
 }
+
+const CREATE_ROUTINE_LAYOUT: &str =
+    "CREATE TABLE routine_layout (id INTEGER PRIMARY KEY CHECK(id = 1), body TEXT NOT NULL);";
 
 pub struct Database {
     connection: Connection,
@@ -154,6 +163,8 @@ impl Database {
                     id INTEGER PRIMARY KEY CHECK(id = 1), operation_id TEXT
                  );
                  INSERT INTO restore_metadata VALUES (1, NULL);
+                 {CREATE_ROUTINE_LAYOUT}
+                 INSERT INTO routine_layout VALUES (1, '{{\"folders\":[],\"unfiled\":[]}}');
                  PRAGMA user_version = {SCHEMA_VERSION};
                  COMMIT;"
             ))?,
@@ -206,7 +217,13 @@ impl Database {
             .connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if schema == PLATES_SCHEMA {
-            database.bump_schema(SCHEMA_VERSION, before_migration_commit.take())?;
+            database.bump_schema(WARMUPS_SCHEMA, before_migration_commit.take())?;
+        }
+        let schema: u32 = database
+            .connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if schema == WARMUPS_SCHEMA {
+            database.migrate_routine_layout(before_migration_commit.take())?;
         }
         database.restore_receipt()?;
         Ok(database)
@@ -256,8 +273,28 @@ impl Database {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        read_archive(&transaction)?;
+        read_archive_before_layout(&transaction)?;
         transaction.pragma_update(None, "user_version", version)?;
+        if let Some(before_commit) = before_commit {
+            before_commit();
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Schema 11 to 12: one transaction adds the arrangement, with routines in
+    /// the order shown before (ADR 0016). Every other row is unchanged.
+    fn migrate_routine_layout(
+        &mut self,
+        before_commit: Option<impl FnOnce()>,
+    ) -> Result<(), DataError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let archive = read_archive_before_layout(&transaction)?;
+        transaction.execute_batch(CREATE_ROUTINE_LAYOUT)?;
+        write_layout(&transaction, &archive.layout)?;
+        transaction.pragma_update(None, "user_version", ROUTINE_LAYOUT_SCHEMA)?;
         if let Some(before_commit) = before_commit {
             before_commit();
         }
@@ -276,20 +313,8 @@ impl Database {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let settings_json: String =
-            transaction.query_row("SELECT body FROM settings WHERE id = 1", [], |row| {
-                row.get(0)
-            })?;
-        let mut archive = Archive {
-            version: ARCHIVE_VERSION,
-            settings: serde_json::from_str(&settings_json)?,
-            exercises: read_bodies(&transaction, "SELECT body FROM exercises ORDER BY id")?,
-            routines: read_bodies(&transaction, "SELECT body FROM routines ORDER BY id")?,
-            workouts: read_bodies(
-                &transaction,
-                "SELECT body FROM workouts ORDER BY started_ms DESC, id",
-            )?,
-        };
+        let mut archive = read_records(&transaction)?;
+        archive.layout = RoutineLayout::starting(&archive.routines);
         fill_entered_units(&mut archive);
         archive.validate()?;
         write_records(&transaction, &archive)?;
@@ -321,29 +346,6 @@ impl Database {
 
     pub fn archive(&self) -> Result<Archive, DataError> {
         read_archive(&self.connection)
-    }
-
-    #[cfg(test)]
-    fn archive_unvalidated(&self) -> Archive {
-        let settings: String = self
-            .connection
-            .query_row("SELECT body FROM settings WHERE id = 1", [], |row| {
-                row.get(0)
-            })
-            .expect("settings");
-        Archive {
-            version: ARCHIVE_VERSION,
-            settings: serde_json::from_str(&settings).expect("settings json"),
-            exercises: read_bodies(&self.connection, "SELECT body FROM exercises ORDER BY id")
-                .expect("exercises"),
-            routines: read_bodies(&self.connection, "SELECT body FROM routines ORDER BY id")
-                .expect("routines"),
-            workouts: read_bodies(
-                &self.connection,
-                "SELECT body FROM workouts ORDER BY started_ms DESC, id",
-            )
-            .expect("workouts"),
-        }
     }
 
     /// Writes one user exercise after `change` derives it from the stored state
@@ -442,7 +444,11 @@ impl Database {
         name: String,
         exercises: Vec<ExerciseDraft>,
     ) -> Result<(), DataError> {
-        let state = self.archive()?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut state = read_archive(&transaction)?;
+        let is_new = id.is_none();
         if let Some(id) = &id {
             let previous = state
                 .routines
@@ -491,7 +497,6 @@ impl Database {
         }
         let (routine, created) =
             Routine::from_draft(id, name, exercises, &full_catalog, &state.settings)?;
-        let transaction = self.connection.transaction()?;
         for exercise in &created {
             transaction.execute(
                 "INSERT INTO exercises (id, body) VALUES (?1, ?2)",
@@ -503,19 +508,143 @@ impl Database {
              ON CONFLICT(id) DO UPDATE SET body = excluded.body",
             params![routine.id, serde_json::to_string(&routine)?],
         )?;
+        if is_new {
+            state.layout.append(&routine.id);
+            write_layout(&transaction, &state.layout)?;
+        }
         transaction.commit()?;
         Ok(())
     }
 
     pub fn delete_routine(&mut self, id: &str) -> Result<(), DataError> {
         validate_id(id)?;
-        let count = self
+        self.arrange(|state| {
+            state.layout.remove(id)?;
+            state.routines.retain(|routine| routine.id != id);
+            Ok(())
+        })
+    }
+
+    /// Copies a routine to directly below it and returns the copy's ID. The
+    /// copy may keep an archived exercise, which `save_routine` would refuse
+    /// as newly chosen (spec 007).
+    pub fn duplicate_routine(&mut self, id: &str) -> Result<String, DataError> {
+        self.arrange(|state| {
+            let copy = state
+                .routines
+                .iter()
+                .find(|routine| routine.id == id)
+                .ok_or_else(|| DataError::State("The routine no longer exists.".into()))?
+                .duplicate(&state.routines);
+            let copy_id = copy.id.clone();
+            state.layout.insert_after(id, &copy_id)?;
+            state.routines.push(copy);
+            Ok(copy_id)
+        })
+    }
+
+    /// Moves a routine to a folder, or to none. `to_index` counts positions
+    /// after the routine is taken out; without one it goes to the end.
+    pub fn move_routine(
+        &mut self,
+        id: &str,
+        folder_id: Option<&str>,
+        to_index: Option<usize>,
+    ) -> Result<(), DataError> {
+        self.arrange(|state| Ok(state.layout.move_routine(id, folder_id, to_index)?))
+    }
+
+    /// Adds a folder at the end, moves `routine_id` into it when given, and
+    /// returns the folder's ID.
+    pub fn create_routine_folder(
+        &mut self,
+        name: &str,
+        routine_id: Option<&str>,
+    ) -> Result<String, DataError> {
+        self.arrange(|state| Ok(state.layout.create_folder(name, routine_id)?))
+    }
+
+    pub fn rename_routine_folder(&mut self, id: &str, name: &str) -> Result<(), DataError> {
+        self.arrange(|state| Ok(state.layout.rename_folder(id, name)?))
+    }
+
+    pub fn move_routine_folder(&mut self, id: &str, to_index: usize) -> Result<(), DataError> {
+        self.arrange(|state| Ok(state.layout.move_folder(id, to_index)?))
+    }
+
+    /// Deletes a folder, and either its routines too or keeps them at the end
+    /// of No folder. Workouts are never changed (FR-006).
+    pub fn delete_routine_folder(
+        &mut self,
+        id: &str,
+        delete_routines: bool,
+    ) -> Result<(), DataError> {
+        self.delete_routine_folder_observed(id, delete_routines, |_| {})
+    }
+
+    fn delete_routine_folder_observed(
+        &mut self,
+        id: &str,
+        delete_routines: bool,
+        boundary: impl FnMut(bool),
+    ) -> Result<(), DataError> {
+        self.arrange_observed(
+            |state| {
+                let deleted = state.layout.delete_folder(id, delete_routines)?;
+                state
+                    .routines
+                    .retain(|routine| !deleted.contains(&routine.id));
+                Ok(())
+            },
+            boundary,
+        )
+    }
+
+    fn arrange<T>(
+        &mut self,
+        change: impl FnOnce(&mut Archive) -> Result<T, DataError>,
+    ) -> Result<T, DataError> {
+        self.arrange_observed(change, |_| {})
+    }
+
+    /// Runs one change to the arrangement in an immediate transaction. `change`
+    /// may also add or remove routines, whose rows follow; it must not edit
+    /// existing ones. A failed or empty change writes nothing (FR-014).
+    fn arrange_observed<T>(
+        &mut self,
+        change: impl FnOnce(&mut Archive) -> Result<T, DataError>,
+        mut boundary: impl FnMut(bool),
+    ) -> Result<T, DataError> {
+        let transaction = self
             .connection
-            .execute("DELETE FROM routines WHERE id = ?1", [id])?;
-        if count == 0 {
-            return Err(DataError::State("The routine no longer exists.".into()));
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut state = read_archive(&transaction)?;
+        let layout = state.layout.clone();
+        let mut removed: HashSet<String> = state
+            .routines
+            .iter()
+            .map(|routine| routine.id.clone())
+            .collect();
+        let result = change(&mut state)?;
+        state.layout.validate(&state.routines)?;
+        for routine in &state.routines {
+            if !removed.remove(&routine.id) {
+                transaction.execute(
+                    "INSERT INTO routines (id, body) VALUES (?1, ?2)",
+                    params![routine.id, serde_json::to_string(routine)?],
+                )?;
+            }
         }
-        Ok(())
+        for id in &removed {
+            transaction.execute("DELETE FROM routines WHERE id = ?1", [id])?;
+        }
+        if state.layout != layout {
+            write_layout(&transaction, &state.layout)?;
+        }
+        boundary(false);
+        transaction.commit()?;
+        boundary(true);
+        Ok(result)
     }
 
     pub fn start_workout(&mut self, routine_id: &str) -> Result<(), DataError> {
@@ -591,26 +720,28 @@ impl Database {
     }
 
     /// Saves a finished workout's performed work as a new routine and returns
-    /// its ID. Only the routine is written; the workout record is unchanged.
+    /// its ID. The workout record is unchanged.
     pub fn save_workout_as_routine(
         &mut self,
         workout_id: &str,
         name: &str,
     ) -> Result<String, DataError> {
         validate_id(workout_id)?;
-        let state = self.archive()?;
-        let workout = state
-            .workouts
-            .iter()
-            .find(|workout| workout.id == workout_id && workout.finished_ms.is_some())
-            .ok_or_else(|| DataError::State("The completed workout no longer exists.".into()))?;
-        let routine =
-            Routine::from_workout(workout, name, &catalog(&state.exercises)?, &state.settings)?;
-        self.connection.execute(
-            "INSERT INTO routines (id, body) VALUES (?1, ?2)",
-            params![routine.id, serde_json::to_string(&routine)?],
-        )?;
-        Ok(routine.id)
+        self.arrange(|state| {
+            let workout = state
+                .workouts
+                .iter()
+                .find(|workout| workout.id == workout_id && workout.finished_ms.is_some())
+                .ok_or_else(|| {
+                    DataError::State("The completed workout no longer exists.".into())
+                })?;
+            let routine =
+                Routine::from_workout(workout, name, &catalog(&state.exercises)?, &state.settings)?;
+            let id = routine.id.clone();
+            state.layout.append(&id);
+            state.routines.push(routine);
+            Ok(id)
+        })
     }
 
     fn active_in(state: &Archive) -> Result<Workout, DataError> {
@@ -1139,6 +1270,7 @@ impl Database {
         transaction.execute("DELETE FROM workouts", [])?;
         write_settings(&transaction, &archive.settings)?;
         write_records(&transaction, archive)?;
+        write_layout(&transaction, &archive.layout)?;
         transaction.execute(
             "UPDATE restore_metadata SET operation_id = ?1 WHERE id = 1",
             [receipt],
@@ -1151,11 +1283,32 @@ impl Database {
 }
 
 fn read_archive(connection: &Connection) -> Result<Archive, DataError> {
+    let mut archive = read_records(connection)?;
+    let layout: String =
+        connection.query_row("SELECT body FROM routine_layout WHERE id = 1", [], |row| {
+            row.get(0)
+        })?;
+    archive.layout = serde_json::from_str(&layout)?;
+    archive.validate()?;
+    Ok(archive)
+}
+
+/// Reads a store older than schema 12, which has no `routine_layout` table yet,
+/// with the starting arrangement.
+fn read_archive_before_layout(connection: &Connection) -> Result<Archive, DataError> {
+    let mut archive = read_records(connection)?;
+    archive.layout = RoutineLayout::starting(&archive.routines);
+    archive.validate()?;
+    Ok(archive)
+}
+
+/// Every stored record, unvalidated and with an empty arrangement.
+fn read_records(connection: &Connection) -> Result<Archive, DataError> {
     let settings_json: String =
         connection.query_row("SELECT body FROM settings WHERE id = 1", [], |row| {
             row.get(0)
         })?;
-    let archive = Archive {
+    Ok(Archive {
         version: ARCHIVE_VERSION,
         settings: serde_json::from_str(&settings_json)?,
         exercises: read_bodies(connection, "SELECT body FROM exercises ORDER BY id")?,
@@ -1164,9 +1317,8 @@ fn read_archive(connection: &Connection) -> Result<Archive, DataError> {
             connection,
             "SELECT body FROM workouts ORDER BY started_ms DESC, id",
         )?,
-    };
-    archive.validate()?;
-    Ok(archive)
+        layout: RoutineLayout::default(),
+    })
 }
 
 fn read_bodies<T: serde::de::DeserializeOwned>(
@@ -1188,6 +1340,15 @@ fn write_settings(transaction: &Transaction<'_>, settings: &Settings) -> Result<
     Ok(())
 }
 
+fn write_layout(transaction: &Transaction<'_>, layout: &RoutineLayout) -> Result<(), DataError> {
+    transaction.execute(
+        "INSERT INTO routine_layout (id, body) VALUES (1, ?1)
+         ON CONFLICT(id) DO UPDATE SET body = excluded.body",
+        [serde_json::to_string(layout)?],
+    )?;
+    Ok(())
+}
+
 fn write_workout(transaction: &Transaction<'_>, workout: &Workout) -> Result<(), DataError> {
     transaction.execute(
         "INSERT INTO workouts (id, started_ms, finished_ms, body) VALUES (?1, ?2, ?3, ?4)
@@ -1202,7 +1363,8 @@ fn write_workout(transaction: &Transaction<'_>, workout: &Workout) -> Result<(),
     Ok(())
 }
 
-/// Upserts every exercise, routine, and workout of a validated archive.
+/// Upserts every exercise, routine, and workout of a validated archive. The
+/// arrangement is separate, because migrations before schema 12 have no table for it.
 fn write_records(transaction: &Transaction<'_>, archive: &Archive) -> Result<(), DataError> {
     for exercise in &archive.exercises {
         transaction.execute(
@@ -1253,16 +1415,20 @@ pub fn parse_archive(plaintext: &[u8]) -> Result<Archive, DataError> {
         // without a routine, version 7 pauses, rest starts, and rest
         // preferences, version 8 history edit marks (ADR 0015), version 9
         // plate inventories (spec 003), and version 10 warm-up schemes and
-        // generated sets (spec 004); version 5–9 records read unchanged.
+        // generated sets (spec 004); version 5–10 records read unchanged.
+        // Version 11 adds the arrangement (ADR 0016); older ones get the
+        // starting one, so reading a backup twice gives equal archives.
         2..=4 => {
             let mut archive: Archive = serde_json::from_slice(plaintext).map_err(|_| invalid())?;
             archive.version = ARCHIVE_VERSION;
+            archive.layout = RoutineLayout::starting(&archive.routines);
             fill_entered_units(&mut archive);
             archive
         }
-        5..=9 => {
+        5..=10 => {
             let mut archive: Archive = serde_json::from_slice(plaintext).map_err(|_| invalid())?;
             archive.version = ARCHIVE_VERSION;
+            archive.layout = RoutineLayout::starting(&archive.routines);
             archive
         }
         ARCHIVE_VERSION => serde_json::from_slice(plaintext).map_err(|_| invalid())?,
@@ -1505,6 +1671,18 @@ mod recovery_tests {
         connection
             .pragma_update(None, "user_version", schema)
             .expect("legacy version");
+    }
+
+    /// Turns a current store into one that schemas 3–11 could have written.
+    fn fake_schema(store: &Database, schema: u32) {
+        store
+            .connection
+            .execute_batch("DROP TABLE routine_layout;")
+            .expect("no arrangement before schema 12");
+        store
+            .connection
+            .pragma_update(None, "user_version", schema)
+            .expect("older schema");
     }
 
     fn schema_version(connection: &Connection) -> u32 {
@@ -2001,10 +2179,7 @@ mod recovery_tests {
             !raw.contains("kind") && !raw.contains("note"),
             "defaults are not written"
         );
-        store
-            .connection
-            .pragma_update(None, "user_version", 4)
-            .expect("schema 4");
+        fake_schema(&store, 4);
         store.close().map_err(|(_, e)| e).expect("close");
         let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
         assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
@@ -2070,12 +2245,10 @@ mod recovery_tests {
                 [],
             )
             .expect("lb setting");
-        store
-            .connection
-            .pragma_update(None, "user_version", 5)
-            .expect("schema 5");
+        fake_schema(&store, 5);
         let expected = {
-            let mut archive = store.archive_unvalidated();
+            let mut archive = read_records(&store.connection).expect("records");
+            archive.layout = RoutineLayout::starting(&archive.routines);
             fill_entered_units(&mut archive);
             archive
         };
@@ -2409,10 +2582,7 @@ mod recovery_tests {
                 workouts.iter().map(ToString::to_string).collect()
             })
             .expect("bodies");
-        store
-            .connection
-            .pragma_update(None, "user_version", 6)
-            .expect("schema 6");
+        fake_schema(&store, 6);
         store.close().map_err(|(_, e)| e).expect("close");
         let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
         assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
@@ -2438,10 +2608,7 @@ mod recovery_tests {
         let path = directory.path().join("schema6-interrupted.sqlite");
         let store = fixture(&path, "Synthetic schema six");
         let expected = store.archive().expect("archive");
-        store
-            .connection
-            .pragma_update(None, "user_version", 6)
-            .expect("schema 6");
+        fake_schema(&store, 6);
         store.close().map_err(|(_, e)| e).expect("close");
         let result = std::panic::catch_unwind(|| {
             let _ = Database::open_with_mode(&path, KEY.to_vec(), false, || {
@@ -2477,10 +2644,7 @@ mod recovery_tests {
             store.store_workout(&legacy).expect("legacy rest");
             let expected = store.archive().expect("archive");
             assert!(expected.workouts[0].rest_end_ms.is_some());
-            store
-                .connection
-                .pragma_update(None, "user_version", old_schema)
-                .expect("old schema");
+            fake_schema(&store, old_schema);
             store.close().map_err(|(_, e)| e).expect("close");
             let mut upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
             assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
@@ -2561,10 +2725,7 @@ mod recovery_tests {
         let path = directory.path().join("schema3.sqlite");
         let store = fixture(&path, "Synthetic schema three");
         let expected = store.archive().expect("archive");
-        store
-            .connection
-            .pragma_update(None, "user_version", 3)
-            .expect("schema 3");
+        fake_schema(&store, 3);
         store.close().map_err(|(_, e)| e).expect("close");
         let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
         assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
@@ -2780,10 +2941,7 @@ mod recovery_tests {
                 workouts.iter().map(ToString::to_string).collect()
             })
             .expect("bodies");
-        store
-            .connection
-            .pragma_update(None, "user_version", PAUSES_SCHEMA)
-            .expect("schema 8");
+        fake_schema(&store, PAUSES_SCHEMA);
         store.close().map_err(|(_, e)| e).expect("close");
 
         // An interruption before the bump commits leaves schema 8.
@@ -2832,10 +2990,7 @@ mod recovery_tests {
             !settings.contains("plates"),
             "default inventories are not written"
         );
-        store
-            .connection
-            .pragma_update(None, "user_version", EDIT_MARK_SCHEMA)
-            .expect("schema 9");
+        fake_schema(&store, EDIT_MARK_SCHEMA);
         store.close().map_err(|(_, e)| e).expect("close");
 
         let interrupted = std::panic::catch_unwind(|| {
@@ -2890,10 +3045,7 @@ mod recovery_tests {
         );
         let json = serde_json::to_string(&expected).expect("json");
         assert!(!json.contains("generated"), "no generated sets, no field");
-        store
-            .connection
-            .pragma_update(None, "user_version", PLATES_SCHEMA)
-            .expect("schema 10");
+        fake_schema(&store, PLATES_SCHEMA);
         store.close().map_err(|(_, e)| e).expect("close");
 
         let interrupted = std::panic::catch_unwind(|| {
@@ -2904,7 +3056,6 @@ mod recovery_tests {
 
         let mut upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
         assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 11);
         assert_eq!(upgraded.archive().expect("archive"), expected);
 
         let mut json = serde_json::to_value(&expected).expect("json");
@@ -3011,6 +3162,272 @@ mod recovery_tests {
                 } else {
                     original
                 }
+            );
+        }
+    }
+
+    /// Named routines, created in the given order, with one finished workout.
+    fn named_routines(path: &Path, names: &[&str]) -> Database {
+        let (mut store, _) = finished_fixture(path, names[0]);
+        for name in &names[1..] {
+            store
+                .save_routine(
+                    None,
+                    (*name).into(),
+                    vec![library_draft(Some("rook:barbell-bench-press"), "Bench")],
+                )
+                .expect("routine");
+        }
+        store
+    }
+
+    /// `archive` with the order versions before the arrangement showed: by
+    /// lowercased name, ties by identifier.
+    fn alphabetical(mut archive: Archive) -> Archive {
+        let mut order: Vec<_> = archive
+            .routines
+            .iter()
+            .map(|routine| (routine.name.to_lowercase(), routine.id.clone()))
+            .collect();
+        order.sort();
+        archive.layout = RoutineLayout {
+            folders: Vec::new(),
+            unfiled: order.into_iter().map(|(_, id)| id).collect(),
+        };
+        archive
+    }
+
+    #[test]
+    fn schema_eleven_stores_open_in_the_order_shown_before() {
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("schema11.sqlite");
+        let store = named_routines(&path, &["b", "A", "C", "a", "a"]);
+        let created = store.archive().expect("archive");
+        let expected = alphabetical(created.clone());
+        assert_ne!(created, expected, "new routines go last");
+        fake_schema(&store, WARMUPS_SCHEMA);
+        store.close().map_err(|(_, e)| e).expect("close");
+
+        let interrupted = std::panic::catch_unwind(|| {
+            Database::open_with_mode(&path, KEY.to_vec(), false, || panic!("interrupted"))
+        });
+        assert!(interrupted.is_err());
+        assert_eq!(raw_schema(&path), WARMUPS_SCHEMA);
+        let original = Connection::open(&path).expect("raw reopen");
+        original
+            .pragma_update(None, "key", format!("x'{}'", "47".repeat(32)))
+            .expect("key");
+        let table = original.prepare("SELECT body FROM routine_layout");
+        assert!(
+            table.is_err_and(|error| error.to_string().contains("no such table")),
+            "the interrupted step left no table"
+        );
+        assert_eq!(
+            read_archive_before_layout(&original).expect("original"),
+            expected
+        );
+        drop(original);
+
+        let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
+        assert_eq!(schema_version(&upgraded.connection), ROUTINE_LAYOUT_SCHEMA);
+        assert_eq!(upgraded.archive().expect("archive"), expected);
+        upgraded.close().map_err(|(_, e)| e).expect("close");
+        let reopened = Database::open_existing(&path, KEY.to_vec()).expect("reopen");
+        assert_eq!(reopened.archive().expect("archive"), expected);
+    }
+
+    #[test]
+    fn every_older_schema_and_archive_gets_the_starting_order() {
+        let directory = TempDir::new().expect("fixture");
+        for schema in EXERCISE_CATALOG_SCHEMA..=WARMUPS_SCHEMA {
+            let path = directory.path().join(format!("schema{schema}.sqlite"));
+            let store = named_routines(&path, &["b", "A", "C"]);
+            let expected = alphabetical(store.archive().expect("archive"));
+            fake_schema(&store, schema);
+            store.close().map_err(|(_, e)| e).expect("close");
+            let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
+            assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
+            assert_eq!(
+                upgraded.archive().expect("archive"),
+                expected,
+                "schema {schema}"
+            );
+        }
+
+        let mut store = named_routines(&directory.path().join("now.sqlite"), &["b", "A", "C"]);
+        store.create_routine_folder("Folder", None).expect("folder");
+        let current = store.archive().expect("archive");
+        let expected = alphabetical(current.clone());
+        for version in 2..ARCHIVE_VERSION {
+            let mut json = serde_json::to_value(&current).expect("json");
+            json["version"] = version.into();
+            let ignored = serde_json::to_vec(&json).expect("with a layout");
+            json.as_object_mut().expect("archive").remove("layout");
+            let older = serde_json::to_vec(&json).expect("without one");
+            for bytes in [&older, &older, &ignored] {
+                assert_eq!(
+                    parse_archive(bytes).expect("older"),
+                    expected,
+                    "version {version}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn version_one_data_with_several_routines_gets_the_starting_order() {
+        let mut legacy = legacy_archive();
+        for name in ["b", "A"] {
+            let mut routine = legacy.routines[0].clone();
+            routine.id = new_id();
+            routine.name = name.into();
+            for plan in &mut routine.exercises {
+                plan.id = new_id();
+            }
+            legacy.routines.push(routine);
+        }
+        let bytes = serde_json::to_vec(&legacy).expect("v1");
+        let parsed = parse_archive(&bytes).expect("v1 parse");
+        assert_eq!(parsed.layout.unfiled.len(), 3);
+        assert_eq!(parsed, alphabetical(parsed.clone()));
+        assert_eq!(parsed, parse_archive(&bytes).expect("second parse"));
+        let directory = TempDir::new().expect("fixture");
+        for schema in [1, 2] {
+            let path = directory.path().join(format!("schema{schema}.sqlite"));
+            legacy_store(&path, schema, &legacy);
+            let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
+            assert_eq!(upgraded.archive().expect("archive"), parsed);
+        }
+    }
+
+    #[test]
+    fn archives_with_an_inconsistent_arrangement_are_refused_before_any_change() {
+        type Change = fn(&mut serde_json::Value);
+        let cases: [(&str, Change); 8] = [
+            ("no layout", |json| {
+                json.as_object_mut().expect("archive").remove("layout");
+            }),
+            ("missing routine", |json| {
+                json["layout"]["unfiled"] = serde_json::json!([]);
+            }),
+            ("repeated routine", |json| {
+                let id = json["layout"]["unfiled"][0].clone();
+                json["layout"]["folders"][0]["routines"] = serde_json::json!([id]);
+            }),
+            ("unknown routine", |json| {
+                json["layout"]["folders"][0]["routines"] = serde_json::json!([new_id()]);
+            }),
+            ("repeated folder ID", |json| {
+                json["layout"]["folders"][1]["id"] = json["layout"]["folders"][0]["id"].clone();
+            }),
+            ("repeated folder name", |json| {
+                json["layout"]["folders"][1]["name"] = "FIRST".into();
+            }),
+            ("blank folder name", |json| {
+                json["layout"]["folders"][1]["name"] = "".into();
+            }),
+            ("unknown field", |json| {
+                json["layout"]["extra"] = true.into();
+            }),
+        ];
+        let directory = TempDir::new().expect("fixture");
+        let mut store = named_routines(&directory.path().join("store.sqlite"), &["A"]);
+        store.create_routine_folder("First", None).expect("first");
+        store.create_routine_folder("Second", None).expect("second");
+        let before = store.archive().expect("archive");
+        for (rule, change) in cases {
+            let mut json = serde_json::to_value(&before).expect("json");
+            change(&mut json);
+            let encryptor =
+                age::Encryptor::with_user_passphrase(SecretString::from(PHRASE.to_owned()));
+            let mut backup = Vec::new();
+            let mut writer = encryptor.wrap_output(&mut backup).expect("age writer");
+            writer
+                .write_all(&serde_json::to_vec(&json).expect("bytes"))
+                .expect("write");
+            writer.finish().expect("finish");
+            let refused = store.restore_backup(backup, PHRASE.into(), true);
+            assert!(
+                matches!(refused, Err(DataError::Backup(message)) if message.contains("invalid")),
+                "{rule}"
+            );
+            assert_eq!(store.archive().expect("archive"), before, "{rule}");
+        }
+
+        let mut empty = serde_json::to_value(&before).expect("json");
+        empty["routines"] = serde_json::json!([]);
+        empty.as_object_mut().expect("archive").remove("layout");
+        let empty = parse_archive(&serde_json::to_vec(&empty).expect("bytes")).expect("empty");
+        assert_eq!(empty.layout, RoutineLayout::default());
+    }
+
+    #[test]
+    fn folder_deletion_worker() {
+        let Ok(root) = std::env::var("ROOK_DB_TEST_FOLDER_ROOT") else {
+            return;
+        };
+        let root = Path::new(&root);
+        let committed = std::env::var("ROOK_DB_TEST_COMMITTED").expect("boundary") == "true";
+        let folder = std::fs::read_to_string(root.join("folder")).expect("id");
+        let mut database =
+            Database::open_existing(&root.join("target.sqlite"), KEY.to_vec()).expect("open");
+        database
+            .delete_routine_folder_observed(&folder, true, |after_commit| {
+                if after_commit == committed {
+                    std::fs::write(root.join("boundary"), b"ready").expect("boundary");
+                    loop {
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                }
+            })
+            .expect("delete");
+    }
+
+    #[test]
+    fn process_termination_deletes_a_folder_and_its_routines_together_or_not_at_all() {
+        for committed in [false, true] {
+            let directory = TempDir::new().expect("fixture");
+            let path = directory.path().join("target.sqlite");
+            let mut store = named_routines(&path, &["A", "B", "C"]);
+            let ids = store.archive().expect("archive").layout.unfiled;
+            let folder = store
+                .create_routine_folder("Folder", Some(&ids[0]))
+                .expect("folder");
+            store
+                .move_routine(&ids[1], Some(&folder), None)
+                .expect("move");
+            let original = store.archive().expect("archive");
+            let mut expected = original.clone();
+            expected.routines.retain(|routine| routine.id == ids[2]);
+            expected.layout.folders.clear();
+            store.close().map_err(|(_, e)| e).expect("close");
+            std::fs::write(directory.path().join("folder"), &folder).expect("id");
+            let mut child = Command::new(std::env::current_exe().expect("test executable"))
+                .args([
+                    "--exact",
+                    "recovery_tests::folder_deletion_worker",
+                    "--nocapture",
+                ])
+                .env("ROOK_DB_TEST_FOLDER_ROOT", directory.path())
+                .env("ROOK_DB_TEST_COMMITTED", committed.to_string())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("worker");
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !directory.path().join("boundary").exists() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            child.kill().expect("terminate specific worker");
+            child.wait().expect("reap");
+            assert!(
+                directory.path().join("boundary").exists(),
+                "worker did not reach boundary"
+            );
+            let reopened = Database::open_existing(&path, KEY.to_vec()).expect("reopen");
+            assert_eq!(
+                reopened.archive().expect("archive"),
+                if committed { expected } else { original }
             );
         }
     }

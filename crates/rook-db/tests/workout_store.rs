@@ -1394,3 +1394,371 @@ fn write_long_history_backup() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/long-history.rook.age");
     fs::write(path, backup).expect("write backup");
 }
+
+fn plan(exercise_id: &str, name: &str) -> ExerciseDraft {
+    ExerciseDraft {
+        id: None,
+        exercise_id: Some(exercise_id.into()),
+        name: name.into(),
+        sets: 2,
+        reps: 5,
+        weight_kg: 60.0,
+        rest_seconds: 120,
+        measure: Some(rook_core::MeasureType::WeightReps),
+        target_seconds: None,
+        target_distance: None,
+        distance_unit: None,
+    }
+}
+
+/// Saves a new routine and returns its ID; new routines go last in No folder.
+fn save(store: &mut Database, name: &str) -> String {
+    store
+        .save_routine(
+            None,
+            name.into(),
+            vec![plan("rook:barbell-bench-press", "Barbell bench press")],
+        )
+        .expect("routine");
+    let archive = store.archive().expect("archive");
+    let id = archive.layout.unfiled.last().expect("listed").clone();
+    let saved = archive.routines.iter().find(|routine| routine.id == id);
+    assert_eq!(saved.expect("saved last").name, name);
+    id
+}
+
+fn layout(store: &Database) -> rook_core::RoutineLayout {
+    store.archive().expect("archive").layout
+}
+
+fn user_exercise(name: &str, measure: rook_core::MeasureType) -> rook_core::ExerciseInput {
+    rook_core::ExerciseInput {
+        name: name.into(),
+        measure,
+        equipment: None,
+        primary_muscles: Vec::new(),
+        secondary_muscles: Vec::new(),
+    }
+}
+
+#[test]
+fn an_order_survives_reopening_and_edits_to_routines_and_exercises() {
+    let directory = TempDir::new().expect("temporary fixture directory");
+    let path = directory.path().join("order.sqlite");
+    let mut store = database(&path);
+    let weight_reps = rook_core::MeasureType::WeightReps;
+    let press = store
+        .create_exercise(user_exercise("Synthetic press", weight_reps))
+        .expect("press");
+    let ids: Vec<_> = ["D", "C", "B", "A"]
+        .iter()
+        .map(|name| save(&mut store, name))
+        .collect();
+    assert_eq!(layout(&store).unfiled, ids, "creation order");
+    let folder = store
+        .create_routine_folder("Block", Some(&ids[2]))
+        .expect("folder");
+    store
+        .move_routine(&ids[3], Some(&folder), Some(0))
+        .expect("into the folder");
+    store.move_routine(&ids[1], None, Some(0)).expect("first");
+    let arranged = layout(&store);
+    assert_eq!(arranged.unfiled, [ids[1].clone(), ids[0].clone()]);
+    assert_eq!(
+        arranged.folders[0].routines,
+        [ids[3].clone(), ids[2].clone()]
+    );
+    store = reopen(store, &path);
+    assert_eq!(layout(&store), arranged);
+
+    store
+        .save_routine(
+            Some(ids[2].clone()),
+            "Zebra".into(),
+            vec![plan(&press, "Synthetic press")],
+        )
+        .expect("rename and edit");
+    assert_eq!(layout(&store), arranged);
+    store
+        .update_exercise(
+            &press,
+            user_exercise("Synthetic press", rook_core::MeasureType::Duration),
+        )
+        .expect("measure");
+    assert_eq!(layout(&store), arranged);
+    let target = store
+        .create_exercise(user_exercise(
+            "Synthetic hold",
+            rook_core::MeasureType::Duration,
+        ))
+        .expect("target");
+    let sources = [press];
+    let preview = store.merge_preview(&sources, &target).expect("preview");
+    store
+        .merge_exercises(&sources, &target, &preview.fingerprint)
+        .expect("merge");
+    assert_eq!(layout(&store), arranged);
+}
+
+#[test]
+fn deleting_a_folder_never_changes_a_workout_and_failures_change_nothing() {
+    let directory = TempDir::new().expect("temporary fixture directory");
+    let mut store = database(&directory.path().join("folders.sqlite"));
+    let ids: Vec<_> = ["A", "B", "C", "D"]
+        .iter()
+        .map(|name| save(&mut store, name))
+        .collect();
+    store.start_workout(&ids[0]).expect("start");
+    let set = first_set_id(&active(&store));
+    store.set_completed(&set, true).expect("complete");
+    store.finish_workout().expect("finish");
+    let finished = store.archive().expect("archive").workouts[0].id.clone();
+    store.start_workout(&ids[1]).expect("start another");
+    let workouts = store.archive().expect("archive").workouts;
+    let gone = store
+        .create_routine_folder("Deleted", Some(&ids[0]))
+        .expect("folder");
+    store
+        .move_routine(&ids[1], Some(&gone), None)
+        .expect("move");
+    let kept = store
+        .create_routine_folder("Kept", Some(&ids[2]))
+        .expect("folder");
+
+    let before = store.archive().expect("archive");
+    let unknown = rook_core::new_id();
+    type Attempt<'a> = Box<dyn Fn(&mut Database) -> bool + 'a>;
+    let attempts: Vec<(&str, Attempt)> = vec![
+        (
+            "repeated name",
+            Box::new(|store| store.create_routine_folder("kept", None).is_err()),
+        ),
+        (
+            "new folder with an unknown routine",
+            Box::new(|store| store.create_routine_folder("New", Some(&unknown)).is_err()),
+        ),
+        (
+            "rename to a taken name",
+            Box::new(|store| store.rename_routine_folder(&gone, " KEPT ").is_err()),
+        ),
+        (
+            "folder past the end",
+            Box::new(|store| store.move_routine_folder(&gone, 2).is_err()),
+        ),
+        (
+            "delete an unknown folder",
+            Box::new(|store| store.delete_routine_folder(&unknown, true).is_err()),
+        ),
+        (
+            "routine past the end",
+            Box::new(|store| store.move_routine(&ids[0], None, Some(2)).is_err()),
+        ),
+        (
+            "unknown target folder",
+            Box::new(|store| store.move_routine(&ids[0], Some(&unknown), None).is_err()),
+        ),
+        (
+            "duplicate an unknown routine",
+            Box::new(|store| store.duplicate_routine(&unknown).is_err()),
+        ),
+        (
+            "delete an unknown routine",
+            Box::new(|store| store.delete_routine(&unknown).is_err()),
+        ),
+    ];
+    for (name, fails) in &attempts {
+        assert!(fails(&mut store), "{name}");
+        assert_eq!(store.archive().expect("archive"), before, "{name}");
+    }
+
+    store.move_routine_folder(&kept, 0).expect("reorder");
+    store
+        .rename_routine_folder(&kept, "Renamed")
+        .expect("rename");
+    let first = layout(&store).folders[0].clone();
+    assert_eq!((first.id, first.name), (kept.clone(), "Renamed".into()));
+    store
+        .delete_routine_folder(&kept, false)
+        .expect("keep routines");
+    let after = store.archive().expect("archive");
+    assert_eq!(after.layout.unfiled, [ids[3].clone(), ids[2].clone()]);
+    assert_eq!(after.routines, before.routines);
+    assert_eq!(after.workouts, workouts);
+    store
+        .delete_routine_folder(&gone, true)
+        .expect("delete routines");
+    let after = store.archive().expect("archive");
+    assert!(after.layout.folders.is_empty());
+    let mut left: Vec<_> = after.routines.iter().map(|r| r.id.clone()).collect();
+    left.sort_by_key(|id| ids.iter().position(|item| item == id));
+    assert_eq!(left, ids[2..]);
+    assert_eq!(after.workouts, workouts);
+
+    let saved = store
+        .save_workout_as_routine(&finished, "Saved")
+        .expect("save as routine");
+    store.delete_routine(&ids[3]).expect("delete");
+    assert_eq!(layout(&store).unfiled, [ids[2].clone(), saved]);
+}
+
+/// 20 routines in four folders, one of them empty, and in none.
+fn arranged_store(path: &Path) -> Database {
+    let mut store = database(path);
+    let ids: Vec<_> = (0..20)
+        .map(|index| save(&mut store, &format!("Synthetic {index}")))
+        .collect();
+    for (name, routines) in [
+        ("Strength block", &ids[3..9]),
+        ("Travel", &ids[12..14]),
+        ("Deload", &ids[0..0]),
+        ("Hypertrophy", &ids[14..19]),
+    ] {
+        let folder = store.create_routine_folder(name, None).expect("folder");
+        for id in routines {
+            store
+                .move_routine(id, Some(&folder), Some(0))
+                .expect("move");
+        }
+    }
+    store
+}
+
+#[test]
+fn an_arrangement_survives_reopening_and_a_restore_on_a_replacement_device() {
+    let directory = TempDir::new().expect("temporary fixture directory");
+    let path = directory.path().join("arranged.sqlite");
+    let store = arranged_store(&path);
+    let expected = store.archive().expect("archive");
+    let sizes: Vec<_> = expected
+        .layout
+        .folders
+        .iter()
+        .map(|folder| folder.routines.len())
+        .collect();
+    assert_eq!(sizes, [6, 2, 0, 5]);
+    assert_eq!(expected.layout.unfiled.len(), 7);
+    let store = reopen(store, &path);
+    assert_eq!(store.archive().expect("archive"), expected);
+    let restored = Database::create_restored(
+        &directory.path().join("replacement.sqlite"),
+        vec![99; 32],
+        store.export_backup(PASSPHRASE.into()).expect("backup"),
+        PASSPHRASE.into(),
+    )
+    .expect("restore");
+    assert_eq!(restored.archive().expect("archive"), expected);
+}
+
+#[test]
+fn restoring_a_backup_without_an_arrangement_replaces_the_current_one() {
+    let directory = TempDir::new().expect("temporary fixture directory");
+    let mut source = database(&directory.path().join("source.sqlite"));
+    let [b, c, a] = ["b", "C", "A"].map(|name| save(&mut source, name));
+    let mut json = serde_json::to_value(source.archive().expect("archive")).expect("json");
+    json["version"] = 10.into();
+    json.as_object_mut().expect("archive").remove("layout");
+    let encryptor = age::Encryptor::with_user_passphrase(SecretString::from(PASSPHRASE.to_owned()));
+    let mut backup = Vec::new();
+    let mut writer = encryptor.wrap_output(&mut backup).expect("age writer");
+    writer
+        .write_all(&serde_json::to_vec(&json).expect("version 10"))
+        .expect("write");
+    writer.finish().expect("finish");
+
+    let mut store = arranged_store(&directory.path().join("arranged.sqlite"));
+    store
+        .restore_backup(backup.clone(), PASSPHRASE.into(), true)
+        .expect("restore");
+    let restored = store.archive().expect("archive");
+    assert!(restored.layout.folders.is_empty());
+    assert_eq!(restored.layout.unfiled, [a, b, c]);
+    let parsed = rook_db::decrypt_backup(&backup, PASSPHRASE.into()).expect("second parse");
+    assert_eq!(restored, parsed, "a retried restore recognizes its data");
+}
+
+#[test]
+fn a_duplicate_is_independent_and_shares_exercise_history() {
+    let directory = TempDir::new().expect("temporary fixture directory");
+    let mut store = database(&directory.path().join("duplicate.sqlite"));
+    let exercise = store
+        .create_exercise(user_exercise(
+            "Synthetic press",
+            rook_core::MeasureType::WeightReps,
+        ))
+        .expect("exercise");
+    store
+        .save_routine(
+            None,
+            "Upper A".into(),
+            vec![plan(&exercise, "Synthetic press")],
+        )
+        .expect("routine");
+    let original = layout(&store).unfiled[0].clone();
+    let other = save(&mut store, "Lower A");
+    let folder = store
+        .create_routine_folder("Block", Some(&original))
+        .expect("folder");
+    store
+        .move_routine(&other, Some(&folder), None)
+        .expect("move");
+    store.start_workout(&original).expect("start");
+    let set = first_set_id(&active(&store));
+    store
+        .update_set(&set, kg(82.5, 3), Some(true))
+        .expect("log");
+    store.finish_workout().expect("finish");
+    // Saving a routine refuses a newly chosen archived exercise; a copy keeps it.
+    store
+        .set_exercise_archived(&exercise, true)
+        .expect("archive");
+
+    let before = store.archive().expect("archive");
+    let copy = store.duplicate_routine(&original).expect("duplicate");
+    let after = store.archive().expect("archive");
+    assert_eq!(
+        after.layout.folders[0].routines,
+        [original.clone(), copy.clone(), other]
+    );
+    assert_eq!(after.workouts, before.workouts);
+    let find = |store: &Database, id: &str| {
+        let routines = store.archive().expect("archive").routines;
+        routines.into_iter().find(|routine| routine.id == id)
+    };
+    let source = find(&store, &original).expect("original");
+    let copied = find(&store, &copy).expect("copy");
+    assert_eq!(copied.name, "Upper A copy");
+    assert_eq!(copied.exercises[0].exercise_id, exercise);
+    assert_ne!(copied.exercises[0].id, source.exercises[0].id);
+
+    store.start_workout(&copy).expect("start the copy");
+    let started = active(&store);
+    let prefilled = &started.exercises[0].sets[0];
+    assert_eq!((prefilled.weight_kg, prefilled.reps), (82.5, 3));
+    store.discard_workout().expect("discard");
+
+    let edited = |routine: &rook_core::Routine| ExerciseDraft {
+        id: Some(routine.exercises[0].id.clone()),
+        reps: 12,
+        ..plan(&exercise, "Synthetic press")
+    };
+    store
+        .save_routine(Some(copy.clone()), "Changed".into(), vec![edited(&copied)])
+        .expect("edit the copy");
+    store.move_routine(&copy, None, None).expect("move");
+    assert_eq!(find(&store, &original), Some(source.clone()));
+    let changed = find(&store, &copy);
+    store
+        .save_routine(
+            Some(original.clone()),
+            "Upper B".into(),
+            vec![edited(&source)],
+        )
+        .expect("edit the original");
+    assert_eq!(find(&store, &copy), changed);
+    let second = store.duplicate_routine(&original).expect("second copy");
+    let kept = find(&store, &second);
+    store.delete_routine(&copy).expect("delete a copy");
+    assert!(find(&store, &original).is_some());
+    store.delete_routine(&original).expect("delete original");
+    assert_eq!(find(&store, &second), kept);
+}

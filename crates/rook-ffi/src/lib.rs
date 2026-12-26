@@ -406,7 +406,15 @@ pub struct ExercisePlan {
 pub struct Routine {
     pub id: String,
     pub name: String,
+    /// The folder in `Snapshot.folders`, or none.
+    pub folder_id: Option<String>,
     pub exercises: Vec<ExercisePlan>,
+}
+
+#[derive(uniffi::Record)]
+pub struct RoutineFolder {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(uniffi::Record)]
@@ -933,16 +941,20 @@ pub struct Snapshot {
     pub exercises: Vec<Exercise>,
     /// Usage for exercises that routines or workouts reference.
     pub usage: Vec<ExerciseUsage>,
+    /// Arranged: each folder's routines in turn, then those in no folder.
     pub routines: Vec<Routine>,
+    /// Routine folders in order, including empty ones.
+    pub folders: Vec<RoutineFolder>,
     pub history: Vec<Workout>,
     pub active: Option<Workout>,
 }
 
 impl Routine {
-    fn resolve(value: core::Routine, catalog: &[core::Exercise]) -> Self {
+    fn resolve(value: core::Routine, folder_id: Option<&str>, catalog: &[core::Exercise]) -> Self {
         Self {
             id: value.id,
             name: value.name,
+            folder_id: folder_id.map(str::to_owned),
             exercises: value
                 .exercises
                 .into_iter()
@@ -1093,14 +1105,30 @@ fn snapshot(database: &Database) -> Result<Snapshot, RookError> {
         }
     }
     let catalog = core::catalog(&archive.exercises).map_err(DataError::from)?;
-    // Archive validation guarantees every plan resolves to a catalog exercise.
-    let mut routines: Vec<Routine> = archive
+    let stored: HashMap<&str, &core::Routine> = archive
         .routines
         .iter()
-        .cloned()
-        .map(|routine| Routine::resolve(routine, &catalog))
+        .map(|routine| (routine.id.as_str(), routine))
         .collect();
-    routines.sort_by_key(|routine| routine.name.to_lowercase());
+    // Archive validation guarantees that the arrangement lists every routine
+    // once and that every plan resolves to a catalog exercise.
+    let routines = archive
+        .layout
+        .placements()
+        .filter_map(|(folder_id, id)| {
+            let routine = (*stored.get(id)?).clone();
+            Some(Routine::resolve(routine, folder_id, &catalog))
+        })
+        .collect();
+    let folders = archive
+        .layout
+        .folders
+        .iter()
+        .map(|folder| RoutineFolder {
+            id: folder.id.clone(),
+            name: folder.name.clone(),
+        })
+        .collect();
     let mut exercises: Vec<Exercise> = catalog
         .into_iter()
         .map(|exercise| Exercise::resolve(exercise, &archive))
@@ -1132,6 +1160,7 @@ fn snapshot(database: &Database) -> Result<Snapshot, RookError> {
         exercises,
         usage,
         routines,
+        folders,
         history,
         active,
     })
@@ -1455,6 +1484,69 @@ impl RookEngine {
     pub fn delete_routine(&self, id: String) -> Result<Snapshot, RookError> {
         self.with_database(|database| {
             database.delete_routine(&id)?;
+            snapshot(database)
+        })
+    }
+
+    /// Adds an independent copy directly after the original.
+    pub fn duplicate_routine(&self, id: String) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.duplicate_routine(&id)?;
+            snapshot(database)
+        })
+    }
+
+    /// Moves a routine to a folder or to none. `to_index` counts positions
+    /// after the routine is taken out; without one it goes to the end.
+    pub fn move_routine(
+        &self,
+        id: String,
+        folder_id: Option<String>,
+        to_index: Option<u32>,
+    ) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            let to_index = to_index.map(|index| index as usize);
+            database.move_routine(&id, folder_id.as_deref(), to_index)?;
+            snapshot(database)
+        })
+    }
+
+    /// Adds a folder at the end and moves `routine_id` into it when given.
+    pub fn create_routine_folder(
+        &self,
+        name: String,
+        routine_id: Option<String>,
+    ) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.create_routine_folder(&name, routine_id.as_deref())?;
+            snapshot(database)
+        })
+    }
+
+    pub fn rename_routine_folder(&self, id: String, name: String) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.rename_routine_folder(&id, &name)?;
+            snapshot(database)
+        })
+    }
+
+    /// Moves a folder with its routines so it ends at `to_index` (zero-based).
+    pub fn move_routine_folder(&self, id: String, to_index: u32) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.move_routine_folder(&id, to_index as usize)?;
+            snapshot(database)
+        })
+    }
+
+    /// Deletes a folder, and either its routines too or keeps them at the end
+    /// of No folder. Workouts are never changed.
+    pub fn delete_routine_folder(
+        &self,
+        id: String,
+        delete_routines: bool,
+    ) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.delete_routine_folder(&id, delete_routines)?;
             snapshot(database)
         })
     }
@@ -1976,6 +2068,37 @@ mod tests {
             target_distance: None,
             distance_unit: None,
         }
+    }
+
+    #[test]
+    fn routines_are_listed_in_arranged_order_with_their_folders() {
+        let directory = tempfile::tempdir().expect("directory");
+        let path = directory.path().join("synthetic.sqlite");
+        let engine =
+            RookEngine::new(path.to_string_lossy().into_owned(), vec![7; 32]).expect("engine");
+        let mut ids = Vec::new();
+        for name in ["C", "B", "A"] {
+            let bench = plan("rook:barbell-bench-press", "Bench", 1);
+            let snapshot = engine
+                .save_routine(None, name.into(), vec![bench])
+                .expect("routine");
+            ids.push(snapshot.routines.last().expect("last").id.clone());
+        }
+        engine
+            .create_routine_folder("Empty".into(), None)
+            .expect("empty folder");
+        let snapshot = engine
+            .create_routine_folder("Block".into(), Some(ids[2].clone()))
+            .expect("folder");
+        let names: Vec<_> = snapshot.folders.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["Empty", "Block"]);
+        let block = snapshot.folders[1].id.as_str();
+        let listed: Vec<_> = snapshot
+            .routines
+            .iter()
+            .map(|routine| (routine.name.as_str(), routine.folder_id.as_deref()))
+            .collect();
+        assert_eq!(listed, [("A", Some(block)), ("C", None), ("B", None)]);
     }
 
     #[test]

@@ -216,6 +216,21 @@ sets to list. Swift only formats: `ChartText` words the axis, points, list,
 and VoiceOver summary from one function. On 1,000 workouts of 20 sets,
 histories add about 1 ms to a snapshot whose archive read takes about 17 ms.
 
+The routine arrangement (spec 007, ADR 0016) lives in `rook-core`'s
+`organize` module: one `RoutineLayout` document holds the folders in order,
+each with its routine IDs in order, then the IDs of routines in no folder. List
+order is display order, and validation requires every routine exactly once, so
+each path that adds or removes a routine updates the document in the same
+transaction (`Database::arrange`). Routine edits and exercise merges never
+touch it. `Snapshot.routines` follows it, `Routine.folder_id` names the folder,
+and `Snapshot.folders` includes empty ones. The engine can move, group, and
+duplicate routines; the app doesn't show those controls yet. Schema 12 adds the
+single-row `routine_layout` table, and archive version 11 the top-level
+`layout`. Older stores and backups start with no folders and routines by
+lowercased name, then ID, the order shown before. Migration steps before
+schema 12 read records without the table, and each targets its own version
+constant rather than `SCHEMA_VERSION`, so a later step is never skipped.
+
 Schema 4 adds no tables: it marks stores whose routines and workouts may
 reference bundled `rook:` IDs, so older binaries refuse them as newer instead
 of failing validation. Archive version 3 does the same for backups; version 2

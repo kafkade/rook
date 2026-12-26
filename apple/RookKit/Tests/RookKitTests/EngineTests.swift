@@ -432,4 +432,58 @@ final class EngineTests: XCTestCase {
         )
         try engine.close()
     }
+
+    func testRoutineOrganizationWorksThroughTheBindings() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rook-organize-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let engine = try RookEngine(
+            path: directory.appendingPathComponent("organize.sqlite").path,
+            key: Data(repeating: 7, count: 32)
+        )
+        let plan = ExerciseDraft(
+            id: nil, exerciseId: "rook:barbell-back-squat", name: "Barbell back squat", sets: 3, reps: 5,
+            weightKg: 100, restSeconds: 120, measure: .weightReps, targetSeconds: nil, targetDistance: nil, distanceUnit: nil
+        )
+        for name in ["Upper A", "Lower A", "Full body"] {
+            _ = try engine.saveRoutine(id: nil, name: name, exercises: [plan])
+        }
+        let routines = try engine.readSnapshot().routines
+        XCTAssertEqual(routines.map(\.name), ["Upper A", "Lower A", "Full body"], "New routines go last")
+        let (upper, lower, full) = (routines[0].id, routines[1].id, routines[2].id)
+
+        var snapshot = try engine.moveRoutine(id: full, folderId: nil, toIndex: 0)
+        XCTAssertEqual(snapshot.routines.map(\.id), [full, upper, lower])
+        XCTAssertThrowsError(try engine.moveRoutine(id: full, folderId: nil, toIndex: 3))
+
+        snapshot = try engine.createRoutineFolder(name: " Strength ", routineId: upper)
+        let strength = try XCTUnwrap(snapshot.folders.first)
+        XCTAssertEqual(strength.name, "Strength")
+        snapshot = try engine.createRoutineFolder(name: "Travel", routineId: nil)
+        let travel = try XCTUnwrap(snapshot.folders.last)
+        XCTAssertThrowsError(try engine.createRoutineFolder(name: "strength", routineId: nil)) { error in
+            XCTAssertEqual(error.localizedDescription, "Another folder already has this name.")
+        }
+        snapshot = try engine.moveRoutine(id: lower, folderId: strength.id, toIndex: nil)
+        XCTAssertEqual(snapshot.routines.map(\.id), [upper, lower, full])
+        XCTAssertEqual(snapshot.routines.map(\.folderId), [strength.id, strength.id, nil])
+
+        snapshot = try engine.duplicateRoutine(id: upper)
+        XCTAssertEqual(snapshot.routines.map(\.name), ["Upper A", "Upper A copy", "Lower A", "Full body"])
+        XCTAssertEqual(snapshot.routines[1].folderId, strength.id)
+
+        snapshot = try engine.renameRoutineFolder(id: travel.id, name: "Holiday")
+        snapshot = try engine.moveRoutineFolder(id: travel.id, toIndex: 0)
+        XCTAssertEqual(snapshot.folders.map(\.name), ["Holiday", "Strength"])
+        XCTAssertThrowsError(try engine.moveRoutineFolder(id: travel.id, toIndex: 2))
+
+        _ = try engine.moveRoutine(id: lower, folderId: travel.id, toIndex: 0)
+        snapshot = try engine.deleteRoutineFolder(id: travel.id, deleteRoutines: false)
+        XCTAssertEqual(snapshot.routines.map(\.name), ["Upper A", "Upper A copy", "Full body", "Lower A"])
+        snapshot = try engine.deleteRoutineFolder(id: strength.id, deleteRoutines: true)
+        XCTAssertEqual(snapshot.routines.map(\.id), [full, lower])
+        XCTAssertTrue(snapshot.folders.isEmpty)
+        try engine.close()
+    }
 }
