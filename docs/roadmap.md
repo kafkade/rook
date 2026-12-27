@@ -2,10 +2,16 @@
 
 rook's roadmap is tracked as GitHub milestones. Each milestone has a tracking
 issue listing its issues in implementation order; each issue is a single
-PR-sized change. Stages and ordering rules are defined in
-[ADR 0003](adr/0003-release-stages-and-roadmap.md). This file is a summary;
-GitHub issues are the source of truth for status. Alpha scope and acceptance
-criteria, with stable requirement IDs, are in the
+PR-sized change. The current stage's tracking issue is the only open issue
+titled `Roadmap: …` (now [#97](https://github.com/kafkade/rook/issues/97)):
+it groups the remaining work by priority, holds the items as ordered
+sub-issues, and keeps a "First: session handoff" slot at the top for a
+`Session handoff:` issue left by the previous session. Later stages' tracking
+issues are titled `Stage plan: …`; when a stage closes, the next one's is
+renamed `Roadmap: …` and takes that format. Stages and ordering rules are
+defined in [ADR 0003](adr/0003-release-stages-and-roadmap.md). This file is a
+summary; GitHub issues are the source of truth for status. Alpha scope and
+acceptance criteria, with stable requirement IDs, are in the
 [Alpha release contract](release-alpha.md).
 
 ## Alpha: Daily driver
@@ -36,9 +42,10 @@ Personal daily use on the maintainer's iPhone with Kafkade signing.
 20. [#33](https://github.com/kafkade/rook/issues/33) Import Strong CSV
 21. [#34](https://github.com/kafkade/rook/issues/34) Import Hevy CSV
 22. [#35](https://github.com/kafkade/rook/issues/35) Backup reminders
-23. [#36](https://github.com/kafkade/rook/issues/36) Physical-device verification (T5) and Kafkade signing
-24. [#37](https://github.com/kafkade/rook/issues/37) Decide the permanent bundle identifier
-25. [#38](https://github.com/kafkade/rook/issues/38) Alpha daily-driver sign-off
+23. [#151](https://github.com/kafkade/rook/issues/151) Adopt kafkade-core's shared store and keys (Phase 1 pilot)
+24. [#36](https://github.com/kafkade/rook/issues/36) Physical-device verification (T5) and Kafkade signing
+25. [#37](https://github.com/kafkade/rook/issues/37) Decide the permanent bundle identifier
+26. [#38](https://github.com/kafkade/rook/issues/38) Alpha daily-driver sign-off
 
 ## Beta: Training depth
 
