@@ -1,5 +1,12 @@
 # Contributing to rook
 
+**Outside code isn't accepted for now.** rook is licensed under AGPL-3.0-only,
+and there isn't yet a rule for taking in code from others that can ship in the
+App Store
+([kafkade's licensing decision](https://github.com/kafkade/kafkade-core/blob/main/docs/licensing.md#what-it-costs)).
+Bug reports and feature ideas are welcome as issues. The rest of this guide is
+for the maintainer and for the time outside code is accepted.
+
 Keep the workout loop offline, native, and recoverable. Discuss changes to
 encryption, recovery, scope, architecture, and production identifiers before
 implementation. Be respectful and constructive.
@@ -62,8 +69,11 @@ use that channel instead of a public vulnerability issue.
 
 ## License and attribution
 
-Contributions are licensed under [MIT](LICENSE). Preserve applicable
-third-party license obligations; see [docs/dependencies.md](docs/dependencies.md).
+rook is licensed under [AGPL-3.0-only](LICENSE). Contributions, once accepted,
+are licensed the same way. The rook name, mark and icon are covered by the
+[names policy](TRADEMARKS.md). Preserve applicable third-party license
+obligations; see [docs/dependencies.md](docs/dependencies.md) and
+[THIRD_PARTY.md](THIRD_PARTY.md).
 
 If you fork or build on rook, a link to the original
 [kafkade/rook](https://github.com/kafkade/rook) project is appreciated. This is

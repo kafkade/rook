@@ -2,6 +2,12 @@
 
 Status: Accepted. Date: 2026-10-11.
 
+Amended 2026-12-26 by [ADR 0017](0017-adopt-shared-kafkade-vault-format.md),
+not yet built: when rook adopts kafkade-core's shared backup file, every
+restore goes into a new library beside the current one, with new keys. That
+replaces the in-place restore of an open store and the reuse of an existing
+key for a new generation. The rest of this ADR describes current code.
+
 ## Context
 
 The accepted [restore contract](../../specs/001-interrupted-encrypted-restore/spec.md)

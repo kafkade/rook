@@ -16,6 +16,11 @@ UI. Extensions should preserve the offline workout loop and data ownership.
 | `RookModel` | Main-actor presentation, pending edits, sequencing, lifecycle, error presentation, rest notifications and Live Activity |
 | SwiftUI views | Native presentation, accessible controls, Charts, and explicit user actions |
 
+Planned, not built: storage opening and keys move to kafkade-core's shared
+code, and backups to its shared backup file
+([ADR 0017](adr/0017-adopt-shared-kafkade-vault-format.md)). This document
+describes current code.
+
 Generated Swift comes from Rust metadata and `crates/rook-ffi/uniffi.toml`.
 The build script stages only static archives for app linking; the host dylib
 is used for generation, not loaded into the app.

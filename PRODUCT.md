@@ -15,7 +15,7 @@ device database key. Portable backups use age passphrase encryption.
 ## Users
 
 Initially a personal iPhone app, used between sets at the gym to record
-training quickly and review progress later. Source is public and MIT-licensed
+training quickly and review progress later. Source is public and AGPL-3.0-only
 at `kafkade/rook`. Signed app distribution and eventual App Store publication
 remain future milestones.
 

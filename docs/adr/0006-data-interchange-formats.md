@@ -2,6 +2,11 @@
 
 Status: Accepted. Date: 2026-12-03.
 
+Amended 2026-12-26 by [ADR 0017](0017-adopt-shared-kafkade-vault-format.md),
+not yet built: the encrypted backup becomes kafkade-core's shared backup file.
+The JSON archive stays rook's canonical format and becomes a file inside its
+tar archive. Backups in today's layout won't restore after that change.
+
 ## Context
 
 Data ownership is a product constraint. Switching from another tracker is

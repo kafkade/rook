@@ -18,8 +18,9 @@ policy for agents.
 - Target repository: public `kafkade/rook`, owned by a personal GitHub account.
 - Final local location: the `rook` working directory. The move from `next` is
   complete; project contents were preserved.
-- License: **MIT**, approved. Retaining copyright/license notices is sufficient.
-  Ask forks to link to the original project as a courtesy, not an added binding
+- License: **AGPL-3.0-only** since 2026-12-26, with the names policy in
+  `TRADEMARKS.md` (replacing the original MIT decision recorded in the stages
+  below). Ask forks to link to the original project as a courtesy, not an added binding
   license restriction. The license and dependency policy checks are now present;
   complete binary-distribution notices remain a release gate.
 - Merge policy: PRs, passing CI, squash merges, zero required outside
