@@ -8,6 +8,9 @@ use thiserror::Error;
 
 uniffi::setup_scaffolding!();
 
+// The binding proof for kafkade-core spec 002. Never merged.
+pub mod kafkade_proof;
+
 #[derive(Debug, Error, uniffi::Error)]
 pub enum RookError {
     #[error("{message}")]

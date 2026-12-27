@@ -1,0 +1,15 @@
+{
+  "originHash" : "4b0788210bb7b936482062c6660fd166dfb8dffa07cb99cd083fe9f9ad5f3704",
+  "pins" : [
+    {
+      "identity" : "kafkade-core",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/kafkade/kafkade-core",
+      "state" : {
+        "branch" : "proof/kafkadekit-types",
+        "revision" : "bd9551c8617650589f31b49ea15c53c66f38260d"
+      }
+    }
+  ],
+  "version" : 3
+}
