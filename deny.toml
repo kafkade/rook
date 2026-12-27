@@ -14,7 +14,10 @@ ignore = [
 
 [licenses]
 confidence-threshold = 0.93
+# AGPL-3.0-only is rook's own licence; every other licence here must allow
+# combining with it (kafkade-core docs/licensing.md).
 allow = [
+    "AGPL-3.0-only",
     "MIT",
     "Apache-2.0",
     "BSD-2-Clause",

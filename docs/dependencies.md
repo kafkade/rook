@@ -1,10 +1,13 @@
 # Dependency licensing
 
-rook's original source is [MIT](../LICENSE). Dependencies keep their own
-licenses; the project's license does not relicense them.
+rook's original source is [AGPL-3.0-only](../LICENSE) (MIT before 2026-12-26).
+Dependencies keep their own licenses; the project's license does not relicense
+them. Content that came from elsewhere is listed in
+[THIRD_PARTY.md](../THIRD_PARTY.md).
 
 `cargo deny check` evaluates the complete resolved Rust graph, including
-binding-generation tools, against explicit SPDX allowances. UniFFI's eight
+binding-generation tools, against explicit SPDX allowances, each of which must
+allow combining with AGPL-3.0. UniFFI's eight
 existing MPL-2.0 packages have named exceptions, not a general allowance for
 arbitrary new copyleft dependencies. Local path dependencies are allowed
 without publishable version constraints because this workspace is unpublished.
@@ -21,9 +24,13 @@ without publishable version constraints because this workspace is unpublished.
 
 The SQLCipher license was checked in the bundled source, rather than inferred
 from the MIT license of its Rust wrapper. The bundled OpenSSL license is
-Apache-2.0. These licenses permit combination with rook's MIT source, subject
-to each dependency's obligations. MPL-2.0 is file-level: do not relabel UniFFI
-source or modifications to MPL-covered files as MIT.
+Apache-2.0. These licenses permit combination with rook's AGPL-3.0-only source,
+subject to each dependency's obligations. Planned, not built: on Apple platforms
+SQLCipher moves to Apple's CommonCrypto and the app stops bundling OpenSSL
+([ADR 0017](adr/0017-adopt-shared-kafkade-vault-format.md)). MPL-2.0 is file-level: do not relabel UniFFI
+source or modifications to MPL-covered files as AGPL-3.0-only. UniFFI's MPL-2.0
+files carry no "Incompatible With Secondary Licenses" notice; check that again for
+any new or upgraded MPL-2.0 crate.
 
 No vendor source or compiled Rust/Swift libraries is included in the initial
 Git source inventory; Cargo fetches the pinned dependency versions.

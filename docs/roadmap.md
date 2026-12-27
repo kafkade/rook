@@ -15,29 +15,30 @@ Personal daily use on the maintainer's iPhone with Kafkade signing.
 [Milestone](https://github.com/kafkade/rook/milestone/1) · tracking issue [#97](https://github.com/kafkade/rook/issues/97)
 
 1. [#15](https://github.com/kafkade/rook/issues/15) Adopt the rook brand in the iPhone app
-2. [#16](https://github.com/kafkade/rook/issues/16) Exercise catalog domain model and schema migration
-3. [#17](https://github.com/kafkade/rook/issues/17) Bundled starter exercise library
-4. [#18](https://github.com/kafkade/rook/issues/18) Custom exercise management
-5. [#19](https://github.com/kafkade/rook/issues/19) Set kinds, RPE/RIR, and notes
-6. [#20](https://github.com/kafkade/rook/issues/20) Exercise measure types beyond weight × reps
-7. [#21](https://github.com/kafkade/rook/issues/21) Previous performance inline and autofill
-8. [#22](https://github.com/kafkade/rook/issues/22) Ad-hoc workouts and live workout editing
-9. [#23](https://github.com/kafkade/rook/issues/23) Rest timer v2: per-exercise defaults and auto-start
-10. [#24](https://github.com/kafkade/rook/issues/24) Rest timer Live Activity and Dynamic Island
-11. [#25](https://github.com/kafkade/rook/issues/25) Workout duration with pause and resume
-12. [#26](https://github.com/kafkade/rook/issues/26) Edit and delete completed workouts
-13. [#27](https://github.com/kafkade/rook/issues/27) Plate calculator with bar and plate inventory
-14. [#28](https://github.com/kafkade/rook/issues/28) Warm-up set generator
-15. [#29](https://github.com/kafkade/rook/issues/29) Estimated 1RM and personal records
-16. [#30](https://github.com/kafkade/rook/issues/30) Per-exercise history and progress charts
-17. [#31](https://github.com/kafkade/rook/issues/31) Routine organization: folders, reorder, duplicate
-18. [#32](https://github.com/kafkade/rook/issues/32) Documented JSON archive and Strong-compatible CSV export
-19. [#33](https://github.com/kafkade/rook/issues/33) Import Strong CSV
-20. [#34](https://github.com/kafkade/rook/issues/34) Import Hevy CSV
-21. [#35](https://github.com/kafkade/rook/issues/35) Backup reminders
-22. [#36](https://github.com/kafkade/rook/issues/36) Physical-device verification (T5) and Kafkade signing
-23. [#37](https://github.com/kafkade/rook/issues/37) Decide the permanent bundle identifier
-24. [#38](https://github.com/kafkade/rook/issues/38) Alpha daily-driver sign-off
+2. [#148](https://github.com/kafkade/rook/issues/148) Adopt the new rook mark in the app
+3. [#16](https://github.com/kafkade/rook/issues/16) Exercise catalog domain model and schema migration
+4. [#17](https://github.com/kafkade/rook/issues/17) Bundled starter exercise library
+5. [#18](https://github.com/kafkade/rook/issues/18) Custom exercise management
+6. [#19](https://github.com/kafkade/rook/issues/19) Set kinds, RPE/RIR, and notes
+7. [#20](https://github.com/kafkade/rook/issues/20) Exercise measure types beyond weight × reps
+8. [#21](https://github.com/kafkade/rook/issues/21) Previous performance inline and autofill
+9. [#22](https://github.com/kafkade/rook/issues/22) Ad-hoc workouts and live workout editing
+10. [#23](https://github.com/kafkade/rook/issues/23) Rest timer v2: per-exercise defaults and auto-start
+11. [#24](https://github.com/kafkade/rook/issues/24) Rest timer Live Activity and Dynamic Island
+12. [#25](https://github.com/kafkade/rook/issues/25) Workout duration with pause and resume
+13. [#26](https://github.com/kafkade/rook/issues/26) Edit and delete completed workouts
+14. [#27](https://github.com/kafkade/rook/issues/27) Plate calculator with bar and plate inventory
+15. [#28](https://github.com/kafkade/rook/issues/28) Warm-up set generator
+16. [#29](https://github.com/kafkade/rook/issues/29) Estimated 1RM and personal records
+17. [#30](https://github.com/kafkade/rook/issues/30) Per-exercise history and progress charts
+18. [#31](https://github.com/kafkade/rook/issues/31) Routine organization: folders, reorder, duplicate
+19. [#32](https://github.com/kafkade/rook/issues/32) Documented JSON archive and Strong-compatible CSV export
+20. [#33](https://github.com/kafkade/rook/issues/33) Import Strong CSV
+21. [#34](https://github.com/kafkade/rook/issues/34) Import Hevy CSV
+22. [#35](https://github.com/kafkade/rook/issues/35) Backup reminders
+23. [#36](https://github.com/kafkade/rook/issues/36) Physical-device verification (T5) and Kafkade signing
+24. [#37](https://github.com/kafkade/rook/issues/37) Decide the permanent bundle identifier
+25. [#38](https://github.com/kafkade/rook/issues/38) Alpha daily-driver sign-off
 
 ## Beta: Training depth
 
@@ -146,6 +147,7 @@ Recovery insights, optional end-to-end encrypted sync, web viewer, and sharing.
 | [0013](adr/0013-native-macos-app.md) | Native macOS review and planning app |
 | [0014](adr/0014-brand-blue-interaction-tint.md) | Brand-blue interaction tint |
 | [0015](adr/0015-edit-completed-workouts-by-validated-replacement.md) | Edit completed workouts by validated replacement |
+| [0017](adr/0017-adopt-shared-kafkade-vault-format.md) | Adopt the shared kafkade vault format |
 
 ## Deliberately excluded
 

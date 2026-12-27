@@ -71,11 +71,18 @@ choices that materially affect scope, architecture, security, or recovery.
   scope merely because the brand should accommodate them.
 - Approved storage: **SQLCipher**, with a random Keychain-protected key
   accessible when unlocked. Portable backups use **age passphrase encryption**.
+  On 2026-12-26 the maintainer approved adopting kafkade-core's shared vault
+  format (ADR 0017): Apple's CommonCrypto instead of OpenSSL, shared safe
+  opening (Phase 1), and the shared backup file with a fixed work factor
+  (Phase 2). Not built yet; today's backup layout is dropped, not imported.
 - The prototype starts empty with an optional example routine, supports kg/lb,
   and requires confirmation before replacing data during restore.
-- MIT licensing is approved; ask for an original-project link as a courtesy,
-  not a binding extra condition. Biometrics and production distribution remain
-  open.
+- rook is licensed AGPL-3.0-only with the names policy in `TRADEMARKS.md`
+  (ordered by the maintainer on 2026-12-26, following kafkade-core's licensing
+  decision); outside code isn't accepted yet, and dependencies must pass
+  `deny.toml`. Ask for an original-project link as a courtesy,
+  not a binding extra condition. An optional Face ID, Touch ID, or passcode
+  lock is planned (ADR 0017, #62); production distribution remains open.
 
 Local prototype implementation is authorized. The permanent bundle identifier
 is `com.kafkade.rook` (ADR 0012); do not change it, the signing team, or the

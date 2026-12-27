@@ -9,7 +9,7 @@
 - SQLCipher storage with Keychain-protected keys and age passphrase-encrypted
   portable backup/restore.
 - Route markers design with adaptive appearance and Dynamic Type layouts.
-- MIT licensing, contribution guidance, and reproducible local validation.
+- Contribution guidance and reproducible local validation.
 - PR workflows for Rust, binding/native tests, dependency policy,
   repository hygiene, and a fail-closed aggregate check.
 - Public source repository with verified private vulnerability reporting,
@@ -112,9 +112,22 @@
   workout behind the chart. The exercise's name in a finished workout opens
   the same page. Charts follow your kg/lb setting while sets read as you
   entered them, and VoiceOver reads a summary and each point.
+- Planned design (not built): rook will use the shared kafkade vault format
+  (ADR 0017). SQLCipher will use Apple's CommonCrypto instead of OpenSSL, and
+  backups will use the shared age backup file with a fixed work factor, still
+  restored beside the current library. Backups made before that change won't
+  restore. An optional Face ID, Touch ID, or passcode lock is planned.
 
 ### Changed
 
+- rook is now licensed under AGPL-3.0-only (2026-12-26), following
+  [kafkade's licensing decision](https://github.com/kafkade/kafkade-core/blob/main/docs/licensing.md)
+  of 2026-12-25: anyone who distributes a changed version must offer its source.
+  The rook name, mark and icon are covered by the new
+  [names policy](TRADEMARKS.md), and [THIRD_PARTY.md](THIRD_PARTY.md) lists
+  content that came from elsewhere. Source published before this change stays
+  available under MIT. Outside code isn't accepted for now
+  ([CONTRIBUTING](CONTRIBUTING.md)).
 - Routines keep a stored order instead of sorting by name. Existing routines
   start in the alphabetical order you saw before, and new ones go last.
   Your data updates the first time you open this version, and backups are now
@@ -153,6 +166,9 @@
 - The first workout from a routine you haven't done yet also takes each set's
   type (such as warm-up) from the session its starting values come from.
   After that, set types follow the routine's own last workout.
+- The app icon's upper, open ring is now a lighter tint of the mark's colour
+  in light, dark, and tinted appearances, so the bar, the lower ring, and the
+  dot lead.
 
 ### Fixed
 
