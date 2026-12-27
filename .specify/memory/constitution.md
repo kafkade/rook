@@ -54,7 +54,8 @@ policy in `AGENTS.md`.
 - Architecture Boundaries
 - Security and Data Boundaries
 - Implementation and Quality
-- Git, CI, and Release Policies
+- Git Policy
+- CI and Release Policies
 
 ## Governance
 
@@ -63,4 +64,4 @@ Change this file only when the list of principle sections or the product
 truth documents change, and bump its version: MINOR when a section is added
 or removed, PATCH for wording.
 
-**Version**: 1.1.0 | **Ratified**: 2026-12-10 | **Last Amended**: 2026-12-13
+**Version**: 1.2.0 | **Ratified**: 2026-12-10 | **Last Amended**: 2026-12-27
