@@ -5,6 +5,13 @@ service. Local database encryption and portable backup encryption are separate
 protections. This is not an independently audited implementation or a blanket
 "zero knowledge" guarantee.
 
+This document describes current behaviour. Planned, not built:
+[ADR 0017](docs/adr/0017-adopt-shared-kafkade-vault-format.md) moves rook to
+kafkade-core's shared vault format. SQLCipher will use Apple's CommonCrypto
+instead of OpenSSL, and backups will use the shared backup file with a fixed
+scrypt work factor. Backups in the format below won't restore after that
+change. An optional Face ID, Touch ID, or passcode lock is also planned.
+
 ## Local storage
 
 `rook-db` uses bundled SQLCipher with vendored OpenSSL, through `rusqlite`.

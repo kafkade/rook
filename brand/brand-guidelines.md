@@ -22,6 +22,10 @@ one, done. Begin again: we remain eternal rookies, always learning.
   tall as the two circles. It always comes first, on the left.
 - **The two rings** are identical: outer radius 156, 36 units wide. One marker, empty
   and filled.
+- **The tint.** Solid is now; a tint is what came before, what comes next, or the surface
+  underneath. Here it is what came before: the open ring, the earlier attempt, is the
+  glyph colour at 50 % opacity, so every appearance stays one ink. The bar, the lower
+  ring, and the dot stay solid.
 - **The dot** (radius 100) is the kafkade signature, set into the lower ring with a
   20-unit cut-out between them, as in toku and fond. The cut shows whatever is behind,
   so one geometry serves light, dark, and tinted; ember on blue is only 1.0 : 1, so
@@ -50,7 +54,8 @@ one, done. Begin again: we remain eternal rookies, always learning.
 | Night | `#1C1B1A` | Dark tile; wordmark on light backgrounds. |
 | Paper | `#FFFCF0` | Glyph on blue; light background; wordmark on dark. |
 
-Paper on blue is 6.4 : 1. Light blue on night is 8.8 : 1. Blue keeps the dot the one warm
+Paper on blue is 6.4 : 1. Light blue on night is 8.8 : 1. The earlier ring's tint is
+2.8 : 1 on blue, 3.2 : 1 on night, and 2.9 : 1 in the tinted appearance. Blue keeps the dot the one warm
 colour in the mark. rook's blue is Flexoki blue-600, the same hue as ldgr's navy
 (blue-800) but much lighter; its dark glyph is blue-200, lighter than ldgr's blue-300, so
 the two stay apart in dark mode too. Figures come from `tools/contrast.py`; every app's
@@ -91,15 +96,18 @@ iOS applies the mask:
 
 - `rook-appicon-{light,dark,tinted}-1024.svg` and `.png`: one 1024×1024 image per iOS 26
   appearance.
-- `layers/bar.svg`, `layers/rings.svg`, and `layers/dot.svg`: separate foreground
-  layers for Icon Composer (`.icon`), with blue `#205EA6` as the background fill. The
-  same layers serve every appearance. Let the system add the Liquid Glass highlights;
-  don't bake shadows or gradients into the layers.
+- `layers/ring-earlier.svg`, `layers/bar.svg`, `layers/ring-latest.svg`, and
+  `layers/dot.svg`: separate foreground layers for Icon Composer (`.icon`), with blue
+  `#205EA6` as the background fill. The earlier ring is drawn as an opaque tint
+  (`#90ADCB`); for the dark appearance, recolour it `#576D7A` and the other paper layers
+  `#92BFDB`. Let the system add the Liquid Glass highlights; don't bake shadows or
+  gradients into the layers.
 
 ## Clear space and minimum size
 
 - Keep at least one dot diameter clear around the icon and around any lockup.
-- The icon holds down to 16 px. Below 24 px in a lockup, drop "by kafkade".
+- The icon holds down to 16 px, where the earlier ring softens and the bar and dot lead.
+  Below 24 px in a lockup, drop "by kafkade".
 
 ## Don't
 
@@ -107,6 +115,7 @@ iOS applies the mask:
   ring and the dot, or close the gaps.
 - Fill the upper ring, take the dot out of its ring, close the cut-out, or add a third
   mark.
+- Draw the earlier ring at full strength, or tint the bar, the lower ring, or the dot.
 - Recolour the dot.
 - Put the light icon on a blue background (use the dark icon, as in the blue lockup).
   On night and other dark backgrounds, lockups use the blue icon.
@@ -146,8 +155,8 @@ for the banner) with any SVG renderer, for example
 
 ## Licensing
 
-- The rook name, mark, and wordmark identify kafkade's app. The repository's MIT licence
-  covers the code and does not grant trademark rights. Use the assets to refer to rook;
-  don't use them for other products or in ways that suggest endorsement.
+- The code is licensed AGPL-3.0-only. The rook name, mark, wordmark, lockups and app
+  icon aren't part of that licence; [`TRADEMARKS.md`](../TRADEMARKS.md) says how they
+  may be used.
 - The fonts in `fonts/` are distributed under the SIL Open Font License 1.1
   (`fonts/OFL-*.txt`).

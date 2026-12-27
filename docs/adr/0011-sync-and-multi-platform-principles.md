@@ -2,6 +2,11 @@
 
 Status: Accepted. Date: 2026-12-03.
 
+Amended 2026-12-26 by [ADR 0017](0017-adopt-shared-kafkade-vault-format.md):
+sync, its recovery code and device enrollment use kafkade-core's shared vault
+format. rook's sync comes after kafkade-core's Phase 3, in its own plan. These
+principles still apply.
+
 ## Context
 
 The 3.0 stage includes optional sync between the user's devices, a web app,

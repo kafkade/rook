@@ -14,13 +14,15 @@ import pathlib
 
 from kafkade_brand import App, C, TILE, build, circle_path
 
-C = {**C, "blue": "#205EA6", "blueLight": "#92BFDB"}
+C = {**C, "blue": "#205EA6", "blueLight": "#92BFDB",
+     "tint": "#90ADCB"}   # paper at TINT over blue, drawn opaque for the Icon Composer layer
 
 # Start-repeat geometry on the 1024 grid (see brand-guidelines.md, "The mark").
 SW = 96          # the bar: the family stroke
 DOT, INSET = 100, 20   # ember dot radius; cut-out ring between dot and its ring (as toku, fond)
 RING_W = 36            # both rings; the dot is set into the lower one
 R = DOT + INSET + RING_W                          # outer radius of both rings (156)
+TINT = 0.5             # the open ring, the earlier attempt: the glyph colour at half opacity
 GAP = 56         # between the rings, and between the bar and the rings (under 1 px at 16 px)
 CX = 512 + (R + GAP + SW + R) / 2 - R             # ring centres; glyph centred on its box
 BX = CX - R - GAP - SW / 2                        # bar centre line
@@ -30,15 +32,22 @@ BY0, BY1 = YT - R + SW / 2, YB + R - SW / 2       # bar cap centres, flush with 
 h = SW / 2
 BAR = (f"M{BX - h:.1f} {BY0:.1f} A{h} {h} 0 0 1 {BX + h:.1f} {BY0:.1f} V{BY1:.1f} "
        f"A{h} {h} 0 0 1 {BX - h:.1f} {BY1:.1f} Z")
-RING = " ".join(circle_path(CX, y, r) for y in (YT, YB) for r in (R, R - RING_W))  # even-odd
+
+
+def ring(y):
+    return " ".join(circle_path(CX, y, r) for r in (R, R - RING_W))   # even-odd
+
+
+EARLIER, LATEST = ring(YT), ring(YB)   # they never touch, so the tint needs no mask
+SIGN = (f'<path d="{EARLIER}" fill-rule="evenodd" opacity="{TINT}"/><path d="{BAR}"/>'
+        f'<path d="{LATEST}" fill-rule="evenodd"/>')
 DOT_PATH = circle_path(CX, YB, DOT)
 
 
 def glyph(ink, dot, ink_opacity=1.0, shadow=False):
     """One geometry for every appearance: the inset gap shows whatever is behind."""
     f = ' filter="url(#lift)"' if shadow else ""
-    return (f'<g{f}><g fill="{ink}" opacity="{ink_opacity}"><path d="{BAR}"/>'
-            f'<path d="{RING}" fill-rule="evenodd"/></g>'
+    return (f'<g{f}><g fill="{ink}" opacity="{ink_opacity}">{SIGN}</g>'
             f'<path d="{DOT_PATH}" fill="{dot}"/></g>')
 
 
@@ -53,13 +62,13 @@ CONSTRUCTION = f'''<svg viewBox="0 0 1024 1024" role="img" aria-label="Construct
         {glyph(C["blue"], C["ember"])}
         <g font-family="IBM Plex Mono" font-size="26" fill="{C["muted"]}">
           <text x="{BX - SW / 2:.0f}" y="{YT - R - 46:.0f}">bar 96 · gaps 56</text>
-          <text x="{CX + R:.0f}" y="{YB + R + 70:.0f}" text-anchor="end">rings 36 · inset 20 · dot r 100</text>
+          <text x="{CX + R:.0f}" y="{YB + R + 70:.0f}" text-anchor="end">rings 36 · inset 20 · dot r 100 · tint {TINT:.0%}</text>
         </g>
       </svg>'''
 
 RULES = "\n        ".join([
     "<li><b>The bar</b><span>One vertical bar of the family's 96-unit stroke with round caps, as tall as the two circles. It comes first: the start-repeat sign, begin again.</span></li>",
-    "<li><b>Two attempts</b><span>Two identical rings: the open one above is the earlier attempt; the one below holds the ember dot, the latest one, done. One marker, empty and filled.</span></li>",
+    "<li><b>Two attempts</b><span>Two identical rings: the open one above is the earlier attempt; the one below holds the ember dot, the latest one, done. Solid is now; the tint is what came before, so the earlier ring is the glyph colour at 50 %.</span></li>",
     "<li><b>The dot</b><span>The kafkade signature, set into the lower ring with a 20-unit cut-out between them, as in toku and fond. The cut shows whatever is behind, so the same shapes serve light, dark, and tinted.</span></li>",
 ])
 
@@ -80,11 +89,12 @@ build(App(
     ],
     layers={
         "bar.svg": f'<path d="{BAR}" fill="{C["paper"]}"/>',
-        "rings.svg": f'<path d="{RING}" fill-rule="evenodd" fill="{C["paper"]}"/>',
+        "ring-earlier.svg": f'<path d="{EARLIER}" fill-rule="evenodd" fill="{C["tint"]}"/>',
+        "ring-latest.svg": f'<path d="{LATEST}" fill-rule="evenodd" fill="{C["paper"]}"/>',
         "dot.svg": f'<path d="{DOT_PATH}" fill="{C["ember"]}"/>',
     },
     tinted_body=(
-        f'<g style="fill:var(--tfg,#D6D4CC)" opacity=".82"><path d="{BAR}"/><path d="{RING}" fill-rule="evenodd"/></g>'
+        f'<g style="fill:var(--tfg,#D6D4CC)" opacity=".82">{SIGN}</g>'
         f'<path d="{DOT_PATH}" style="fill:var(--tfg,#D6D4CC);filter:brightness(1.12)"/>'),
     swatches=[
         ("Blue", C["blue"], "Light tile. rook's own colour", "paper"),
@@ -99,15 +109,15 @@ build(App(
     tagline="Your training record. Always learning. Always yours.",
     ascender="k",
     descender="rok",
-    hero="Your training record, always learning. The mark is the start-repeat sign from music notation: a bar, then two attempts, the earlier one open and the latest one done. Begin again; we remain eternal rookies.",
-    hero_alt="rook app icon: a paper bar, then an open paper ring above an ember dot, on a blue tile",
+    hero="Your training record, always learning. The mark is the start-repeat sign from music notation: a bar, then two attempts, the earlier one open and fading, the latest one done. Begin again; we remain eternal rookies.",
+    hero_alt="rook app icon: a paper bar, then a faded open ring above a paper ring holding an ember dot, on a blue tile",
     hero_shadow="rgba(10,30,54,.3)",
     clear_gradient=("#4385BE", "#AF3029", "#1A4F8C"),
     appear_lead="One mark, four renderings. Light is the default. Dark turns the glyph light blue and the dot bright ember; the geometry never changes. Tinted is drawn by the system from luminance, so the dot stays the brightest element; pick a tint to see it. Clear sits on the wallpaper as glass.",
     light_caption="blue tile · paper glyph",
     dark_caption="night tile · light-blue glyph",
-    sizes_lead="A bar, two rings, and a dot, with 56-unit gaps, so nothing merges as the icon shrinks. Sizes in points, from App Store down to the menu bar.",
+    sizes_lead="A bar, two rings, and a dot, with 56-unit gaps, so nothing merges as the icon shrinks. At 16 px the earlier ring softens and the bar and dot lead. Sizes in points, from App Store down to the menu bar.",
     construction=CONSTRUCTION,
     rules=RULES,
-    palette_lead="Taken from kafkade's Flexoki colours. Blue (Flexoki blue-600) belongs to rook, signal yellow to brega, deep teal to toku, deep olive to fond, navy (blue-800) to ldgr, and ember to kafkade; everything else stays neutral. Paper on blue reads at 6.4 : 1; ember on blue is only 1.0 : 1, which is why the dot is held inside a paper ring. The dark glyph is blue-200, lighter than ldgr's, so the two stay apart in dark mode.",
+    palette_lead="Taken from kafkade's Flexoki colours. Blue (Flexoki blue-600) belongs to rook, signal yellow to brega, deep teal to toku, deep olive to fond, navy (blue-800) to ldgr, and ember to kafkade; everything else stays neutral. Paper on blue reads at 6.4 : 1; ember on blue is only 1.0 : 1, which is why the dot is held inside a paper ring. The earlier ring's tint reads at 2.8 : 1 on blue and 3.2 : 1 on night. The dark glyph is blue-200, lighter than ldgr's, so the two stay apart in dark mode.",
 ))

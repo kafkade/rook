@@ -3,7 +3,7 @@
 
 A local-first iPhone training journal. Always learning. Always your record.
 
-This is a native, encrypted **prototype** with public MIT-licensed source at
+This is a native, encrypted **prototype** with public AGPL-3.0-only source at
 [kafkade/rook](https://github.com/kafkade/rook), not a distributed signed app or
 security-audited product. rook is the working name; App Store reservation,
 trademark clearance, and production signing remain undecided.
@@ -182,8 +182,15 @@ is merged, and a final scoped plan reports no drift. Admin bypass is emergency-o
 ## Contributing and license
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md), [docs/architecture.md](docs/architecture.md),
-and [docs/dependencies.md](docs/dependencies.md). rook's original source is
-licensed under [MIT](LICENSE); dependencies retain their own obligations.
+and [docs/dependencies.md](docs/dependencies.md). Issues and ideas are welcome;
+outside code isn't accepted until there's a rule for it
+([kafkade's licensing decision](https://github.com/kafkade/kafkade-core/blob/main/docs/licensing.md#what-it-costs)).
+
+rook is licensed under [AGPL-3.0-only](LICENSE): anyone who distributes a changed
+version must offer its source. The rook name, mark and icon aren't part of the
+licence; see the [names policy](TRADEMARKS.md). Source published before the change
+on 2026-12-26 stays available under MIT. Dependencies retain their own obligations,
+and [THIRD_PARTY.md](THIRD_PARTY.md) lists content that came from elsewhere.
 
 A link to the original project is appreciated when you build on rook, but is
 not an extra license condition. No signed app binary is distributed by this

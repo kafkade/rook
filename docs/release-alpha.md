@@ -49,13 +49,20 @@ The prototype rows (R-01 to R-04) restate behavior already shipped in the
 encrypted slice (`PRODUCT.md`, `PROJECT-BRIEF.md`); the rest restate each
 Alpha issue's acceptance criteria.
 
+Amended 2026-12-26 by
+[ADR 0017](adr/0017-adopt-shared-kafkade-vault-format.md): N-02 moves to
+kafkade-core's shared storage and keys in its Phase 1, and R-04 to its shared
+backup file in Phase 2. After that, backups in today's layout, and the older
+archive versions inside them (R-06), no longer restore. Until kafkade-core's
+Phase 4, daily use holds only data you can afford to lose.
+
 | ID | Requirement | Acceptance criteria | Source |
 | --- | --- | --- | --- |
 | R-01 | Routines (J1) | Create and edit routines; the first run is empty with an optional example routine; routine edits never alter historical workouts. | `PRODUCT.md` |
 | R-02 | Workout logging (J2) | Log sets, reps, and weight in kg or lb; an active workout resumes after termination; rest deadlines persist across suspension and relaunch. | `PRODUCT.md` |
 | R-03 | History and basic Progress (J3) | Completed workouts are kept as historical snapshots; a separate basic Progress view shows trends. | `PRODUCT.md` |
 | R-04 | Encrypted backup and restore (J4) | age passphrase backups; restore requires explicit confirmation; interrupted restore meets [spec 001](../specs/001-interrupted-encrypted-restore/spec.md). | `PRODUCT.md`, spec 001 |
-| R-05 | rook brand in the app | App icon renders in light, dark, and tinted modes; display name and copy use lowercase `rook`; icon generation is reproducible from `brand/`. | [#15](https://github.com/kafkade/rook/issues/15) |
+| R-05 | rook brand in the app | App icon renders in light, dark, and tinted modes; display name and copy use lowercase `rook`; icon generation is reproducible from `brand/`. | [#15](https://github.com/kafkade/rook/issues/15), [#148](https://github.com/kafkade/rook/issues/148) |
 | R-06 | Exercise catalog and migration (J1) | Existing routines and workouts migrate without data loss (fixture tests); an interrupted migration leaves a readable original; archive v2 round-trips and v1 archives still restore; bindings are regenerated and checked from Swift. | [#16](https://github.com/kafkade/rook/issues/16), ADR 0004, ADR 0006 |
 | R-07 | Bundled starter library (J1) | Loads offline from the app bundle; search matches names and aliases and filters by muscle and equipment; catalog IDs are stable and a test fails on removal. | [#17](https://github.com/kafkade/rook/issues/17), ADR 0004 |
 | R-08 | Custom exercises (J1) | Create, edit, and archive from the picker; merge moves history to the target and is previewed; archived exercises remain visible in history. | [#18](https://github.com/kafkade/rook/issues/18), ADR 0004 |
@@ -110,3 +117,7 @@ and ADR 0003:
    Kafkade signing.
 3. A backup restore has been rehearsed.
 4. Known limitations are documented.
+5. rook runs on kafkade-core's shared code from a kafkade-core release: storage and keys
+   (its Phase 1) and the backup file (its Phase 2). Decided by the maintainer on 2026-12-26:
+   the sign-off waits until that shared code is ready to adopt
+   ([ADR 0017](adr/0017-adopt-shared-kafkade-vault-format.md)).

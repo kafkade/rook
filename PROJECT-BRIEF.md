@@ -125,15 +125,31 @@ On 2026-12-06 the maintainer approved these measure-type choices (#20):
 - Exclude the working store from ordinary iCloud Backup. Portable backups and
   their passphrases are the cross-device recovery path.
 
+On 2026-12-26 the maintainer approved the decisions kafkade-core's shared
+vault format changes for rook
+([ADR 0017](docs/adr/0017-adopt-shared-kafkade-vault-format.md)), with the
+Standard key policy. Not yet built: SQLCipher uses Apple's CommonCrypto instead
+of OpenSSL and opens by the shared safe-opening rules (kafkade-core Phase 1,
+with rook as a pilot); backups become the shared age backup file with a tar
+archive and a fixed scrypt work factor, still restored beside the current
+library (Phase 2); today's backup layout is dropped, not imported; an optional
+Face ID, Touch ID, or passcode lock is planned (#62); and 3.0 sync uses the
+shared format. Until kafkade-core's Phase 4, use only data you can afford to
+lose. rook was relicensed to AGPL-3.0-only on 2026-12-26 (see License and DevOps).
+
 See `SECURITY.md` for actual format, resource limits, and recovery boundaries.
 Local encryption is not authentication, transport encryption, or an automatic
 future end-to-end sync guarantee.
 
 ## License and DevOps
 
-MIT is approved and present in `LICENSE`. Notice retention is sufficient.
-Request a link to the original project as a courtesy, not a binding restriction.
-Dependencies retain their licenses, including UniFFI's MPL-covered files.
+On 2026-12-26 the maintainer ordered rook relicensed from MIT to AGPL-3.0-only,
+following kafkade-core's licensing decision of 2026-12-25; `LICENSE` holds the
+AGPL text and `TRADEMARKS.md` the names policy. Source published before the
+change stays available under MIT. Outside code isn't accepted until kafkade has a
+rule for it. Request a link to the original project as a courtesy, not a binding
+restriction. Dependencies retain their licenses, including UniFFI's MPL-covered
+files; `THIRD_PARTY.md` lists content that came from elsewhere.
 
 The staged plan in `DEVOPS-PLAN.md` is approved. The working directory has been
 moved to `rook`. Local documentation, validation, workflows, and infrastructure
@@ -189,8 +205,8 @@ saved scoped plan reports no resource changes; unrelated infrastructure edits
 were preserved. Subsequent changes follow the verified checked-PR path.
 
 No independent security audit, physical-device/VoiceOver verification,
-production signing, app-store delivery, biometric policy, or future sync
-recovery design is complete. Binary redistribution also needs complete
+production signing, app-store delivery, biometric lock (planned as an
+optional setting, ADR 0017), or future sync recovery design is complete. Binary redistribution also needs complete
 third-party notices; source compatibility checks do not replace that work.
 
 ## References and continuation
