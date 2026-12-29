@@ -40,6 +40,11 @@ for RELEASE_BINARY in "$RELEASE_APP/Rook" "$EXTENSION/RookRestActivity"; do
     exit 1
   fi
 done
+# SQLCipher uses Apple's CommonCrypto; no OpenSSL ships in the app (ADR 0017, spec 008).
+if grep -a -q -E 'OpenSSL [0-9]+\.[0-9]+|OPENSSL_init|EVP_CIPHER_CTX_new' "$RELEASE_APP/Rook"; then
+  printf 'The Release binary %s contains OpenSSL.\n' "$RELEASE_APP/Rook" >&2
+  exit 1
+fi
 # The rest Live Activity (#24) needs the host opt-in and an embedded WidgetKit extension.
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :NSSupportsLiveActivities' "$RELEASE_APP/Info.plist")" == true ]] \
   || { printf 'The Release app does not declare NSSupportsLiveActivities.\n' >&2; exit 1; }

@@ -16,18 +16,20 @@ without publishable version constraints because this workspace is unpublished.
 
 | Component | Resolved version | License / origin |
 | --- | --- | --- |
-| UniFFI | 0.32.2 | MPL-2.0; [upstream source](https://github.com/mozilla/uniffi-rs/tree/v0.32.2) |
-| rusqlite / libsqlite3-sys | 0.40.2 / 0.38.2 | MIT wrappers; bundled database source has its own license |
-| SQLCipher | Source shipped by libsqlite3-sys 0.38.2 | BSD-3-Clause, Zetetic; [upstream](https://github.com/sqlcipher/sqlcipher) |
-| openssl-src | 300.6.1+3.6.3 | Wrapper MIT/Apache-2.0; bundled OpenSSL 3.6.3 Apache-2.0 |
-| age | 0.12.1 | MIT/Apache-2.0; [upstream](https://github.com/str4d/rage) |
+| UniFFI | 0.33.0 | MPL-2.0; [upstream source](https://github.com/mozilla/uniffi-rs/tree/v0.33.0) |
+| kafkade-crypt / kafkade-store | 0.2.0, from the `v0.2.0` Git tag | AGPL-3.0-only; [kafkade-core](https://github.com/kafkade/kafkade-core) |
+| rusqlite / libsqlite3-sys | 0.44.0 / 0.41.0 | MIT wrappers; bundled database source has its own license |
+| SQLCipher | 4.21.0, source shipped by sqlcipher-src | BSD-3-Clause, Zetetic; [upstream](https://github.com/sqlcipher/sqlcipher) |
+| foldhash | 0.2.0 | Zlib, through rusqlite's default features, which kafkade-store uses |
+| age | 0.13.0 | MIT/Apache-2.0; [upstream](https://github.com/str4d/rage) |
 
 The SQLCipher license was checked in the bundled source, rather than inferred
-from the MIT license of its Rust wrapper. The bundled OpenSSL license is
-Apache-2.0. These licenses permit combination with rook's AGPL-3.0-only source,
-subject to each dependency's obligations. Planned, not built: on Apple platforms
-SQLCipher moves to Apple's CommonCrypto and the app stops bundling OpenSSL
-([ADR 0017](adr/0017-adopt-shared-kafkade-vault-format.md)). MPL-2.0 is file-level: do not relabel UniFFI
+from the MIT license of its Rust wrapper. These licenses permit combination with
+rook's AGPL-3.0-only source, subject to each dependency's obligations. On Apple
+platforms SQLCipher uses Apple's CommonCrypto and the app bundles no OpenSSL
+([ADR 0017](adr/0017-adopt-shared-kafkade-vault-format.md), spec 008).
+`openssl-src` (300.6.1+3.6.3, OpenSSL 3.6.3, Apache-2.0) is built only for
+non-Apple targets, so the Rust tests run on Linux CI; it never ships. MPL-2.0 is file-level: do not relabel UniFFI
 source or modifications to MPL-covered files as AGPL-3.0-only. UniFFI's MPL-2.0
 files carry no "Incompatible With Secondary Licenses" notice; check that again for
 any new or upgraded MPL-2.0 crate.
@@ -38,7 +40,7 @@ Generated bindings are reproducible and ignored, not manually patched.
 
 **Before distributing an app binary**, assemble and ship complete applicable
 copyright, license, attribution, and source-availability notices for all
-included dependencies, including SQLCipher, OpenSSL, and UniFFI. This document
+included dependencies, including SQLCipher, kafkade-core, and UniFFI. This document
 is not a complete binary-distribution notices bundle or legal certification.
 Maintain generated-code notices, review any MPL-covered modifications, and
 make the corresponding upstream/versioned source available as required.

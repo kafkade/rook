@@ -735,9 +735,8 @@ final class RookModel: ObservableObject {
                     if update.recovery == .restored { edits.removeAll(); editGeneration += 1 }
                     apply(update)
                 }
-                if let warning = await syncRest(update?.snapshot ?? snapshot, force: true) {
-                    report(StorageFailure.message("\(message)\n\(warning)"))
-                } else { report(StorageFailure.message(message)) }
+                let notes = (update?.warnings ?? []) + [await syncRest(update?.snapshot ?? snapshot, force: true)].compactMap { $0 }
+                report(StorageFailure.message(([message] + notes).joined(separator: "\n")))
             case .needsRecovery(let message):
                 recoveryUncertain = true
                 snapshot = nil
@@ -756,9 +755,10 @@ final class RookModel: ObservableObject {
                 recoveryUncertain = false
                 apply(update)
                 restSuspended = false
-                if let warning = await syncRest(update, force: true) {
-                    report(StorageFailure.message("\(failure.localizedDescription)\n\(warning)"))
-                } else { report(failure) }
+                let notes = update.warnings + [await syncRest(update, force: true)].compactMap { $0 }
+                if notes.isEmpty { report(failure) } else {
+                    report(StorageFailure.message(([failure.localizedDescription] + notes).joined(separator: "\n")))
+                }
                 return .notApplied(update, failure.localizedDescription)
             } catch {
                 recoveryUncertain = true
@@ -811,18 +811,17 @@ final class RookModel: ObservableObject {
         _ = try await repository.perform(.saveRoutine(nil, "Synthetic original", [
             ExerciseDraft(id: nil, exerciseId: nil, name: "Synthetic press", sets: 2, reps: 8, weightKg: 42.5, restSeconds: 90)
         ]), expectedEpoch: sessionEpoch)
-        if ProcessInfo.processInfo.environment["ROOK_RESTORE_TEST_MODE"] != "transaction" {
-            try await repository.close(expectedEpoch: sessionEpoch)
-            try DeviceKey.remove(account: account)
-        }
+        try await repository.close(expectedEpoch: sessionEpoch)
+        try DeviceKey.remove(account: account)
         let sourceURL = root.appendingPathComponent("synthetic-source.sqlite")
-        let source = try RookEngine(path: sourceURL.path, key: Data(repeating: 83, count: 32))
+        let source = try RookEngine.create(path: sourceURL.path, key: Data(repeating: 83, count: 32))
         _ = try source.saveRoutine(id: nil, name: "Synthetic restored", exercises: [
             ExerciseDraft(id: nil, exerciseId: nil, name: "Synthetic row", sets: 2, reps: 10, weightKg: 20, restSeconds: 60)
         ])
         let backup = try source.exportBackup(passphrase: "synthetic native recovery passphrase")
         try source.close()
         try FileManager.default.removeItem(at: sourceURL)
+        try FileManager.default.removeItem(at: RecoveryFiles.keyCheck(of: sourceURL))
         sessionEpoch = try await repository.beginRestore(expectedEpoch: sessionEpoch)
         _ = try await repository.restore(data: backup, passphrase: "synthetic native recovery passphrase", confirmed: true, expectedEpoch: sessionEpoch)
     }

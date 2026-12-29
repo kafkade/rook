@@ -3,6 +3,25 @@ import XCTest
 @testable import RookKit
 
 final class EngineTests: XCTestCase {
+    func testDeviceKeyComesFromTheSharedCode() throws {
+        let first = try newDeviceKey()
+        let second = try newDeviceKey()
+        XCTAssertEqual(first.count, 32)
+        XCTAssertNotEqual(first, second)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rook-key-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("rook.sqlite").path
+        XCTAssertThrowsError(try RookEngine.create(path: path, key: Data(repeating: 1, count: 31)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path), "a short key touches no file")
+        try RookEngine.create(path: path, key: first).close()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path + ".kchk"))
+        let reopened = try RookEngine.open(path: path, key: first)
+        XCTAssertFalse(reopened.journalRepaired())
+        try reopened.close()
+    }
+
     func testTypedBindingsPersistAndRestoreAnActiveWorkout() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("rook-bindings-test-\(UUID().uuidString)", isDirectory: true)
@@ -11,7 +30,7 @@ final class EngineTests: XCTestCase {
             do { try FileManager.default.removeItem(at: directory) }
             catch { XCTFail("Could not clean the synthetic test directory: \(error)") }
         }
-        let engine = try RookEngine(
+        let engine = try RookEngine.create(
             path: directory.appendingPathComponent("original.sqlite").path,
             key: Data(repeating: 7, count: 32)
         )
@@ -121,14 +140,18 @@ final class EngineTests: XCTestCase {
         XCTAssertTrue(try recovered.matchesBackup(ciphertext: backup, passphrase: "synthetic binding backup phrase"))
         XCTAssertEqual(try displayWeight(weightKg: 61.23496995, unit: .lb), 135, accuracy: 0.000001)
         try recovered.close()
-        let reopened = try RookEngine.openExisting(
+        let reopened = try RookEngine.open(
             path: directory.appendingPathComponent("recovered.sqlite").path, key: Data(repeating: 9, count: 32)
         )
         XCTAssertEqual(try reopened.restoreReceipt(), receipt)
         try reopened.close()
-        XCTAssertThrowsError(try RookEngine.openExisting(
+        XCTAssertThrowsError(try RookEngine.open(
             path: directory.appendingPathComponent("missing.sqlite").path, key: Data(repeating: 9, count: 32)
-        ))
+        )) { error in
+            guard case RookError.Library(refusal: .notFound, message: _) = error else {
+                return XCTFail("Expected the shared not-found refusal, got \(error)")
+            }
+        }
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("missing.sqlite").path))
         try engine.close()
         XCTAssertThrowsError(try engine.readSnapshot())
@@ -144,7 +167,7 @@ final class EngineTests: XCTestCase {
         }
         let path = directory.appendingPathComponent("adhoc.sqlite").path
         let key = Data(repeating: 11, count: 32)
-        let engine = try RookEngine(path: path, key: key)
+        let engine = try RookEngine.create(path: path, key: key)
         let empty = try XCTUnwrap(engine.startEmptyWorkout(name: "Evening workout").active)
         XCTAssertNil(empty.routineId)
         XCTAssertTrue(empty.exercises.isEmpty)
@@ -167,7 +190,7 @@ final class EngineTests: XCTestCase {
         )
         _ = try engine.removeWorkoutExercise(workoutExerciseId: moved.exercises[0].id)
         try engine.close()
-        let reopened = try RookEngine.openExisting(path: path, key: key)
+        let reopened = try RookEngine.open(path: path, key: key)
         let recovered = try XCTUnwrap(reopened.readSnapshot().active)
         XCTAssertEqual(recovered.exercises.map(\.exerciseId), ["rook:barbell-bench-press"])
         XCTAssertEqual(recovered.exercises[0].sets.first?.completed, true)
@@ -192,7 +215,7 @@ final class EngineTests: XCTestCase {
         }
         let path = directory.appendingPathComponent("history.sqlite").path
         let key = Data(repeating: 13, count: 32)
-        let engine = try RookEngine(path: path, key: key)
+        let engine = try RookEngine.create(path: path, key: key)
         let routine = try XCTUnwrap(engine.saveRoutine(id: nil, name: "Synthetic history", exercises: [
             ExerciseDraft(
                 id: nil, exerciseId: nil, name: "Synthetic squat", sets: 2, reps: 5, weightKg: 100, restSeconds: 90,
@@ -238,7 +261,7 @@ final class EngineTests: XCTestCase {
             guard case RookError.Conflict = error else { return XCTFail("Expected a conflict, got \(error)") }
         }
         try engine.close()
-        let reopened = try RookEngine.openExisting(path: path, key: key)
+        let reopened = try RookEngine.open(path: path, key: key)
         XCTAssertTrue(try reopened.readSnapshot().history.isEmpty, "The delete stands and the stale edit changed nothing")
     }
 
@@ -250,7 +273,7 @@ final class EngineTests: XCTestCase {
             do { try FileManager.default.removeItem(at: directory) }
             catch { XCTFail("Could not clean the synthetic test directory: \(error)") }
         }
-        let engine = try RookEngine(
+        let engine = try RookEngine.create(
             path: directory.appendingPathComponent("plates.sqlite").path,
             key: Data(repeating: 9, count: 32)
         )
@@ -303,7 +326,7 @@ final class EngineTests: XCTestCase {
             do { try FileManager.default.removeItem(at: directory) }
             catch { XCTFail("Could not clean the synthetic test directory: \(error)") }
         }
-        let engine = try RookEngine(
+        let engine = try RookEngine.create(
             path: directory.appendingPathComponent("warmups.sqlite").path,
             key: Data(repeating: 11, count: 32)
         )
@@ -347,7 +370,7 @@ final class EngineTests: XCTestCase {
             do { try FileManager.default.removeItem(at: directory) }
             catch { XCTFail("Could not clean the synthetic test directory: \(error)") }
         }
-        let engine = try RookEngine(
+        let engine = try RookEngine.create(
             path: directory.appendingPathComponent("records.sqlite").path,
             key: Data(repeating: 13, count: 32)
         )
@@ -394,7 +417,7 @@ final class EngineTests: XCTestCase {
             do { try FileManager.default.removeItem(at: directory) }
             catch { XCTFail("Could not clean the synthetic test directory: \(error)") }
         }
-        let engine = try RookEngine(
+        let engine = try RookEngine.create(
             path: directory.appendingPathComponent("histories.sqlite").path,
             key: Data(repeating: 17, count: 32)
         )
@@ -438,7 +461,7 @@ final class EngineTests: XCTestCase {
             .appendingPathComponent("rook-organize-test-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let engine = try RookEngine(
+        let engine = try RookEngine.create(
             path: directory.appendingPathComponent("organize.sqlite").path,
             key: Data(repeating: 7, count: 32)
         )

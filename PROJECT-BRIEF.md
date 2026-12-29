@@ -128,9 +128,10 @@ On 2026-12-06 the maintainer approved these measure-type choices (#20):
 On 2026-12-26 the maintainer approved the decisions kafkade-core's shared
 vault format changes for rook
 ([ADR 0017](docs/adr/0017-adopt-shared-kafkade-vault-format.md)), with the
-Standard key policy. Not yet built: SQLCipher uses Apple's CommonCrypto instead
-of OpenSSL and opens by the shared safe-opening rules (kafkade-core Phase 1,
-with rook as a pilot); backups become the shared age backup file with a tar
+Standard key policy. Built in spec 008 (kafkade-core Phase 1, with rook as a
+pilot): SQLCipher uses Apple's CommonCrypto instead of OpenSSL and the library
+opens by the shared safe-opening rules, with kafkade-core's key, key check and
+migration runner. Not yet built: backups become the shared age backup file with a tar
 archive and a fixed scrypt work factor, still restored beside the current
 library (Phase 2); today's backup layout is dropped, not imported; an optional
 Face ID, Touch ID, or passcode lock is planned (#62); and 3.0 sync uses the

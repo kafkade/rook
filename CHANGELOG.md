@@ -120,6 +120,14 @@
 
 ### Changed
 
+- rook now creates and opens its encrypted library through kafkade-core's
+  shared storage and keys, with SQLCipher on Apple's CommonCrypto instead of a
+  bundled OpenSSL. A library that won't open now says why (probably the wrong
+  key, damage, an interrupted save it can't safely undo, or another version of
+  rook) and changes nothing; a save interrupted by a crash is undone, with a
+  note. Every restore now goes into a new library with a new device key, instead
+  of replacing the open one. Libraries made by earlier test builds can't be
+  opened: restore a backup to bring their data back.
 - rook is now licensed under AGPL-3.0-only (2026-12-26), following
   [kafkade's licensing decision](https://github.com/kafkade/kafkade-core/blob/main/docs/licensing.md)
   of 2026-12-25: anyone who distributes a changed version must offer its source.

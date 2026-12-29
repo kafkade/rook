@@ -1,10 +1,12 @@
+mod library;
+
 use std::collections::HashSet;
-use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use age::secrecy::SecretString;
+use kafkade_store::{KeyCheckState, Repair};
 use rook_core::{
     ARCHIVE_VERSION, Archive, Effort, Exercise, ExerciseDraft, ExerciseInput, HistoryEdit,
     MAX_EXERCISE_NOTE_CHARS, MAX_SET_NOTE_CHARS, MAX_SETS, MAX_WORKOUT_NOTE_CHARS, MergePreview,
@@ -14,34 +16,14 @@ use rook_core::{
     merge_exercises, merge_preview, migrate_v1, reset_targets_for, set_user_exercise_archived, v1,
     validate_id,
 };
-use rusqlite::{
-    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
-};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
-pub const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
-/// Schemas 4–11 add no tables. Schema 4 records may reference bundled `rook:`
-/// exercise IDs; schema 5 records may carry set kinds, effort, and notes;
-/// schema 6 records carry measures and entered units; schema 7 workouts may
-/// have no routine and an active workout may have no exercises; schema 8
-/// workouts may carry pauses and rest starts, and settings rest preferences;
-/// schema 9 finished workouts may carry a history edit mark (ADR 0015);
-/// schema 10 settings may carry plate inventories and bar choices (spec 003);
-/// schema 11 settings may carry a warm-up scheme and sets a generated mark
-/// (spec 004). Schema 12 adds the `routine_layout` table, which holds the order
-/// and folders of routines as one document (ADR 0016). Older binaries refuse
-/// newer schemas instead of failing validation.
-pub const SCHEMA_VERSION: u32 = 12;
-const EXERCISE_CATALOG_SCHEMA: u32 = 3;
-const ENTERED_UNITS_SCHEMA: u32 = 6;
-const OPTIONAL_ROUTINES_SCHEMA: u32 = 7;
-const PAUSES_SCHEMA: u32 = 8;
-const EDIT_MARK_SCHEMA: u32 = 9;
-const PLATES_SCHEMA: u32 = 10;
-const WARMUPS_SCHEMA: u32 = 11;
-const ROUTINE_LAYOUT_SCHEMA: u32 = 12;
+pub use kafkade_crypt::DatabaseKey;
+pub use library::{LibraryRefusal, OpenNotice, device_key, new_device_key};
 
+pub const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
 /// Wall-clock milliseconds since the Unix epoch, negative for pre-epoch clocks.
 fn now_ms() -> i64 {
     match SystemTime::now().duration_since(UNIX_EPOCH) {
@@ -71,277 +53,118 @@ pub enum DataError {
     /// The stored record changed or was removed since an edit began.
     #[error("{0}")]
     Conflict(String),
+    /// No usable library: creating or opening was refused, changing nothing (spec 008).
+    #[error("{}", .0.describe())]
+    Library(LibraryRefusal),
 }
 
-const CREATE_ROUTINE_LAYOUT: &str =
-    "CREATE TABLE routine_layout (id INTEGER PRIMARY KEY CHECK(id = 1), body TEXT NOT NULL);";
+impl From<LibraryRefusal> for DataError {
+    fn from(refusal: LibraryRefusal) -> Self {
+        Self::Library(refusal)
+    }
+}
 
 pub struct Database {
-    connection: Connection,
+    // Boxed: kafkade-store turns on rusqlite's statement cache, which makes `Connection` large.
+    connection: Box<Connection>,
 }
 
 impl Database {
-    pub fn open(path: &Path, key: Vec<u8>) -> Result<Self, DataError> {
-        Self::open_with_mode(path, key, true, || {})
+    /// Creates a new library at `path` through kafkade-store and applies rook's schema. Refuses,
+    /// changing nothing, if any library file is already there.
+    pub fn create(path: &Path, key: &DatabaseKey) -> Result<Self, DataError> {
+        let app = library::app_id()?;
+        let mut library = kafkade_store::create(path, key, &app, library::PROVIDER)
+            .map_err(LibraryRefusal::from)?;
+        Self::prepare(&mut library)?;
+        Ok(Self {
+            connection: Box::new(library.into_connection()),
+        })
     }
 
-    pub fn open_existing(path: &Path, key: Vec<u8>) -> Result<Self, DataError> {
-        Self::open_with_mode(path, key, false, || {})
+    /// Opens an existing library through kafkade-store's safe opening. Opening never creates: every
+    /// refusal leaves the files as they were. A journal is repaired only when the key check matches
+    /// the key (spec D2), and a missing or mismatched key check is replaced only after rook's
+    /// migration set accepts the library.
+    pub fn open(path: &Path, key: &DatabaseKey) -> Result<(Self, OpenNotice), DataError> {
+        let app = library::app_id()?;
+        let opened = kafkade_store::open(
+            path,
+            key,
+            &app,
+            library::PROVIDER,
+            Repair::AllowIfKeyCheckMatches,
+        )
+        .map_err(LibraryRefusal::from)?;
+        let mut notice = OpenNotice {
+            journal_repaired: opened.repaired,
+            key_check_repaired: false,
+        };
+        // Waits briefly for another connection, as rook's own settings do (`prepare`).
+        opened
+            .library
+            .busy_timeout(Duration::from_secs(3))
+            .map_err(|_| LibraryRefusal::Failed)?;
+        // A library the runner refuses keeps its files unchanged, so it is checked before anything
+        // else is written. A new, empty library is one whose first launch stopped before its
+        // schema; it continues. A journal the shared code repaired above can't be checked first:
+        // kafkade-store v0.2.0 reads a library only after repairing it (pilot report).
+        library::MIGRATIONS
+            .progress(&opened.library)
+            .map_err(LibraryRefusal::from)?;
+        let repair_key_check = opened.key_check == KeyCheckState::NeedsRepair;
+        let mut library = opened.library;
+        Self::prepare(&mut library)?;
+        // Replaced only once rook's schema is in place, so a library that fails to prepare keeps
+        // its key check. A failed repair leaves the hint missing until the next open.
+        if repair_key_check {
+            notice.key_check_repaired = library.repair_key_check(key, &app).is_ok();
+        }
+        let database = Self {
+            connection: Box::new(library.into_connection()),
+        };
+        Ok((database, notice))
     }
 
-    fn open_with_mode(
-        path: &Path,
-        key: Vec<u8>,
-        create: bool,
-        before_migration_commit: impl FnOnce(),
-    ) -> Result<Self, DataError> {
-        let key = Zeroizing::new(key);
-        if key.len() != 32 {
-            return Err(DataError::State("A 32-byte device key is required.".into()));
-        }
-        let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_FULL_MUTEX;
-        if create {
-            flags |= OpenFlags::SQLITE_OPEN_CREATE;
-        }
-        let connection = Connection::open_with_flags(path, flags)?;
-        let version: Option<String> = connection
-            .query_row("PRAGMA cipher_version", [], |row| row.get(0))
-            .optional()?;
-        if version.is_none_or(|version| version.is_empty()) {
-            return Err(DataError::State(
-                "SQLCipher is unavailable. rook will not open an unencrypted store.".into(),
-            ));
-        }
-        let encoded = Zeroizing::new(
-            key.iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>(),
-        );
-        let raw_key = Zeroizing::new(format!("x'{}'", encoded.as_str()));
-        connection.pragma_update(None, "key", raw_key.as_str())?;
-        // Read before any schema writes: a wrong key must not initialize or reset a store.
-        connection.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
-            row.get::<_, i64>(0)
-        })?;
-        let schema: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if schema == 0 && !create {
-            return Err(DataError::ExistingStore(
-                "The selected database is empty or unrecognized. Restore an encrypted backup."
-                    .into(),
-            ));
-        }
-        connection.busy_timeout(Duration::from_secs(3))?;
-        connection.execute_batch(
-            "PRAGMA foreign_keys = ON;
-             PRAGMA temp_store = MEMORY;
-             PRAGMA journal_mode = DELETE;
-             PRAGMA synchronous = FULL;",
-        )?;
-        if schema > SCHEMA_VERSION {
-            return Err(DataError::ExistingStore(
-                "This database was created by a newer rook version.".into(),
-            ));
-        }
-        let mut database = Self { connection };
-        let mut before_migration_commit = Some(before_migration_commit);
-        match schema {
-            0 => database.connection.execute_batch(&format!(
-                "BEGIN IMMEDIATE;
-                 CREATE TABLE exercises (id TEXT PRIMARY KEY, body TEXT NOT NULL);
-                 CREATE TABLE routines (id TEXT PRIMARY KEY, body TEXT NOT NULL);
-                 CREATE TABLE workouts (
-                    id TEXT PRIMARY KEY,
-                    started_ms INTEGER NOT NULL,
-                    finished_ms INTEGER,
-                    body TEXT NOT NULL
-                 );
-                 CREATE UNIQUE INDEX one_active_workout ON workouts((1))
-                    WHERE finished_ms IS NULL;
-                 CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id = 1), body TEXT NOT NULL);
-                 INSERT INTO settings VALUES (1, '{{\"unit\":\"Kg\",\"rest_alerts\":false}}');
-                 CREATE TABLE restore_metadata (
-                    id INTEGER PRIMARY KEY CHECK(id = 1), operation_id TEXT
-                 );
-                 INSERT INTO restore_metadata VALUES (1, NULL);
-                 {CREATE_ROUTINE_LAYOUT}
-                 INSERT INTO routine_layout VALUES (1, '{{\"folders\":[],\"unfiled\":[]}}');
-                 PRAGMA user_version = {SCHEMA_VERSION};
-                 COMMIT;"
-            ))?,
-            1 => {
-                database.connection.execute_batch(
-                    "BEGIN IMMEDIATE;
-                     CREATE TABLE restore_metadata (
-                        id INTEGER PRIMARY KEY CHECK(id = 1), operation_id TEXT
-                     );
-                     INSERT INTO restore_metadata VALUES (1, NULL);
-                     PRAGMA user_version = 2;
-                     COMMIT;",
-                )?;
-                database.migrate_exercise_catalog(before_migration_commit.take())?;
+    /// rook's connection settings, then its migrations, before any temporary table exists.
+    fn prepare(connection: &mut Connection) -> Result<(), DataError> {
+        let busy = |error: rusqlite::Error| {
+            if library::busy(&error) {
+                DataError::Library(LibraryRefusal::Busy)
+            } else {
+                DataError::Sql(error)
             }
-            2 => database.migrate_exercise_catalog(before_migration_commit.take())?,
-            _ => {}
-        }
-        let schema: u32 = database
-            .connection
-            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if (EXERCISE_CATALOG_SCHEMA..ENTERED_UNITS_SCHEMA).contains(&schema) {
-            database.migrate_entered_units(before_migration_commit.take())?;
-        }
-        let schema: u32 = database
-            .connection
-            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if schema == ENTERED_UNITS_SCHEMA {
-            database.bump_schema(OPTIONAL_ROUTINES_SCHEMA, before_migration_commit.take())?;
-        }
-        let schema: u32 = database
-            .connection
-            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if schema == OPTIONAL_ROUTINES_SCHEMA {
-            database.bump_schema(PAUSES_SCHEMA, before_migration_commit.take())?;
-        }
-        let schema: u32 = database
-            .connection
-            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if schema == PAUSES_SCHEMA {
-            database.bump_schema(EDIT_MARK_SCHEMA, before_migration_commit.take())?;
-        }
-        let schema: u32 = database
-            .connection
-            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if schema == EDIT_MARK_SCHEMA {
-            database.bump_schema(PLATES_SCHEMA, before_migration_commit.take())?;
-        }
-        let schema: u32 = database
-            .connection
-            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if schema == PLATES_SCHEMA {
-            database.bump_schema(WARMUPS_SCHEMA, before_migration_commit.take())?;
-        }
-        let schema: u32 = database
-            .connection
-            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if schema == WARMUPS_SCHEMA {
-            database.migrate_routine_layout(before_migration_commit.take())?;
-        }
-        database.restore_receipt()?;
-        Ok(database)
-    }
-
-    /// Schema 2 to 3: one transaction converts embedded exercises into catalog
-    /// records. Interruption before commit leaves the schema 2 store intact.
-    fn migrate_exercise_catalog(
-        &mut self,
-        before_commit: Option<impl FnOnce()>,
-    ) -> Result<(), DataError> {
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let settings_json: String =
-            transaction.query_row("SELECT body FROM settings WHERE id = 1", [], |row| {
-                row.get(0)
-            })?;
-        let routines = read_bodies::<v1::Routine>(&transaction, "SELECT body FROM routines")?;
-        let workouts = read_bodies::<v1::Workout>(&transaction, "SELECT body FROM workouts")?;
-        let archive = migrate_v1(v1::Archive {
-            version: 1,
-            settings: serde_json::from_str(&settings_json)?,
-            routines,
-            workouts,
+        };
+        connection
+            .busy_timeout(Duration::from_secs(3))
+            .map_err(busy)?;
+        connection
+            .execute_batch(
+                "PRAGMA foreign_keys = ON;
+                 PRAGMA temp_store = MEMORY;
+                 PRAGMA journal_mode = DELETE;
+                 PRAGMA synchronous = FULL;",
+            )
+            .map_err(busy)?;
+        library::MIGRATIONS
+            .migrate(connection)
+            .map_err(LibraryRefusal::from)?;
+        read_receipt(connection).map_err(|error| match error {
+            DataError::Sql(error) => busy(error),
+            other => other,
         })?;
-        transaction
-            .execute_batch("CREATE TABLE exercises (id TEXT PRIMARY KEY, body TEXT NOT NULL);")?;
-        write_records(&transaction, &archive)?;
-        transaction.pragma_update(None, "user_version", EXERCISE_CATALOG_SCHEMA)?;
-        if let Some(before_commit) = before_commit {
-            before_commit();
-        }
-        transaction.commit()?;
-        Ok(())
-    }
-
-    /// Schemas 6 to 7 through 10 to 11: records are unchanged; the version
-    /// marks stores that may hold workouts without a routine (7), pauses and
-    /// rest preferences (8), history edit marks (9), plate inventories (10),
-    /// or warm-up schemes and generated sets (11), so older binaries refuse them.
-    fn bump_schema(
-        &mut self,
-        version: u32,
-        before_commit: Option<impl FnOnce()>,
-    ) -> Result<(), DataError> {
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        read_archive_before_layout(&transaction)?;
-        transaction.pragma_update(None, "user_version", version)?;
-        if let Some(before_commit) = before_commit {
-            before_commit();
-        }
-        transaction.commit()?;
-        Ok(())
-    }
-
-    /// Schema 11 to 12: one transaction adds the arrangement, with routines in
-    /// the order shown before (ADR 0016). Every other row is unchanged.
-    fn migrate_routine_layout(
-        &mut self,
-        before_commit: Option<impl FnOnce()>,
-    ) -> Result<(), DataError> {
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let archive = read_archive_before_layout(&transaction)?;
-        transaction.execute_batch(CREATE_ROUTINE_LAYOUT)?;
-        write_layout(&transaction, &archive.layout)?;
-        transaction.pragma_update(None, "user_version", ROUTINE_LAYOUT_SCHEMA)?;
-        if let Some(before_commit) = before_commit {
-            before_commit();
-        }
-        transaction.commit()?;
-        Ok(())
-    }
-
-    /// Schemas 3–5 to 6: one transaction records the unit setting as the entered
-    /// unit of every existing weight × reps set (ADR 0005). Records are decoded
-    /// without validation first, since validation requires the units being
-    /// added. Interruption before commit leaves the earlier schema intact.
-    fn migrate_entered_units(
-        &mut self,
-        before_commit: Option<impl FnOnce()>,
-    ) -> Result<(), DataError> {
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut archive = read_records(&transaction)?;
-        archive.layout = RoutineLayout::starting(&archive.routines);
-        fill_entered_units(&mut archive);
-        archive.validate()?;
-        write_records(&transaction, &archive)?;
-        transaction.pragma_update(None, "user_version", ENTERED_UNITS_SCHEMA)?;
-        if let Some(before_commit) = before_commit {
-            before_commit();
-        }
-        transaction.commit()?;
         Ok(())
     }
 
     pub fn restore_receipt(&self) -> Result<Option<String>, DataError> {
-        let receipt: Option<String> = self.connection.query_row(
-            "SELECT operation_id FROM restore_metadata WHERE id = 1",
-            [],
-            |row| row.get(0),
-        )?;
-        if let Some(id) = &receipt {
-            validate_id(id)?;
-        }
-        Ok(receipt)
+        read_receipt(&self.connection)
     }
 
     pub fn close(self) -> Result<(), (Self, DataError)> {
-        self.connection
-            .close()
-            .map_err(|(connection, error)| (Self { connection }, DataError::Sql(error)))
+        self.connection.close().map_err(|(connection, error)| {
+            let connection = Box::new(connection);
+            (Self { connection }, DataError::Sql(error))
+        })
     }
 
     pub fn archive(&self) -> Result<Archive, DataError> {
@@ -1188,35 +1011,9 @@ impl Database {
         Ok(ciphertext)
     }
 
-    pub fn restore_backup(
-        &mut self,
-        ciphertext: Vec<u8>,
-        passphrase: String,
-        confirmed: bool,
-    ) -> Result<(), DataError> {
-        if !confirmed {
-            return Err(DataError::State(
-                "Confirm replacement before restoring a backup.".into(),
-            ));
-        }
-        let archive = decrypt_backup(&ciphertext, passphrase)?;
-        self.replace_archive(&archive, None)
-    }
-
-    pub fn restore_backup_with_id(
-        &mut self,
-        ciphertext: Vec<u8>,
-        passphrase: String,
-        operation_id: String,
-    ) -> Result<(), DataError> {
-        validate_id(&operation_id)?;
-        let archive = decrypt_backup(&ciphertext, passphrase)?;
-        self.replace_archive(&archive, Some(&operation_id))
-    }
-
     pub fn create_restored(
         path: &Path,
-        key: Vec<u8>,
+        key: &DatabaseKey,
         ciphertext: Vec<u8>,
         passphrase: String,
     ) -> Result<Self, DataError> {
@@ -1225,7 +1022,7 @@ impl Database {
 
     pub fn create_restored_with_id(
         path: &Path,
-        key: Vec<u8>,
+        key: &DatabaseKey,
         ciphertext: Vec<u8>,
         passphrase: String,
         operation_id: String,
@@ -1234,17 +1031,17 @@ impl Database {
         Self::create_restored_inner(path, key, ciphertext, passphrase, Some(&operation_id))
     }
 
+    /// Decrypts first, so a wrong passphrase or a bad backup leaves no library behind; then creates
+    /// a new library and writes the archive and receipt in one transaction.
     fn create_restored_inner(
         path: &Path,
-        key: Vec<u8>,
+        key: &DatabaseKey,
         ciphertext: Vec<u8>,
         passphrase: String,
         receipt: Option<&str>,
     ) -> Result<Self, DataError> {
         let archive = decrypt_backup(&ciphertext, passphrase)?;
-        let file = OpenOptions::new().write(true).create_new(true).open(path)?;
-        drop(file);
-        let mut database = Self::open(path, key)?;
+        let mut database = Self::create(path, key)?;
         database.replace_archive(&archive, receipt)?;
         Ok(database)
     }
@@ -1282,6 +1079,18 @@ impl Database {
     }
 }
 
+fn read_receipt(connection: &Connection) -> Result<Option<String>, DataError> {
+    let receipt: Option<String> = connection.query_row(
+        "SELECT operation_id FROM restore_metadata WHERE id = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    if let Some(id) = &receipt {
+        validate_id(id)?;
+    }
+    Ok(receipt)
+}
+
 fn read_archive(connection: &Connection) -> Result<Archive, DataError> {
     let mut archive = read_records(connection)?;
     let layout: String =
@@ -1289,15 +1098,6 @@ fn read_archive(connection: &Connection) -> Result<Archive, DataError> {
             row.get(0)
         })?;
     archive.layout = serde_json::from_str(&layout)?;
-    archive.validate()?;
-    Ok(archive)
-}
-
-/// Reads a store older than schema 12, which has no `routine_layout` table yet,
-/// with the starting arrangement.
-fn read_archive_before_layout(connection: &Connection) -> Result<Archive, DataError> {
-    let mut archive = read_records(connection)?;
-    archive.layout = RoutineLayout::starting(&archive.routines);
     archive.validate()?;
     Ok(archive)
 }
@@ -1494,11 +1294,19 @@ mod recovery_tests {
 
     const KEY: [u8; 32] = [71; 32];
 
+    fn key() -> DatabaseKey {
+        DatabaseKey::from_bytes(&KEY)
+    }
+
+    fn reopen(path: &Path) -> Result<Database, DataError> {
+        Database::open(path, &key()).map(|(database, _)| database)
+    }
+
     const PHRASE: &str = "synthetic recovery fixture passphrase";
     const RECEIPT: &str = "079eb305-d7d6-4f46-b21d-9b1322b7281c";
 
     fn fixture(path: &Path, label: &str) -> Database {
-        let mut database = Database::open(path, KEY.to_vec()).expect("synthetic database");
+        let mut database = Database::create(path, &key()).expect("synthetic database");
         database
             .save_routine(
                 None,
@@ -1527,12 +1335,15 @@ mod recovery_tests {
     fn existing_only_open_never_initializes_missing_or_empty_storage() {
         let directory = TempDir::new().expect("fixture");
         let path = directory.path().join("missing.sqlite");
-        assert!(Database::open_existing(&path, KEY.to_vec()).is_err());
+        assert!(matches!(
+            reopen(&path),
+            Err(DataError::Library(LibraryRefusal::NotFound))
+        ));
         assert!(!path.exists());
         std::fs::write(&path, []).expect("empty fixture");
         assert!(matches!(
-            Database::open_existing(&path, KEY.to_vec()),
-            Err(DataError::ExistingStore(_))
+            reopen(&path),
+            Err(DataError::Library(LibraryRefusal::NotEncrypted))
         ));
         assert_eq!(std::fs::metadata(path).expect("metadata").len(), 0);
     }
@@ -1616,220 +1427,6 @@ mod recovery_tests {
         }
     }
 
-    /// Writes a schema 1 or 2 store exactly as earlier releases created it.
-    fn legacy_store(path: &Path, schema: u32, archive: &v1::Archive) {
-        let connection = Connection::open(path).expect("legacy connection");
-        connection
-            .pragma_update(None, "key", format!("x'{}'", "47".repeat(32)))
-            .expect("legacy key");
-        connection
-            .execute_batch(
-                "CREATE TABLE routines (id TEXT PRIMARY KEY, body TEXT NOT NULL);
-                 CREATE TABLE workouts (
-                    id TEXT PRIMARY KEY, started_ms INTEGER NOT NULL,
-                    finished_ms INTEGER, body TEXT NOT NULL
-                 );
-                 CREATE UNIQUE INDEX one_active_workout ON workouts((1)) WHERE finished_ms IS NULL;
-                 CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id = 1), body TEXT NOT NULL);",
-            )
-            .expect("legacy schema");
-        connection
-            .execute(
-                "INSERT INTO settings VALUES (1, ?1)",
-                [serde_json::to_string(&archive.settings).expect("settings")],
-            )
-            .expect("settings");
-        for routine in &archive.routines {
-            connection
-                .execute(
-                    "INSERT INTO routines VALUES (?1, ?2)",
-                    params![routine.id, serde_json::to_string(routine).expect("routine")],
-                )
-                .expect("routine");
-        }
-        for workout in &archive.workouts {
-            connection
-                .execute(
-                    "INSERT INTO workouts VALUES (?1, ?2, ?3, ?4)",
-                    params![
-                        workout.id,
-                        workout.started_ms,
-                        workout.finished_ms,
-                        serde_json::to_string(workout).expect("workout")
-                    ],
-                )
-                .expect("workout");
-        }
-        if schema == 2 {
-            connection
-                .execute_batch(
-                    "CREATE TABLE restore_metadata (id INTEGER PRIMARY KEY CHECK(id = 1), operation_id TEXT);
-                     INSERT INTO restore_metadata VALUES (1, NULL);",
-                )
-                .expect("receipt table");
-        }
-        connection
-            .pragma_update(None, "user_version", schema)
-            .expect("legacy version");
-    }
-
-    /// Turns a current store into one that schemas 3–11 could have written.
-    fn fake_schema(store: &Database, schema: u32) {
-        store
-            .connection
-            .execute_batch("DROP TABLE routine_layout;")
-            .expect("no arrangement before schema 12");
-        store
-            .connection
-            .pragma_update(None, "user_version", schema)
-            .expect("older schema");
-    }
-
-    fn schema_version(connection: &Connection) -> u32 {
-        connection
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .expect("schema")
-    }
-
-    #[test]
-    fn legacy_migrations_link_every_record_to_an_exercise_without_loss() {
-        for schema in [1, 2] {
-            let directory = TempDir::new().expect("fixture");
-            let path = directory.path().join("legacy.sqlite");
-            let legacy = legacy_archive();
-            legacy_store(&path, schema, &legacy);
-            let migrated = Database::open_existing(&path, KEY.to_vec()).expect("migrate");
-            let archive = migrated.archive().expect("archive");
-            assert_eq!(archive, migrate_v1(legacy.clone()).expect("pure migration"));
-            assert_eq!(schema_version(&migrated.connection), SCHEMA_VERSION);
-            assert_eq!(migrated.restore_receipt().expect("receipt"), None);
-            assert_eq!(archive.settings, legacy.settings);
-
-            let names: Vec<_> = archive
-                .exercises
-                .iter()
-                .map(|e| (e.id.as_str(), e.name.as_str()))
-                .collect();
-            let plans = &legacy.routines[0].exercises;
-            let curl = &legacy.workouts[0].exercises[0].template_id;
-            assert_eq!(names.len(), 3);
-            assert!(names.contains(&(plans[0].id.as_str(), "Synthetic press")));
-            assert!(names.contains(&(plans[1].id.as_str(), "Synthetic row")));
-            assert!(
-                names.contains(&(curl.as_str(), "Synthetic curl")),
-                "latest name wins"
-            );
-            for (plan, old) in archive.routines[0].exercises.iter().zip(plans) {
-                assert_eq!((&plan.id, &plan.exercise_id), (&old.id, &old.id));
-                assert_eq!(
-                    (plan.sets, plan.reps, plan.weight_kg, plan.rest_seconds),
-                    (old.sets, old.reps, old.weight_kg, old.rest_seconds)
-                );
-            }
-            for old in &legacy.workouts {
-                let new = archive
-                    .workouts
-                    .iter()
-                    .find(|w| w.id == old.id)
-                    .expect("workout kept");
-                assert_eq!(
-                    (new.started_ms, new.finished_ms, &new.routine_name),
-                    (old.started_ms, old.finished_ms, &old.routine_name)
-                );
-                for (exercise, previous) in new.exercises.iter().zip(&old.exercises) {
-                    assert_eq!(exercise.exercise_id, previous.template_id);
-                    assert_eq!(
-                        (&exercise.id, &exercise.name),
-                        (&previous.id, &previous.name)
-                    );
-                    for (set, old) in exercise.sets.iter().zip(&previous.sets) {
-                        assert_eq!(
-                            (&set.id, set.weight_kg, set.reps, set.completed, set.kind),
-                            (
-                                &old.id,
-                                old.weight_kg,
-                                old.reps,
-                                old.completed,
-                                SetKind::Working
-                            )
-                        );
-                        assert_eq!(
-                            set.weight_unit,
-                            Some(legacy.settings.unit),
-                            "unit setting at migration"
-                        );
-                    }
-                }
-            }
-            migrated.close().map_err(|(_, e)| e).expect("close");
-            let reopened = Database::open_existing(&path, KEY.to_vec()).expect("reopen");
-            assert_eq!(reopened.archive().expect("archive"), archive);
-        }
-    }
-
-    #[test]
-    fn migration_worker() {
-        let Ok(root) = std::env::var("ROOK_DB_MIGRATION_ROOT") else {
-            return;
-        };
-        let root = Path::new(&root);
-        let _ = Database::open_with_mode(&root.join("legacy.sqlite"), KEY.to_vec(), false, || {
-            std::fs::write(root.join("boundary"), b"ready").expect("boundary");
-            loop {
-                std::thread::sleep(Duration::from_secs(1));
-            }
-        });
-    }
-
-    #[test]
-    fn interrupted_migration_leaves_the_original_store_readable() {
-        let directory = TempDir::new().expect("fixture");
-        let path = directory.path().join("legacy.sqlite");
-        let legacy = legacy_archive();
-        legacy_store(&path, 2, &legacy);
-        let mut child = Command::new(std::env::current_exe().expect("test executable"))
-            .args(["--exact", "recovery_tests::migration_worker", "--nocapture"])
-            .env("ROOK_DB_MIGRATION_ROOT", directory.path())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("worker");
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while !directory.path().join("boundary").exists() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        child.kill().expect("terminate specific worker");
-        child.wait().expect("reap");
-        assert!(
-            directory.path().join("boundary").exists(),
-            "worker did not reach boundary"
-        );
-
-        let original = Connection::open(&path).expect("raw reopen");
-        original
-            .pragma_update(None, "key", format!("x'{}'", "47".repeat(32)))
-            .expect("key");
-        assert_eq!(schema_version(&original), 2);
-        let tables: i64 = original
-            .query_row(
-                "SELECT count(*) FROM sqlite_master WHERE name = 'exercises'",
-                [],
-                |row| row.get(0),
-            )
-            .expect("tables");
-        assert_eq!(tables, 0);
-        let routines = read_bodies::<v1::Routine>(&original, "SELECT body FROM routines")
-            .expect("v1 routines");
-        assert_eq!(routines, legacy.routines);
-        drop(original);
-
-        let migrated = Database::open_existing(&path, KEY.to_vec()).expect("retry migration");
-        assert_eq!(
-            migrated.archive().expect("archive"),
-            migrate_v1(legacy).expect("migration")
-        );
-    }
-
     #[test]
     fn version_one_backups_restore_deterministically_and_current_version_round_trips() {
         let directory = TempDir::new().expect("fixture");
@@ -1843,10 +1440,13 @@ mod recovery_tests {
         writer.finish().expect("finish");
 
         let expected = migrate_v1(legacy).expect("migration");
-        let mut store = fixture(&directory.path().join("store.sqlite"), "Synthetic replaced");
-        store
-            .restore_backup(backup.clone(), PHRASE.into(), true)
-            .expect("v1 restore");
+        let store = Database::create_restored(
+            &directory.path().join("store.sqlite"),
+            &key(),
+            backup.clone(),
+            PHRASE.into(),
+        )
+        .expect("v1 restore");
         assert_eq!(store.archive().expect("archive"), expected);
         assert_eq!(
             decrypt_backup(&backup, PHRASE.into()).expect("decrypt"),
@@ -1859,7 +1459,7 @@ mod recovery_tests {
         assert_eq!(decrypted, expected);
         let replacement = Database::create_restored(
             &directory.path().join("replacement.sqlite"),
-            vec![99; 32],
+            &DatabaseKey::from_bytes(&[99; 32]),
             exported,
             PHRASE.into(),
         )
@@ -1887,7 +1487,7 @@ mod recovery_tests {
     fn library_references_persist_without_storing_bundled_records_and_round_trip() {
         let directory = TempDir::new().expect("fixture");
         let mut store =
-            Database::open(&directory.path().join("store.sqlite"), KEY.to_vec()).expect("store");
+            Database::create(&directory.path().join("store.sqlite"), &key()).expect("store");
         store
             .save_routine(
                 None,
@@ -1929,7 +1529,7 @@ mod recovery_tests {
         let exported = store.export_backup(PHRASE.into()).expect("export");
         let replacement = Database::create_restored(
             &directory.path().join("replacement.sqlite"),
-            vec![99; 32],
+            &DatabaseKey::from_bytes(&[99; 32]),
             exported,
             PHRASE.into(),
         )
@@ -2076,10 +1676,14 @@ mod recovery_tests {
         assert_eq!(merged.workouts[0].exercises[0].name, "Synthetic press");
         assert_eq!(store.restore_receipt().expect("receipt"), None);
 
-        store
-            .restore_backup_with_id(backup, PHRASE.into(), RECEIPT.into())
-            .expect("undo by restore");
-        assert_eq!(store.archive().expect("archive"), before);
+        let undone = Database::create_restored(
+            &directory.path().join("undone.sqlite"),
+            &key(),
+            backup,
+            PHRASE.into(),
+        )
+        .expect("undo by restoring into a new library");
+        assert_eq!(undone.archive().expect("archive"), before);
     }
 
     #[test]
@@ -2154,7 +1758,7 @@ mod recovery_tests {
         let exported = store.export_backup(PHRASE.into()).expect("export");
         let restored = Database::create_restored(
             &directory.path().join("restored.sqlite"),
-            vec![99; 32],
+            &DatabaseKey::from_bytes(&[99; 32]),
             exported,
             PHRASE.into(),
         )
@@ -2166,7 +1770,7 @@ mod recovery_tests {
     }
 
     #[test]
-    fn schema_four_stores_and_version_three_backups_read_existing_sets_as_working() {
+    fn version_three_backups_read_existing_sets_as_working() {
         let directory = TempDir::new().expect("fixture");
         let path = directory.path().join("schema4.sqlite");
         let store = fixture(&path, "Synthetic schema four");
@@ -2179,10 +1783,8 @@ mod recovery_tests {
             !raw.contains("kind") && !raw.contains("note"),
             "defaults are not written"
         );
-        fake_schema(&store, 4);
         store.close().map_err(|(_, e)| e).expect("close");
-        let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
-        assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
+        let upgraded = reopen(&path).expect("upgrade");
         let archive = upgraded.archive().expect("archive");
         assert_eq!(archive, expected);
         assert!(
@@ -2199,133 +1801,6 @@ mod recovery_tests {
             parse_archive(&serde_json::to_vec(&json).expect("v3")).expect("v3 parse"),
             expected
         );
-    }
-
-    /// 0.02 lb in kg; the default serde_json parser reads it one ULP off.
-    const ROUNDING_SENSITIVE_KG: f64 = 0.009_071_847_400_000_001;
-
-    /// A schema 5 store as #19 wrote it: sets without entered units, lb setting.
-    fn schema_five_store(path: &Path) -> Archive {
-        let mut store = fixture(path, "Synthetic schema five");
-        let id = store.archive().expect("archive").workouts[0].exercises[0].sets[0]
-            .id
-            .clone();
-        store.set_completed(&id, true).expect("complete");
-        let bodies: Vec<(String, String)> = {
-            let mut statement = store
-                .connection
-                .prepare("SELECT id, body FROM workouts")
-                .expect("select");
-            statement
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-                .expect("rows")
-                .map(|row| row.expect("row"))
-                .collect()
-        };
-        for (id, body) in bodies {
-            let mut json: serde_json::Value = serde_json::from_str(&body).expect("json");
-            for exercise in json["exercises"].as_array_mut().expect("exercises") {
-                for set in exercise["sets"].as_array_mut().expect("sets") {
-                    set.as_object_mut().expect("set").remove("weight_unit");
-                    set["weight_kg"] = serde_json::json!(ROUNDING_SENSITIVE_KG);
-                }
-            }
-            store
-                .connection
-                .execute(
-                    "UPDATE workouts SET body = ?2 WHERE id = ?1",
-                    params![id, json.to_string()],
-                )
-                .expect("strip units");
-        }
-        store
-            .connection
-            .execute(
-                "UPDATE settings SET body = '{\"unit\":\"Lb\",\"rest_alerts\":false}' WHERE id = 1",
-                [],
-            )
-            .expect("lb setting");
-        fake_schema(&store, 5);
-        let expected = {
-            let mut archive = read_records(&store.connection).expect("records");
-            archive.layout = RoutineLayout::starting(&archive.routines);
-            fill_entered_units(&mut archive);
-            archive
-        };
-        store.close().map_err(|(_, e)| e).expect("close");
-        expected
-    }
-
-    #[test]
-    fn schema_five_stores_record_the_unit_setting_as_entered_units() {
-        let directory = TempDir::new().expect("fixture");
-        let path = directory.path().join("schema5.sqlite");
-        let expected = schema_five_store(&path);
-        let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
-        assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
-        let archive = upgraded.archive().expect("archive");
-        assert_eq!(archive, expected);
-        assert!(
-            archive
-                .workouts
-                .iter()
-                .flat_map(|workout| &workout.exercises)
-                .flat_map(|exercise| &exercise.sets)
-                .all(|set| set.weight_kg.to_bits() == ROUNDING_SENSITIVE_KG.to_bits()),
-            "migration preserves stored values bit for bit"
-        );
-        assert!(
-            archive
-                .workouts
-                .iter()
-                .flat_map(|workout| &workout.exercises)
-                .flat_map(|exercise| &exercise.sets)
-                .all(|set| set.weight_unit == Some(rook_core::WeightUnit::Lb))
-        );
-        assert_eq!(upgraded.restore_receipt().expect("receipt"), None);
-        assert!(
-            archive
-                .workouts
-                .iter()
-                .any(|workout| workout.finished_ms.is_none()),
-            "active kept"
-        );
-    }
-
-    #[test]
-    fn interrupted_unit_migration_leaves_schema_five_readable_and_retries() {
-        let directory = TempDir::new().expect("fixture");
-        let path = directory.path().join("legacy.sqlite");
-        let expected = schema_five_store(&path);
-        let mut child = Command::new(std::env::current_exe().expect("test executable"))
-            .args(["--exact", "recovery_tests::migration_worker", "--nocapture"])
-            .env("ROOK_DB_MIGRATION_ROOT", directory.path())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("worker");
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while !directory.path().join("boundary").exists() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        child.kill().expect("terminate specific worker");
-        child.wait().expect("reap");
-        assert!(
-            directory.path().join("boundary").exists(),
-            "worker did not reach boundary"
-        );
-        let original = Connection::open(&path).expect("raw reopen");
-        original
-            .pragma_update(None, "key", format!("x'{}'", "47".repeat(32)))
-            .expect("key");
-        assert_eq!(schema_version(&original), 5);
-        let raw: String = original
-            .query_row("SELECT body FROM workouts LIMIT 1", [], |row| row.get(0))
-            .expect("body");
-        assert!(!raw.contains("weight_unit"), "nothing was committed");
-        drop(original);
-        let retried = Database::open_existing(&path, KEY.to_vec()).expect("retry");
-        assert_eq!(retried.archive().expect("archive"), expected);
     }
 
     fn draft_for(exercise_id: &str, name: &str, measure: rook_core::MeasureType) -> ExerciseDraft {
@@ -2349,7 +1824,7 @@ mod recovery_tests {
         use rook_core::{DistancePatch, DistanceUnit, LoadPatch, MeasureType, WeightUnit};
         let directory = TempDir::new().expect("fixture");
         let mut store =
-            Database::open(&directory.path().join("store.sqlite"), KEY.to_vec()).expect("store");
+            Database::create(&directory.path().join("store.sqlite"), &key()).expect("store");
         store
             .save_routine(
                 None,
@@ -2476,7 +1951,7 @@ mod recovery_tests {
         let exported = store.export_backup(PHRASE.into()).expect("export");
         let restored = Database::create_restored(
             &directory.path().join("restored.sqlite"),
-            vec![99; 32],
+            &DatabaseKey::from_bytes(&[99; 32]),
             exported,
             PHRASE.into(),
         )
@@ -2540,11 +2015,82 @@ mod recovery_tests {
         );
     }
 
+    /// 0.02 lb in kg; the default serde_json parser reads it one ULP off.
+    const ROUNDING_SENSITIVE_KG: f64 = 0.009_071_847_400_000_001;
+
+    /// A library in lb whose sets hold a value only exact float parsing keeps.
+    fn lb_store(path: &Path) -> Database {
+        let mut store = fixture(path, "Synthetic lb");
+        let id = store.archive().expect("archive").workouts[0].exercises[0].sets[0]
+            .id
+            .clone();
+        store.set_completed(&id, true).expect("complete");
+        let bodies: Vec<(String, String)> = {
+            let mut statement = store
+                .connection
+                .prepare("SELECT id, body FROM workouts")
+                .expect("select");
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .expect("rows")
+                .map(|row| row.expect("row"))
+                .collect()
+        };
+        for (id, body) in bodies {
+            let mut json: serde_json::Value = serde_json::from_str(&body).expect("json");
+            for exercise in json["exercises"].as_array_mut().expect("exercises") {
+                for set in exercise["sets"].as_array_mut().expect("sets") {
+                    set["weight_unit"] = serde_json::json!("Lb");
+                    set["weight_kg"] = serde_json::json!(ROUNDING_SENSITIVE_KG);
+                }
+            }
+            store
+                .connection
+                .execute(
+                    "UPDATE workouts SET body = ?2 WHERE id = ?1",
+                    params![id, json.to_string()],
+                )
+                .expect("lb values");
+        }
+        store
+            .connection
+            .execute(
+                "UPDATE settings SET body = '{\"unit\":\"Lb\",\"rest_alerts\":false}' WHERE id = 1",
+                [],
+            )
+            .expect("lb setting");
+        store
+    }
+
+    #[test]
+    fn stored_values_survive_being_reread_and_rewritten_bit_for_bit() {
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("lb.sqlite");
+        let mut store = lb_store(&path);
+        let id = store.archive().expect("archive").workouts[0].exercises[0].sets[1]
+            .id
+            .clone();
+        // Rewrites the workout from its parsed record.
+        store.set_completed(&id, true).expect("complete");
+        store.close().map_err(|(_, e)| e).expect("close");
+        let archive = reopen(&path).expect("reopen").archive().expect("archive");
+        assert!(
+            archive
+                .workouts
+                .iter()
+                .flat_map(|workout| &workout.exercises)
+                .flat_map(|exercise| &exercise.sets)
+                .all(|set| set.weight_kg.to_bits() == ROUNDING_SENSITIVE_KG.to_bits()),
+            "serde_json float_roundtrip keeps stored values"
+        );
+    }
+
     #[test]
     fn version_four_backups_take_entered_units_from_their_own_settings() {
         let directory = TempDir::new().expect("fixture");
-        let path = directory.path().join("schema5.sqlite");
-        let expected = schema_five_store(&path);
+        let expected = lb_store(&directory.path().join("lb.sqlite"))
+            .archive()
+            .expect("archive");
         let mut json = serde_json::to_value(&expected).expect("json");
         json["version"] = 4.into();
         for workout in json["workouts"].as_array_mut().expect("workouts") {
@@ -2567,7 +2113,7 @@ mod recovery_tests {
     }
 
     #[test]
-    fn schema_six_stores_and_version_five_archives_read_unchanged_and_mark_schema_seven() {
+    fn version_five_archives_read_unchanged() {
         let directory = TempDir::new().expect("fixture");
         let path = directory.path().join("schema6.sqlite");
         let mut store = fixture(&path, "Synthetic schema six");
@@ -2582,17 +2128,15 @@ mod recovery_tests {
                 workouts.iter().map(ToString::to_string).collect()
             })
             .expect("bodies");
-        fake_schema(&store, 6);
         store.close().map_err(|(_, e)| e).expect("close");
-        let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
-        assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
+        let upgraded = reopen(&path).expect("upgrade");
         assert_eq!(upgraded.archive().expect("archive"), expected);
         let after: Vec<String> = read_bodies(&upgraded.connection, "SELECT body FROM workouts")
             .map(|workouts: Vec<serde_json::Value>| {
                 workouts.iter().map(ToString::to_string).collect()
             })
             .expect("bodies");
-        assert_eq!(after, bodies, "the version bump rewrites no records");
+        assert_eq!(after, bodies, "reopening rewrites no records");
         assert!(expected.workouts[0].routine_id.is_some());
         let mut json = serde_json::to_value(&expected).expect("json");
         json["version"] = 5.into();
@@ -2603,33 +2147,8 @@ mod recovery_tests {
     }
 
     #[test]
-    fn interrupted_schema_seven_migration_leaves_schema_six_readable_and_retries() {
-        let directory = TempDir::new().expect("fixture");
-        let path = directory.path().join("schema6-interrupted.sqlite");
-        let store = fixture(&path, "Synthetic schema six");
-        let expected = store.archive().expect("archive");
-        fake_schema(&store, 6);
-        store.close().map_err(|(_, e)| e).expect("close");
-        let result = std::panic::catch_unwind(|| {
-            let _ = Database::open_with_mode(&path, KEY.to_vec(), false, || {
-                panic!("interrupted before commit")
-            });
-        });
-        assert!(result.is_err());
-        let connection = Connection::open(&path).expect("open");
-        connection
-            .pragma_update(None, "key", format!("x'{}'", "47".repeat(32)))
-            .expect("key");
-        assert_eq!(schema_version(&connection), 6);
-        drop(connection);
-        let reopened = Database::open_existing(&path, KEY.to_vec()).expect("retry");
-        assert_eq!(schema_version(&reopened.connection), SCHEMA_VERSION);
-        assert_eq!(reopened.archive().expect("archive"), expected);
-    }
-
-    #[test]
-    fn schema_seven_stores_and_version_six_archives_keep_legacy_rest_deadlines() {
-        for old_schema in [6, 7] {
+    fn version_six_archives_keep_legacy_rest_deadlines() {
+        {
             let directory = TempDir::new().expect("fixture");
             let path = directory.path().join("schema7.sqlite");
             let mut store = fixture(&path, "Synthetic schema seven");
@@ -2644,10 +2163,8 @@ mod recovery_tests {
             store.store_workout(&legacy).expect("legacy rest");
             let expected = store.archive().expect("archive");
             assert!(expected.workouts[0].rest_end_ms.is_some());
-            fake_schema(&store, old_schema);
             store.close().map_err(|(_, e)| e).expect("close");
-            let mut upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
-            assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
+            let mut upgraded = reopen(&path).expect("upgrade");
             assert_eq!(upgraded.archive().expect("archive"), expected);
             upgraded.adjust_rest(15).expect("legacy rest adjusts");
             assert!(upgraded.start_rest().is_err(), "no trigger set to restart");
@@ -2662,11 +2179,19 @@ mod recovery_tests {
     }
 
     #[test]
-    fn fresh_stores_start_at_the_current_schema() {
+    fn fresh_stores_start_at_the_migration_sets_last_step() {
         let directory = TempDir::new().expect("fixture");
-        let store = Database::open(&directory.path().join("fresh.sqlite"), KEY.to_vec())
-            .expect("fresh store");
-        assert_eq!(schema_version(&store.connection), SCHEMA_VERSION);
+        let store =
+            Database::create(&directory.path().join("fresh.sqlite"), &key()).expect("fresh store");
+        assert_eq!(
+            library::MIGRATIONS
+                .progress(&store.connection)
+                .expect("progress"),
+            kafkade_store::Progress::At { step: 1, last: 1 }
+        );
+        let archive = store.archive().expect("archive");
+        assert!(archive.exercises.is_empty() && archive.routines.is_empty());
+        assert!(archive.workouts.is_empty() && archive.layout.unfiled.is_empty());
         assert_eq!(
             store.archive().expect("archive").settings,
             Settings::default()
@@ -2710,7 +2235,7 @@ mod recovery_tests {
             .merge_exercises(&sources, &target, &preview.fingerprint)
             .expect("merge");
         store.close().map_err(|(_, e)| e).expect("close");
-        let reopened = Database::open_existing(&path, KEY.to_vec()).expect("reopen");
+        let reopened = reopen(&path).expect("reopen");
         let defaults = reopened.archive().expect("archive").settings.rest_defaults;
         assert_eq!(
             defaults.into_iter().collect::<Vec<_>>(),
@@ -2720,15 +2245,13 @@ mod recovery_tests {
     }
 
     #[test]
-    fn schema_three_stores_and_version_two_archives_upgrade_while_newer_ones_are_refused() {
+    fn version_two_archives_upgrade_while_newer_ones_are_refused() {
         let directory = TempDir::new().expect("fixture");
         let path = directory.path().join("schema3.sqlite");
         let store = fixture(&path, "Synthetic schema three");
         let expected = store.archive().expect("archive");
-        fake_schema(&store, 3);
         store.close().map_err(|(_, e)| e).expect("close");
-        let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
-        assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
+        let upgraded = reopen(&path).expect("upgrade");
         assert_eq!(upgraded.archive().expect("archive"), expected);
 
         let mut json = serde_json::to_value(&expected).expect("json");
@@ -2740,16 +2263,6 @@ mod recovery_tests {
             parse_archive(&serde_json::to_vec(&json).expect("newer")),
             Err(DataError::Backup(_))
         ));
-
-        upgraded
-            .connection
-            .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
-            .expect("newer schema");
-        upgraded.close().map_err(|(_, e)| e).expect("close");
-        assert!(matches!(
-            Database::open_existing(&path, KEY.to_vec()),
-            Err(DataError::ExistingStore(_))
-        ));
     }
 
     #[test]
@@ -2758,18 +2271,26 @@ mod recovery_tests {
         let source = fixture(&directory.path().join("source.sqlite"), "Synthetic B");
         let expected = source.archive().expect("archive");
         let backup = source.export_backup(PHRASE.into()).expect("backup");
-        let mut destination = fixture(&directory.path().join("target.sqlite"), "Synthetic A");
-        let before = destination.archive().expect("archive");
+        let target = directory.path().join("target.sqlite");
         assert!(
-            destination
-                .restore_backup_with_id(backup.clone(), "wrong".into(), RECEIPT.into())
-                .is_err()
+            Database::create_restored_with_id(
+                &target,
+                &key(),
+                backup.clone(),
+                "wrong".into(),
+                RECEIPT.into()
+            )
+            .is_err()
         );
-        assert_eq!(destination.archive().expect("archive"), before);
-        assert_eq!(destination.restore_receipt().expect("receipt"), None);
-        destination
-            .restore_backup_with_id(backup.clone(), PHRASE.into(), RECEIPT.into())
-            .expect("restore");
+        assert!(!target.exists(), "a wrong passphrase leaves no library");
+        let destination = Database::create_restored_with_id(
+            &target,
+            &key(),
+            backup.clone(),
+            PHRASE.into(),
+            RECEIPT.into(),
+        )
+        .expect("restore");
         assert_eq!(destination.archive().expect("archive"), expected);
         assert_eq!(
             destination.restore_receipt().expect("receipt").as_deref(),
@@ -2785,7 +2306,7 @@ mod recovery_tests {
         );
         let recovered = Database::create_restored_with_id(
             &directory.path().join("candidate.sqlite"),
-            vec![99; 32],
+            &DatabaseKey::from_bytes(&[99; 32]),
             backup,
             PHRASE.into(),
             RECEIPT.into(),
@@ -2845,8 +2366,7 @@ mod recovery_tests {
             PHRASE.into(),
         )
         .expect("archive");
-        let mut database =
-            Database::open_existing(&root.join("target.sqlite"), KEY.to_vec()).expect("open");
+        let mut database = reopen(&root.join("target.sqlite")).expect("open");
         database
             .replace_archive_observed(&archive, Some(RECEIPT), |after_commit| {
                 if after_commit == committed {
@@ -2895,9 +2415,7 @@ mod recovery_tests {
                 directory.path().join("boundary").exists(),
                 "worker did not reach boundary"
             );
-            let reopened =
-                Database::open_existing(&directory.path().join("target.sqlite"), KEY.to_vec())
-                    .expect("reopen");
+            let reopened = reopen(&directory.path().join("target.sqlite")).expect("reopen");
             assert_eq!(
                 reopened.archive().expect("archive"),
                 if committed { expected } else { original }
@@ -2921,17 +2439,8 @@ mod recovery_tests {
         (store, workout)
     }
 
-    fn raw_schema(path: &Path) -> u32 {
-        let connection = Connection::open(path).expect("raw open");
-        let hex: String = KEY.iter().map(|byte| format!("{byte:02x}")).collect();
-        connection
-            .pragma_update(None, "key", format!("x'{hex}'"))
-            .expect("key");
-        schema_version(&connection)
-    }
-
     #[test]
-    fn schema_eight_stores_and_version_seven_archives_read_unchanged_and_mark_schema_nine() {
+    fn version_seven_archives_read_unchanged() {
         let directory = TempDir::new().expect("fixture");
         let path = directory.path().join("schema8.sqlite");
         let (store, _) = finished_fixture(&path, "Synthetic schema eight");
@@ -2941,25 +2450,16 @@ mod recovery_tests {
                 workouts.iter().map(ToString::to_string).collect()
             })
             .expect("bodies");
-        fake_schema(&store, PAUSES_SCHEMA);
         store.close().map_err(|(_, e)| e).expect("close");
 
-        // An interruption before the bump commits leaves schema 8.
-        let interrupted = std::panic::catch_unwind(|| {
-            Database::open_with_mode(&path, KEY.to_vec(), false, || panic!("interrupted"))
-        });
-        assert!(interrupted.is_err());
-        assert_eq!(raw_schema(&path), PAUSES_SCHEMA);
-
-        let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
-        assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
+        let upgraded = reopen(&path).expect("upgrade");
         assert_eq!(upgraded.archive().expect("archive"), expected);
         let after: Vec<String> = read_bodies(&upgraded.connection, "SELECT body FROM workouts")
             .map(|workouts: Vec<serde_json::Value>| {
                 workouts.iter().map(ToString::to_string).collect()
             })
             .expect("bodies");
-        assert_eq!(after, bodies, "the version bump rewrites no records");
+        assert_eq!(after, bodies, "reopening rewrites no records");
 
         let mut json = serde_json::to_value(&expected).expect("json");
         for version in [5, 6, 7] {
@@ -2973,8 +2473,7 @@ mod recovery_tests {
     }
 
     #[test]
-    fn schema_nine_stores_and_version_eight_archives_read_with_default_plates_and_mark_schema_ten()
-    {
+    fn version_eight_archives_read_with_default_plates() {
         let directory = TempDir::new().expect("fixture");
         let path = directory.path().join("schema9.sqlite");
         let (store, _) = finished_fixture(&path, "Synthetic schema nine");
@@ -2990,17 +2489,9 @@ mod recovery_tests {
             !settings.contains("plates"),
             "default inventories are not written"
         );
-        fake_schema(&store, EDIT_MARK_SCHEMA);
         store.close().map_err(|(_, e)| e).expect("close");
 
-        let interrupted = std::panic::catch_unwind(|| {
-            Database::open_with_mode(&path, KEY.to_vec(), false, || panic!("interrupted"))
-        });
-        assert!(interrupted.is_err());
-        assert_eq!(raw_schema(&path), EDIT_MARK_SCHEMA);
-
-        let mut upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
-        assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
+        let mut upgraded = reopen(&path).expect("upgrade");
         assert_eq!(upgraded.archive().expect("archive"), expected);
 
         let mut json = serde_json::to_value(&expected).expect("json");
@@ -3026,8 +2517,7 @@ mod recovery_tests {
     }
 
     #[test]
-    fn schema_ten_stores_and_version_nine_archives_read_with_the_default_scheme_and_mark_schema_eleven()
-     {
+    fn version_nine_archives_read_with_the_default_scheme() {
         let directory = TempDir::new().expect("fixture");
         let path = directory.path().join("schema10.sqlite");
         let (store, _) = finished_fixture(&path, "Synthetic schema ten");
@@ -3045,17 +2535,9 @@ mod recovery_tests {
         );
         let json = serde_json::to_string(&expected).expect("json");
         assert!(!json.contains("generated"), "no generated sets, no field");
-        fake_schema(&store, PLATES_SCHEMA);
         store.close().map_err(|(_, e)| e).expect("close");
 
-        let interrupted = std::panic::catch_unwind(|| {
-            Database::open_with_mode(&path, KEY.to_vec(), false, || panic!("interrupted"))
-        });
-        assert!(interrupted.is_err());
-        assert_eq!(raw_schema(&path), PLATES_SCHEMA);
-
-        let mut upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
-        assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
+        let mut upgraded = reopen(&path).expect("upgrade");
         assert_eq!(upgraded.archive().expect("archive"), expected);
 
         let mut json = serde_json::to_value(&expected).expect("json");
@@ -3101,8 +2583,7 @@ mod recovery_tests {
         let root = Path::new(&root);
         let committed = std::env::var("ROOK_DB_TEST_COMMITTED").expect("boundary") == "true";
         let workout = std::fs::read_to_string(root.join("workout")).expect("id");
-        let mut database =
-            Database::open_existing(&root.join("target.sqlite"), KEY.to_vec()).expect("open");
+        let mut database = reopen(&root.join("target.sqlite")).expect("open");
         let mut edit = database.begin_history_edit(&workout).expect("begin");
         let set = edit.workout().exercises[0].sets[0].id.clone();
         edit.set_kind(&set, SetKind::Drop).expect("edit");
@@ -3154,7 +2635,7 @@ mod recovery_tests {
                 directory.path().join("boundary").exists(),
                 "worker did not reach boundary"
             );
-            let reopened = Database::open_existing(&path, KEY.to_vec()).expect("reopen");
+            let reopened = reopen(&path).expect("reopen");
             assert_eq!(
                 reopened.archive().expect("archive"),
                 if committed {
@@ -3198,62 +2679,8 @@ mod recovery_tests {
     }
 
     #[test]
-    fn schema_eleven_stores_open_in_the_order_shown_before() {
+    fn every_older_archive_gets_the_starting_order() {
         let directory = TempDir::new().expect("fixture");
-        let path = directory.path().join("schema11.sqlite");
-        let store = named_routines(&path, &["b", "A", "C", "a", "a"]);
-        let created = store.archive().expect("archive");
-        let expected = alphabetical(created.clone());
-        assert_ne!(created, expected, "new routines go last");
-        fake_schema(&store, WARMUPS_SCHEMA);
-        store.close().map_err(|(_, e)| e).expect("close");
-
-        let interrupted = std::panic::catch_unwind(|| {
-            Database::open_with_mode(&path, KEY.to_vec(), false, || panic!("interrupted"))
-        });
-        assert!(interrupted.is_err());
-        assert_eq!(raw_schema(&path), WARMUPS_SCHEMA);
-        let original = Connection::open(&path).expect("raw reopen");
-        original
-            .pragma_update(None, "key", format!("x'{}'", "47".repeat(32)))
-            .expect("key");
-        let table = original.prepare("SELECT body FROM routine_layout");
-        assert!(
-            table.is_err_and(|error| error.to_string().contains("no such table")),
-            "the interrupted step left no table"
-        );
-        assert_eq!(
-            read_archive_before_layout(&original).expect("original"),
-            expected
-        );
-        drop(original);
-
-        let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
-        assert_eq!(schema_version(&upgraded.connection), ROUTINE_LAYOUT_SCHEMA);
-        assert_eq!(upgraded.archive().expect("archive"), expected);
-        upgraded.close().map_err(|(_, e)| e).expect("close");
-        let reopened = Database::open_existing(&path, KEY.to_vec()).expect("reopen");
-        assert_eq!(reopened.archive().expect("archive"), expected);
-    }
-
-    #[test]
-    fn every_older_schema_and_archive_gets_the_starting_order() {
-        let directory = TempDir::new().expect("fixture");
-        for schema in EXERCISE_CATALOG_SCHEMA..=WARMUPS_SCHEMA {
-            let path = directory.path().join(format!("schema{schema}.sqlite"));
-            let store = named_routines(&path, &["b", "A", "C"]);
-            let expected = alphabetical(store.archive().expect("archive"));
-            fake_schema(&store, schema);
-            store.close().map_err(|(_, e)| e).expect("close");
-            let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
-            assert_eq!(schema_version(&upgraded.connection), SCHEMA_VERSION);
-            assert_eq!(
-                upgraded.archive().expect("archive"),
-                expected,
-                "schema {schema}"
-            );
-        }
-
         let mut store = named_routines(&directory.path().join("now.sqlite"), &["b", "A", "C"]);
         store.create_routine_folder("Folder", None).expect("folder");
         let current = store.archive().expect("archive");
@@ -3291,13 +2718,6 @@ mod recovery_tests {
         assert_eq!(parsed.layout.unfiled.len(), 3);
         assert_eq!(parsed, alphabetical(parsed.clone()));
         assert_eq!(parsed, parse_archive(&bytes).expect("second parse"));
-        let directory = TempDir::new().expect("fixture");
-        for schema in [1, 2] {
-            let path = directory.path().join(format!("schema{schema}.sqlite"));
-            legacy_store(&path, schema, &legacy);
-            let upgraded = Database::open_existing(&path, KEY.to_vec()).expect("upgrade");
-            assert_eq!(upgraded.archive().expect("archive"), parsed);
-        }
     }
 
     #[test]
@@ -3346,12 +2766,13 @@ mod recovery_tests {
                 .write_all(&serde_json::to_vec(&json).expect("bytes"))
                 .expect("write");
             writer.finish().expect("finish");
-            let refused = store.restore_backup(backup, PHRASE.into(), true);
+            let path = directory.path().join("restored.sqlite");
+            let refused = Database::create_restored(&path, &key(), backup, PHRASE.into());
             assert!(
                 matches!(refused, Err(DataError::Backup(message)) if message.contains("invalid")),
                 "{rule}"
             );
-            assert_eq!(store.archive().expect("archive"), before, "{rule}");
+            assert!(!path.exists(), "{rule}: nothing was created");
         }
 
         let mut empty = serde_json::to_value(&before).expect("json");
@@ -3369,8 +2790,7 @@ mod recovery_tests {
         let root = Path::new(&root);
         let committed = std::env::var("ROOK_DB_TEST_COMMITTED").expect("boundary") == "true";
         let folder = std::fs::read_to_string(root.join("folder")).expect("id");
-        let mut database =
-            Database::open_existing(&root.join("target.sqlite"), KEY.to_vec()).expect("open");
+        let mut database = reopen(&root.join("target.sqlite")).expect("open");
         database
             .delete_routine_folder_observed(&folder, true, |after_commit| {
                 if after_commit == committed {
@@ -3424,7 +2844,7 @@ mod recovery_tests {
                 directory.path().join("boundary").exists(),
                 "worker did not reach boundary"
             );
-            let reopened = Database::open_existing(&path, KEY.to_vec()).expect("reopen");
+            let reopened = reopen(&path).expect("reopen");
             assert_eq!(
                 reopened.archive().expect("archive"),
                 if committed { expected } else { original }

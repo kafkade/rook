@@ -72,9 +72,10 @@ choices that materially affect scope, architecture, security, or recovery.
 - Approved storage: **SQLCipher**, with a random Keychain-protected key
   accessible when unlocked. Portable backups use **age passphrase encryption**.
   On 2026-12-26 the maintainer approved adopting kafkade-core's shared vault
-  format (ADR 0017): Apple's CommonCrypto instead of OpenSSL, shared safe
-  opening (Phase 1), and the shared backup file with a fixed work factor
-  (Phase 2). Not built yet; today's backup layout is dropped, not imported.
+  format (ADR 0017): Apple's CommonCrypto instead of OpenSSL and shared safe
+  opening (Phase 1, built in spec 008), and the shared backup file with a fixed
+  work factor (Phase 2, not built yet; today's backup layout is dropped, not
+  imported).
 - The prototype starts empty with an optional example routine, supports kg/lb,
   and requires confirmation before replacing data during restore.
 - rook is licensed AGPL-3.0-only with the names policy in `TRADEMARKS.md`

@@ -56,6 +56,12 @@ backup file in Phase 2. After that, backups in today's layout, and the older
 archive versions inside them (R-06), no longer restore. Until kafkade-core's
 Phase 4, daily use holds only data you can afford to lose.
 
+Built 2026-12-27 by [spec 008](../specs/008-kafkade-core-store/spec.md): N-02 runs on
+kafkade-core's shared storage and keys (`v0.2.0`). kafkade-store's migration runner
+replaces rook's own store migrations, and libraries from earlier builds are refused,
+not migrated, so R-06's store-migration criteria no longer apply; its archive
+criteria still do. Every restore now goes into a new library with a new key.
+
 | ID | Requirement | Acceptance criteria | Source |
 | --- | --- | --- | --- |
 | R-01 | Routines (J1) | Create and edit routines; the first run is empty with an optional example routine; routine edits never alter historical workouts. | `PRODUCT.md` |
