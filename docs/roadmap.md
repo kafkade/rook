@@ -43,9 +43,10 @@ Personal daily use on the maintainer's iPhone with Kafkade signing.
 21. [#34](https://github.com/kafkade/rook/issues/34) Import Hevy CSV
 22. [#35](https://github.com/kafkade/rook/issues/35) Backup reminders
 23. [#151](https://github.com/kafkade/rook/issues/151) Adopt kafkade-core's shared store and keys (Phase 1 pilot)
-24. [#36](https://github.com/kafkade/rook/issues/36) Physical-device verification (T5) and Kafkade signing
-25. [#37](https://github.com/kafkade/rook/issues/37) Decide the permanent bundle identifier
-26. [#38](https://github.com/kafkade/rook/issues/38) Alpha daily-driver sign-off
+24. [#158](https://github.com/kafkade/rook/issues/158) Adopt kafkade-core v0.2.1: KafkadeKit and the shared checks
+25. [#36](https://github.com/kafkade/rook/issues/36) Physical-device verification (T5) and Kafkade signing
+26. [#37](https://github.com/kafkade/rook/issues/37) Decide the permanent bundle identifier
+27. [#38](https://github.com/kafkade/rook/issues/38) Alpha daily-driver sign-off
 
 ## Beta: Training depth
 

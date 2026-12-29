@@ -175,7 +175,7 @@ test updates this table.
 | SC-004 | Quickstart step 4 (median of five launches, before and after) | Pass | Same simulator, before (2026-12-25 result bundle) vs after (final run): `testEmptyFirstRunHasNoFabricatedHistory` 7.14 s → 6.94 s, `testExampleWorkoutPersistsAndFinishesIntoHistory` 12.60 s → 12.75 s (+1.1%); one run each, not a median of five |
 | SC-005 | `bash scripts/check-apple.sh` OpenSSL scan; `rook-db` test `no_workout_text_in_any_library_file` | Pass | Release OpenSSL scan passed; `no_workout_text_in_any_library_file` passed |
 | SC-006 | `xcodebuild … -only-testing:RookUITests/RookUITests` restore cases | Pass | `SIMULATOR_UDID=<rook UI tests sim> bash scripts/check-apple.sh` passed 2026-12-27 ("Native suite passed: 59 tests without skips"): the seven interruption tests and 28 recovery tests passed |
-| SC-007 | Maintainer confirms the report reached kafkade/kafkade-core#25 | Blocked: maintainer gate G4 | Report ready in `pilot-report.md`; not yet posted to kafkade/kafkade-core#25 |
+| SC-007 | Maintainer confirms the report reached kafkade/kafkade-core#25 | Pass | Posted 2026-12-28: [comment on #25](https://github.com/kafkade/kafkade-core/issues/25#issuecomment-8175431175) |
 | Both languages | `bash scripts/check-rust.sh`; `cargo +1.91 check --workspace --all-targets --all-features --locked`; `cargo deny check`; `SIMULATOR_UDID=<id> bash scripts/check-apple.sh` | Pass | `bash scripts/check-rust.sh` passed 2026-12-27; `cargo +1.91 check … --locked`, `cargo deny check`, `bash scripts/check-repository.sh` and `SIMULATOR_UDID=<rook UI tests sim> bash scripts/check-apple.sh` passed 2026-12-27 ("Native suite passed: 59 tests without skips") |
 
 ### Maintainer gates
