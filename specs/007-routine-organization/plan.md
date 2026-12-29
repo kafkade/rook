@@ -4,7 +4,7 @@
 
 **Input**: Feature specification from `specs/007-routine-organization/spec.md` (accepted 2026-12-25; D1 = A, D2 = A, D3 = B, D4 = A)
 
-**Status**: Accepted 2026-12-25. The first pull request (Rust, migration, archive, bindings) merged as #144; the second (the app) was authorized 2026-12-29 and is implemented.
+**Status**: Accepted 2026-12-25. The first pull request (Rust, migration, archive, bindings) merged as #144; the second (the app) was authorized 2026-12-29 and merged as #160.
 
 ## Summary
 

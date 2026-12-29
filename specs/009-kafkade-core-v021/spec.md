@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-28
 
-**Status**: Accepted 2026-12-28
+**Status**: Accepted 2026-12-28; implemented 2026-12-29 (#159); pilot report updated 2026-12-28
 
 **Input**: User description: "the adoption of the new version of kafkade-core" (issue #158). kafkade-core
 [`v0.2.1`](https://github.com/kafkade/kafkade-core/releases/tag/v0.2.1) completes what the Phase 1

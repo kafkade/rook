@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-25
 
-**Status**: Accepted 2026-12-25
+**Status**: Accepted 2026-12-25; implemented 2026-12-29 (#144, #160)
 
 **Input**: User description: issue #31 "Routine organization: folders, reorder, duplicate" (Alpha step 17, release requirement R-21). A growing routine list becomes hard to navigate. Add folders, manual ordering, and duplicate routine. Acceptance: folders and order persist and export; duplicate creates independent routine IDs. This changes persisted data (store schema 11 and archive version 10 today), so plan the migration and the restore of older backups.
 

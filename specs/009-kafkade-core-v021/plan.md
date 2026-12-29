@@ -132,7 +132,7 @@ SECURITY.md, docs/dependencies.md, CHANGELOG.md, specs/008 pilot report follow-u
 | FR-010 | Pilot report comment updated on kafkade/kafkade-core#25 | Pass | https://github.com/kafkade/kafkade-core/issues/25#issuecomment-8177015679 |
 | FR-011 | Review of `SECURITY.md`, `docs/dependencies.md`, ADR 0001 note | Pass | SECURITY.md, docs/dependencies.md, ADR 0001 note, CHANGELOG updated; markdownlint clean in `check-repository.sh` |
 | SC-001 | Recovery test counting Keychain items against library folders after first launch and two restores | Pass | `testEveryRestoreMakesANewLibraryWithANewKey` (one item after each of two restores) and `testTheKeyIsKeptByTheSharedKeychainUnderTheLibraryID` |
-| SC-002 | FR-008 tests in CI on the pull request | Pending | Local `check-rust.sh` passed; CI evidence comes with the pull request |
+| SC-002 | FR-008 tests in CI on the pull request | Pass | PR #159, run [52469125168](https://github.com/kafkade/rook/actions/runs/52469125168): "Rust validation" passed with all six `shared_checks` tests on Linux/OpenSSL; "Apple validation", "Minimum Rust validation", "Dependency policy" and `CI Pass` passed |
 | SC-003 | FR-005 test; hardware part recorded for #36 | Pass (simulator) | FR-005 test; the hardware part stays with #36 |
 | SC-004 | Same-simulator launch comparison against spec 008's run | Pass | Same simulator as spec 008: `testEmptyFirstRunHasNoFabricatedHistory` 6.94 s → 6.95 s, `testExampleWorkoutPersistsAndFinishesIntoHistory` 12.75 s → 12.42 s (one run each) |
 | SC-005 | Full `scripts/check-apple.sh` | Pass | `SIMULATOR_UDID=5CC1ECE4-… bash scripts/check-apple.sh` exit 0: 65 native tests without skips, every required identity passed (2026-12-28) |
