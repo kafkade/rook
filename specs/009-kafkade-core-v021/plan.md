@@ -120,23 +120,23 @@ SECURITY.md, docs/dependencies.md, CHANGELOG.md, specs/008 pilot report follow-u
 
 | Criterion | Command or procedure | Result | Evidence |
 | --- | --- | --- | --- |
-| FR-001 | `cargo tree -i kafkade-store` / `-i kafkade-testkit` show `v0.2.1` (testkit dev only); committed `Package.resolved` shows KafkadeKit `0.2.1`; `cargo deny check` | Pending | |
-| FR-002 | Recovery test `testTheKeyIsKeptByTheSharedKeychainUnderTheLibraryID`: one item `database.<id>` in rook's service per library | Pending | |
-| FR-003 | Recovery test mapping `notAvailableNow` to "unavailable" (injected lock) and missing to a restore prompt; review: no SecItem calls outside Debug fixtures | Pending | |
-| FR-004 | Recovery test: an existing item makes first launch refuse without replacing it | Pending | |
-| FR-005 | Recovery test reading `FileProtector.inspect` after create and restore (exclusion on simulator, class on hardware, #36) | Pending | |
-| FR-006 | UI capture with the app backgrounded shows `RookCoverView`; existing privacy tests pass | Pending | |
-| FR-007 | The seven interrupted-restore UI tests and recovery tests, incl. candidate verification and key deletion | Pending | |
-| FR-008 | `cargo test -p rook-db shared_checks` (C1–C4) in `check-rust.sh` | Pending | |
-| FR-009 | C2 `secrecy::check` over every message; scan with made-up keys | Pending | |
-| FR-010 | Pilot report comment updated on kafkade/kafkade-core#25 | Pending | |
-| FR-011 | Review of `SECURITY.md`, `docs/dependencies.md`, ADR 0001 note | Pending | |
-| SC-001 | Recovery test counting Keychain items against library folders after first launch and two restores | Pending | |
-| SC-002 | FR-008 tests in CI on the pull request | Pending | |
-| SC-003 | FR-005 test; hardware part recorded for #36 | Pending | |
-| SC-004 | Same-simulator launch comparison against spec 008's run | Pending | |
-| SC-005 | Full `scripts/check-apple.sh` | Pending | |
-| SC-006 | Release scan for `KafkadeTestSupport`/`kafkade_testkit`; review for rook Keychain/protection code | Pending | |
+| FR-001 | `cargo tree -i kafkade-store` / `-i kafkade-testkit` show `v0.2.1` (testkit dev only); committed `Package.resolved` shows KafkadeKit `0.2.1`; `cargo deny check` | Pass | `cargo tree` shows kafkade-store and kafkade-testkit v0.2.1 `?tag=v0.2.1#317929b4`, testkit dev-only and not in rook-ffi; `Package.resolved` KafkadeKit 0.2.1 @317929b; `cargo deny check` ok (2026-12-28) |
+| FR-002 | Recovery test `testTheKeyIsKeptByTheSharedKeychainUnderTheLibraryID`: one item `database.<id>` in rook's service per library | Pass | `testTheKeyIsKeptByTheSharedKeychainUnderTheLibraryID` passed |
+| FR-003 | Recovery test mapping `notAvailableNow` to "unavailable" (injected lock) and missing to a restore prompt; review: no SecItem calls outside Debug fixtures | Pass | `testALockedKeychainIsNeverAMissingKey` (injected `notAvailableNow`) and `testMissingAndInvalidKeyRecoveryRetainsOriginalUntilReopen` passed; review: SecItem only in Debug fixtures (T034) |
+| FR-004 | Recovery test: an existing item makes first launch refuse without replacing it | Pass | `testAnExistingKeyItemIsNeverReplaced` passed |
+| FR-005 | Recovery test reading `FileProtector.inspect` after create and restore (exclusion on simulator, class on hardware, #36) | Pass (simulator) | `testEveryLibraryFolderIsProtectedAndKeptOutOfBackups` passed; the class is asserted on hardware only (#36) |
+| FR-006 | UI capture with the app backgrounded shows `RookCoverView`; existing privacy tests pass | Pass | `testTheAppSwitcherShowsRooksCover` passed: root and presented workout each covered while inactive; hiding is kafkade-core's `CoverTests` |
+| FR-007 | The seven interrupted-restore UI tests and recovery tests, incl. candidate verification and key deletion | Pass | Seven interrupted-restore UI tests 7/7; recovery suite passed |
+| FR-008 | `cargo test -p rook-db shared_checks` (C1–C4) in `check-rust.sh` | Pass | Six `shared_checks` tests pass in `check-rust.sh`; T028 proved each fails when planted |
+| FR-009 | C2 `secrecy::check` over every message; scan with made-up keys | Pass | `c2_no_key_in_error_text`, `c1_c2_nothing_readable_and_no_key_at_rest` |
+| FR-010 | Pilot report comment updated on kafkade/kafkade-core#25 | Pass | https://github.com/kafkade/kafkade-core/issues/25#issuecomment-8177015679 |
+| FR-011 | Review of `SECURITY.md`, `docs/dependencies.md`, ADR 0001 note | Pass | SECURITY.md, docs/dependencies.md, ADR 0001 note, CHANGELOG updated; markdownlint clean in `check-repository.sh` |
+| SC-001 | Recovery test counting Keychain items against library folders after first launch and two restores | Pass | `testEveryRestoreMakesANewLibraryWithANewKey` (one item after each of two restores) and `testTheKeyIsKeptByTheSharedKeychainUnderTheLibraryID` |
+| SC-002 | FR-008 tests in CI on the pull request | Pending | Local `check-rust.sh` passed; CI evidence comes with the pull request |
+| SC-003 | FR-005 test; hardware part recorded for #36 | Pass (simulator) | FR-005 test; the hardware part stays with #36 |
+| SC-004 | Same-simulator launch comparison against spec 008's run | Pass | Same simulator as spec 008: `testEmptyFirstRunHasNoFabricatedHistory` 6.94 s → 6.95 s, `testExampleWorkoutPersistsAndFinishesIntoHistory` 12.75 s → 12.42 s (one run each) |
+| SC-005 | Full `scripts/check-apple.sh` | Pass | `SIMULATOR_UDID=5CC1ECE4-… bash scripts/check-apple.sh` exit 0: 65 native tests without skips, every required identity passed (2026-12-28) |
+| SC-006 | Release scan for `KafkadeTestSupport`/`kafkade_testkit`; review for rook Keychain/protection code | Pass | The same run's Release scan for `KafkadeTestSupport|kafkade_testkit` passed; T034 review |
 | Both languages | `bash scripts/check-rust.sh`; `cargo +1.91 check … --locked`; `cargo deny check`; `bash scripts/check-repository.sh`; `SIMULATOR_UDID=<id> bash scripts/check-apple.sh` | Pending | |
 
 ### Maintainer gates
@@ -147,7 +147,33 @@ SECURITY.md, docs/dependencies.md, CHANGELOG.md, specs/008 pilot report follow-u
 
 ## Revisions
 
+- 2026-12-28, from `/speckit-analyze` before implementation: tasks gain a lock-state test for
+  FR-003 (a `KeychainStore` double returning `.notAvailableNow`), registration of every new native
+  test in `REQUIRED_NATIVE_TESTS`, the `Device key item.Contents` citation, and a cover test for
+  FR-006; the spec's edge case for earlier-build libraries matches the data model (reported as
+  leftovers, restore offered, untouched); FR-011 names the ADR 0001 note; FR-009's wording is
+  clarified.
+- 2026-12-28, T005: on the local simulator, `RookKeychainAccessGroup` expands to a 27-character group
+  (an 11-character team prefix and `com.kafkade.rook`), and `SystemKeychain` saves, reads and
+  deletes under it; the probe stays as `testTheInfoPlistAccessGroupKeepsASharedKeychainItem`.
+  `Package.resolved` is committed with `git add -f`, as kafkade-core's conventions say, instead of a
+  `.gitignore` exception; `ci-policy.py` allows exactly that file. XcodeGen now writes
+  `apple/Rook/Info.plist` (versions from the build settings) and `apple/Rook/Rook.entitlements`.
+  `apple/Rook/KafkadeKit.swift` re-exports `KafkadeKeychain` so tests use the app's copy.
+- 2026-12-28 (implementation): `KafkadeKit.swift` also re-exports `KafkadeProtection`. First launch
+  writes the selector through the metadata checkpoints, so recovery tests arm failure points after
+  seeding, and the Debug UI-test boundary fires only once the test restore starts
+  (`RookRepository.testBoundaryArmed`). With no root library, a restore interrupted after corrupt
+  metadata reports `needsRecovery` instead of `notApplied`, and its candidate's key is removed by the
+  confirmed retry rather than by `reconcile`. XCUITest still lists a hidden `List`'s rows, so
+  `testTheAppSwitcherShowsRooksCover` checks that the root and the presented workout each show the
+  cover, and leaves hiding to kafkade-core's own tests. The restore interruption check reads the
+  archive from the original instead of decrypting a backup, so each run stays fast; the other
+  checks decrypt real backups.
+
 ## Approval
 
 | Date | Gate | Decision |
 | --- | --- | --- |
+| 2026-12-28 | Plan (G1) | Accepted by the maintainer by starting implementation: "/speckit-implement" |
+| 2026-12-28 | Implementation (G2) | Authorized for all tasks: "/speckit-implement" |

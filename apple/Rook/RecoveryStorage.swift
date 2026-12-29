@@ -1,24 +1,42 @@
 import Darwin
 import Foundation
+import KafkadeKeychain
+import KafkadeProtection
+import RookKit
 
+/// One library, by its kafkade-crypt library id in lowercase hexadecimal. The id names both its
+/// folder, `stores/<library>/`, and its Keychain item, `database.<library>` (spec 009, D1).
 struct StoreReference: Codable, Equatable, Sendable {
-    let generation: String?
-    let keyGeneration: String?
+    let library: String
 
-    static let legacy = StoreReference(generation: nil, keyGeneration: nil)
+    /// A new library's reference, from 16 random bytes made by kafkade-core.
+    static func new() throws -> StoreReference {
+        let bytes = try newLibraryId()
+        return StoreReference(library: bytes.map { String(format: "%02x", $0) }.joined())
+    }
 
     func validate() throws {
-        for value in [generation, keyGeneration].compactMap({ $0 }) {
-            guard let id = UUID(uuidString: value), id.uuidString.lowercased() == value,
-                  value != "00000000-0000-0000-0000-000000000000" else {
+        guard library.count == 32, library.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else {
+            throw StorageFailure.recovery("Recovery metadata has an invalid reference.")
+        }
+    }
+
+    func libraryID() throws -> LibraryID {
+        try validate()
+        var bytes = Data()
+        var index = library.startIndex
+        while index < library.endIndex {
+            let next = library.index(index, offsetBy: 2)
+            guard let byte = UInt8(library[index..<next], radix: 16) else {
                 throw StorageFailure.recovery("Recovery metadata has an invalid reference.")
             }
+            bytes.append(byte)
+            index = next
         }
-        // Every library has its own key (spec 008, D3), so a reference names one generation for
-        // both its files and its Keychain account, and can't point at another library's key.
-        guard generation == keyGeneration else {
-            throw StorageFailure.recovery("Recovery metadata has an invalid key reference.")
+        guard let id = LibraryID(bytes: bytes) else {
+            throw StorageFailure.recovery("Recovery metadata has an invalid reference.")
         }
+        return id
     }
 }
 
@@ -33,7 +51,8 @@ struct RestoreOperation: Codable, Equatable, Sendable {
     var version = 1
     let id: String
     let original: StoreReference?
-    let selectedBefore: StoreReference
+    /// The library selected when the restore began; nil when none was.
+    let selectedBefore: StoreReference?
     let target: StoreReference
     let unknownOriginal: Bool
     var obsolete: [StoreReference]
@@ -49,11 +68,8 @@ struct RecoveryFiles: Sendable {
 
     func database(_ reference: StoreReference) throws -> URL {
         try reference.validate()
-        if let id = reference.generation {
-            return root.appendingPathComponent("stores", isDirectory: true)
-                .appendingPathComponent(id, isDirectory: true).appendingPathComponent("rook.sqlite")
-        }
-        return root.appendingPathComponent("rook.sqlite")
+        return root.appendingPathComponent("stores", isDirectory: true)
+            .appendingPathComponent(reference.library, isDirectory: true).appendingPathComponent("rook.sqlite")
     }
 
     func checkPath(_ url: URL) throws {
@@ -89,36 +105,30 @@ struct RecoveryFiles: Sendable {
         URL(fileURLWithPath: database.path + ".kchk")
     }
 
-    /// Gives the key check beside `database` the same protection as the database (spec 008, R8).
-    func protectKeyCheck(of database: URL) throws {
-        let keyCheck = Self.keyCheck(of: database)
-        do {
-            if try exists(keyCheck) { try protect(keyCheck) }
-        } catch let failure as StorageFailure {
-            throw failure
-        } catch {
-            throw StorageFailure.message("The library’s key check couldn’t be protected. Unlock the device and retry.")
+    /// Protects rook's storage folder and everything in it, every library included, with
+    /// kafkade-core's `KafkadeProtection`: complete protection, excluded from device backups, and read
+    /// back before anything is used (spec 009, FR-005). Files made later take the folder's class.
+    func protectLibraries() throws {
+        let protector = FileProtector()
+        for result in [protector.protect(root, with: .complete), protector.excludeFromBackup(root)] {
+            switch result {
+            case .applied:
+                continue
+            case .notSupported:
+                #if os(iOS)
+                throw StorageFailure.message("rook’s storage couldn’t be protected. Unlock the device and retry.")
+                #else
+                continue
+                #endif
+            case .failed(let code):
+                throw StorageFailure.message("rook’s storage couldn’t be protected (error \(code)). Unlock the device and retry.")
+            }
         }
-    }
-
-    /// Files a library leaves beside its database: journals and the key check. A database that's
-    /// missing while any of these remain isn't a first launch.
-    func hasLibraryLeftovers(of database: URL) throws -> Bool {
-        for suffix in Self.librarySuffixes.dropFirst() {
-            if try exists(URL(fileURLWithPath: database.path + suffix)) { return true }
+        for (_, inspection) in protector.inspect(root) {
+            guard inspection.excludedFromBackup, inspection.protection == nil || inspection.protection == .complete else {
+                throw StorageFailure.message("rook’s storage isn’t fully protected. Unlock the device and retry.")
+            }
         }
-        return false
-    }
-
-    func protect(_ url: URL) throws {
-        try checkPath(url)
-        try FileManager.default.setAttributes(
-            [.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path
-        )
-        var protected = url
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try protected.setResourceValues(values)
     }
 
     func directory(_ url: URL) throws {
@@ -127,12 +137,8 @@ struct RecoveryFiles: Sendable {
             try directory(url.deletingLastPathComponent())
         }
         if !(try exists(url)) {
-            try FileManager.default.createDirectory(
-                at: url, withIntermediateDirectories: false,
-                attributes: [.protectionKey: FileProtectionType.complete]
-            )
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
         }
-        try protect(url)
     }
 
     func synchronize(_ url: URL) throws {
@@ -155,11 +161,10 @@ struct RecoveryFiles: Sendable {
         guard data.count <= 8192 else { throw StorageFailure.recovery("Recovery metadata exceeds its limit.") }
         let temporary = url.appendingPathExtension("pending")
         if try exists(temporary) { try remove(temporary) }
-        guard FileManager.default.createFile(
-            atPath: temporary.path, contents: nil,
-            attributes: [.protectionKey: FileProtectionType.complete]
-        ) else { throw StorageFailure.message("Recovery metadata could not be created. Check available storage.") }
-        try protect(temporary)
+        // The file takes the protected storage folder's class (protectLibraries).
+        guard FileManager.default.createFile(atPath: temporary.path, contents: nil) else {
+            throw StorageFailure.message("Recovery metadata could not be created. Check available storage.")
+        }
         let handle = try FileHandle(forWritingTo: temporary)
         do {
             try handle.write(contentsOf: data)
@@ -198,13 +203,12 @@ struct RecoveryFiles: Sendable {
                 throw StorageFailure.recovery("Recovery metadata has unsupported fields.")
             }
             for key in ["store", "original", "selectedBefore", "target"] {
-                if let reference = object[key] as? [String: Any],
-                   !Set(reference.keys).isSubset(of: ["generation", "keyGeneration"]) {
+                if let reference = object[key] as? [String: Any], Set(reference.keys) != ["library"] {
                     throw StorageFailure.recovery("Recovery metadata has unsupported references.")
                 }
             }
             if let obsolete = object["obsolete"] as? [[String: Any]],
-               obsolete.contains(where: { !Set($0.keys).isSubset(of: ["generation", "keyGeneration"]) }) {
+               obsolete.contains(where: { Set($0.keys) != ["library"] }) {
                 throw StorageFailure.recovery("Recovery metadata has unsupported references.")
             }
             return try JSONDecoder().decode(type, from: data)
@@ -233,46 +237,35 @@ struct RecoveryFiles: Sendable {
                 throw StorageFailure.recovery("This recovery operation is unsupported.")
             }
             try value.original?.validate()
-            try value.selectedBefore.validate()
+            try value.selectedBefore?.validate()
             try value.target.validate()
             try value.obsolete.forEach { try $0.validate() }
-            // Every restore prepares a new library with its own key (spec 008, D3).
-            guard value.target.generation == value.id, value.target.keyGeneration == value.id else {
+            // Every restore prepares a new library with its own id and key (spec 008 D3, spec 009 D1).
+            let earlier = [value.original, value.selectedBefore].compactMap { $0 } + value.obsolete
+            guard !earlier.contains(value.target) else {
                 throw StorageFailure.recovery("Recovery operation references conflict.")
             }
         }
         return value
     }
 
-    func hasArtifacts() throws -> Bool {
+    /// Whether storage holds anything besides the selected library and its selector: another
+    /// library, restore or preserved metadata, or files from a build before spec 009 (a library at
+    /// the root). Nothing here is opened, moved or removed.
+    func hasArtifacts(besides selected: StoreReference? = nil) throws -> Bool {
         let entries = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
         for entry in entries {
-            if entry.lastPathComponent == "stores" {
+            let name = entry.lastPathComponent
+            if name == "stores" {
                 try checkPath(entry)
-                if !(try FileManager.default.contentsOfDirectory(atPath: entry.path)).isEmpty { return true }
-            } else if entry.lastPathComponent.hasPrefix("restore-") ||
-                        entry.lastPathComponent.hasPrefix("active-store.") ||
-                        entry.lastPathComponent.hasPrefix("preserved-") {
+                let libraries = try FileManager.default.contentsOfDirectory(atPath: entry.path)
+                if libraries.contains(where: { $0 != selected?.library }) { return true }
+            } else if name.hasPrefix("restore-") || name.hasPrefix("preserved-") || name.hasPrefix("rook.sqlite") ||
+                        (name.hasPrefix("active-store.") && (selected == nil || name != "active-store.json")) {
                 return true
             }
         }
         return false
-    }
-
-    func hasOnlyPreparationMetadata() throws -> Bool {
-        let entries = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-        for entry in entries {
-            if entry.lastPathComponent == "stores" {
-                try checkPath(entry)
-                if !(try FileManager.default.contentsOfDirectory(atPath: entry.path)).isEmpty { return false }
-            } else if entry.lastPathComponent.hasPrefix("active-store.") ||
-                        entry.lastPathComponent.hasPrefix("preserved-") ||
-                        (entry.lastPathComponent.hasPrefix("restore-") &&
-                         entry.lastPathComponent != "restore-operation.json.pending") {
-                return false
-            }
-        }
-        return true
     }
 
     func preserveMetadata(_ url: URL) throws {
@@ -301,7 +294,7 @@ struct RecoveryFiles: Sendable {
     func removeStore(_ reference: StoreReference) throws {
         let database = try database(reference)
         let directory = database.deletingLastPathComponent()
-        if reference.generation != nil, try exists(directory) {
+        if try exists(directory) {
             let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
             let known = Set(Self.librarySuffixes.map { "rook.sqlite" + $0 })
             guard try names.allSatisfy({ name in
@@ -326,7 +319,7 @@ struct RecoveryFiles: Sendable {
                 }
             }
         }
-        if reference.generation != nil, try exists(directory) {
+        if try exists(directory) {
             try checkpoint("cleanup.beforeRemove")
             // Only an empty generation folder is removed; anything left in it is kept.
             guard rmdir(directory.path) == 0 else { throw posix("Remove an obsolete store") }

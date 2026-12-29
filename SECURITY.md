@@ -8,7 +8,9 @@ protections. This is not an independently audited implementation or a blanket
 This document describes current behaviour.
 [ADR 0017](docs/adr/0017-adopt-shared-kafkade-vault-format.md) moves rook to
 kafkade-core's shared vault format. Storage and keys use it now
-([spec 008](specs/008-kafkade-core-store/spec.md)). Planned, not built: backups
+([spec 008](specs/008-kafkade-core-store/spec.md)), and so do the Keychain,
+folder protection and app-switcher cover
+([spec 009](specs/009-kafkade-core-v021/spec.md)). Planned, not built: backups
 will use the shared backup file with a fixed scrypt work factor, and backups in
 the format below won't restore after that change. An optional Face ID, Touch
 ID, or passcode lock is also planned.
@@ -16,7 +18,7 @@ ID, or passcode lock is also planned.
 ## Local storage
 
 rook creates and opens its library only through kafkade-core's shared
-`kafkade-store` (release `v0.2.0`), with bundled SQLCipher on Apple's
+`kafkade-store` (release `v0.2.1`), with bundled SQLCipher on Apple's
 CommonCrypto; no OpenSSL ships in the app. Creating and opening are separate,
 and opening never creates. Both refuse, before touching any file, unless the
 database code is SQLCipher 4.21.0 or later using CommonCrypto. Opening checks
@@ -29,6 +31,13 @@ plaintext SQLite, a new key, or a new library. A journal left by an interrupted
 save is repaired only when the key check matches the key, and rook says so. A
 missing or mismatched key check is rewritten after the library opens; a newer
 one is left alone.
+
+Every library lives in its own folder, `Rook/stores/<library_id>/rook.sqlite`,
+named by a random 16-byte library id from kafkade-core's `kafkade-crypt`, and
+the protected `active-store.json` selector names the one in use. First launch
+saves the key, then creates the library, then writes the selector. A library
+left at the root of `Rook/` by an earlier test build is never opened, moved or
+replaced: rook asks for a backup restore instead.
 
 The schema is applied by kafkade-store's migration runner as rook's migration
 set, step 1, which marks the database as rook's. Libraries made before this,
@@ -54,14 +63,19 @@ in encrypted backups or exports you make. Rust limits them to 500, 1,000, and
 2,000 characters.
 
 The device key comes from kafkade-core's `kafkade-crypt`, which reads the
-system's random source, and the iOS app stores it as a Keychain generic
-password with
-`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`. Normal use does not require a
-master password. Existing data with a missing, invalid, or incorrect key must
-fail visibly rather than be automatically reset.
+system's random source. The iOS app keeps it only through kafkade-core's
+`KafkadeKeychain`: one item per library, named `database.<library_id>`, in
+rook's service and its own Keychain access group, device-only and readable
+while unlocked (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`). An existing
+item is never replaced, and a locked device is reported as "unavailable",
+never as a missing key. Normal use does not require a master password.
+Existing data with a missing, invalid, or incorrect key must fail visibly
+rather than be automatically reset.
 
-The Application Support `Rook` directory uses complete file protection and is
-excluded from ordinary iCloud Backup. SQLCipher uses a delete rollback journal,
+The Application Support `Rook` folder, and everything in it, gets complete
+file protection and is excluded from ordinary iCloud Backup through
+kafkade-core's `KafkadeProtection`, after creating or opening any library;
+rook reads both back and refuses to continue if they didn't apply. SQLCipher uses a delete rollback journal,
 full synchronization, and in-memory temporary storage. Keychain accessibility
 and app file protection deliberately require the device to be unlocked.
 Rest deadlines survive suspension; optional local notifications and the rest
@@ -74,7 +88,9 @@ rook ends it at Finish and Discard and reconciles on every activation, but an
 activity whose rest expired while rook was suspended stays on the Lock Screen
 as "Rest finished" until rook runs again or iOS removes it.
 
-The app covers the root and private modals when inactive. Database access
+The app covers the root and private modals when inactive, with kafkade-core's
+`coverWhenInactive`, so the app switcher shows rook's cover instead of your
+workouts. Database access
 closes in the background after attempting to save pending edits outside a
 restore. A restore barrier prevents superseded edits from being flushed into
 replacement records. Invalid
@@ -129,8 +145,9 @@ history. The user must confirm replacement. Keep a current backup before
 restoring an older one.
 
 Every restore follows the vault format's restoring rules: it decrypts and
-validates the archive, then creates a new library under `stores/<UUID>/` with
-a new device key, saved under a generation-specific Keychain account, leaving
+validates the archive, then creates a new library under
+`stores/<library_id>/` with a new library id and device key, saved as that
+library's own Keychain item, leaving
 the current library, its key check and its key untouched. Nothing is written
 into the open library. Wrong passphrases, tampered ciphertext, invalid
 archives, and unconfirmed replacements create no library and leave current
@@ -168,7 +185,7 @@ not the recovery path for this prototype.
 ## Boundaries and verification
 
 Encryption protects stored contents, not every possible observation. File
-names, sizes, generation/operation state, export location, and notification
+names, sizes, library ids and operation state, export location, and notification
 presence can reveal metadata.
 A compromised or unlocked device, user screenshots, and memory access are
 outside the at-rest guarantee. Rust uses zeroizing buffers where practical;
@@ -183,7 +200,12 @@ cover each case of the vault format's local-library table that rook can reach
 key, a held library, creating over existing files, crash journals with and
 without a matching key check, and missing, wrong or newer key checks), each
 asserting that no file changed, plus libraries from earlier builds, newer
-versions or another app. Native
+versions or another app. kafkade-core's four shared checks
+(`kafkade-testkit`, in rook-db's tests only) run on rook's library code: after a
+journey and a restore, no made-up content, key or passphrase is readable in
+any file or message, and first launch, opening, a save and a restore into a
+new library, each stopped at every step, leave a whole step and nothing
+readable. A Release build check fails if kafkade-core's test code ships. Native
 tests cover the workout loop, valid unfinished edit persistence, empty states,
 editor errors, and the recovery protocol. Controlled Rust process termination
 and native app termination exercise commit/preparation/key/selector/reopen

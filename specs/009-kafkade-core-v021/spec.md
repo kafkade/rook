@@ -141,9 +141,9 @@ meaningful, but has no behaviour of its own.
 
 ### Edge Cases
 
-- A library made by a build before this change (named by its folder or root path, with its key in
-  rook's old Keychain accounts): refused as an earlier build and left as it is (D1). It is never
-  renamed, moved or migrated.
+- A library made by a build before this change (at the root or in a UUID folder, with its key in
+  rook's old Keychain accounts): reported as files rook doesn't recognise, with a restore offered,
+  and left as it is (D1). It is never renamed, moved or migrated.
 - The Keychain reports "not available now" during a restore: the restore stops before anything is
   selected, and the original stays usable.
 - Saving a key finds an item already there (`alreadyExists`): rook never replaces a key; it
@@ -181,12 +181,12 @@ meaningful, but has no behaviour of its own.
   MUST delete a discarded library's Keychain item through `KafkadeKeychain`.
 - **FR-008**: rook's tests MUST run the four shared checks C1–C4 on creating, opening, logging and
   finishing a workout, and restoring a backup, using `kafkade-testkit`, on every pull request.
-- **FR-009**: Messages, logs and errors MUST NOT include keys, key bytes, library ids beyond what
-  the format puts in item names, file paths or workout content (checked by C2).
+- **FR-009**: Messages, logs and errors MUST NOT include keys, key bytes, library ids, file paths
+  or workout content (checked by C2); library ids appear only in Keychain item and folder names.
 - **FR-010**: Each special case found MUST be added to the pilot report on
   kafkade/kafkade-core#25 before this spec is marked Implemented.
-- **FR-011**: `SECURITY.md` and the dependency notes MUST describe the shared Keychain items,
-  folder protection, the cover and the shared checks.
+- **FR-011**: `SECURITY.md`, the dependency notes and a status note in ADR 0001 MUST describe the
+  shared Keychain items, folder protection, the library layout, the cover and the shared checks.
 
 ### Key Entities
 

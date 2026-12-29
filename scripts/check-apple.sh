@@ -39,6 +39,11 @@ for RELEASE_BINARY in "$RELEASE_APP/Rook" "$EXTENSION/RookRestActivity"; do
     printf 'The Release binary %s contains debug-only test controls.\n' "$RELEASE_BINARY" >&2
     exit 1
   fi
+  # kafkade-core's test code is for tests only (spec 009, SC-006).
+  if grep -a -q -E 'KafkadeTestSupport|kafkade_testkit' "$RELEASE_BINARY"; then
+    printf 'The Release binary %s contains kafkade-core test code.\n' "$RELEASE_BINARY" >&2
+    exit 1
+  fi
 done
 # SQLCipher uses Apple's CommonCrypto; no OpenSSL ships in the app (ADR 0017, spec 008).
 if grep -a -q -E 'OpenSSL [0-9]+\.[0-9]+|OPENSSL_init|EVP_CIPHER_CTX_new' "$RELEASE_APP/Rook"; then

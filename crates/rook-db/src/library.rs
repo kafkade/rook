@@ -3,7 +3,7 @@
 //! reports. Creating, safe opening, the key check and migrations are kafkade-core's; rook adds no
 //! option or compatibility path of its own (FR-015).
 
-use kafkade_crypt::{AppId, DatabaseKey};
+use kafkade_crypt::{AppId, DatabaseKey, LibraryId};
 use kafkade_store::{Migration, MigrationSet, OpenError, Provider, StoreError};
 use zeroize::Zeroizing;
 
@@ -54,6 +54,14 @@ pub(crate) fn app_id() -> Result<AppId, LibraryRefusal> {
 pub fn new_device_key() -> Result<Zeroizing<Vec<u8>>, LibraryRefusal> {
     let key = DatabaseKey::generate().map_err(|_| LibraryRefusal::Failed)?;
     Ok(Zeroizing::new(key.expose().to_vec()))
+}
+
+/// A new library's id: 16 random bytes from kafkade-crypt, made once per library and never reused.
+/// The app names the library's Keychain item and folder after it (spec 009).
+pub fn new_library_id() -> Result<[u8; 16], LibraryRefusal> {
+    LibraryId::generate()
+        .map(|id| *id.as_bytes())
+        .map_err(|_| LibraryRefusal::Failed)
 }
 
 /// The device key the app loaded, checked to be exactly 32 bytes before any file is touched.
@@ -231,6 +239,8 @@ mod tests {
         assert_ne!(*first, *second);
         assert!(device_key(&first).is_ok());
         assert_eq!(device_key(&[7; 31]).err(), Some(LibraryRefusal::InvalidKey));
+        let (first, second) = (new_library_id().expect("id"), new_library_id().expect("id"));
+        assert_ne!(first, second);
         assert_eq!(device_key(&[7; 33]).err(), Some(LibraryRefusal::InvalidKey));
     }
 }

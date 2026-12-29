@@ -128,6 +128,14 @@
   note. Every restore now goes into a new library with a new device key, instead
   of replacing the open one. Libraries made by earlier test builds can't be
   opened: restore a backup to bring their data back.
+- rook now keeps device keys, protects its folder and covers the app switcher
+  through kafkade-core's shared Swift code (KafkadeKit 0.2.1): one Keychain
+  item per library in rook's own access group, every library in its own
+  folder named by its library id, and the folder's protection and backup
+  exclusion checked after every open. kafkade-core's shared privacy and
+  interruption checks now run on rook's storage code. Libraries from earlier
+  test builds, including the first one at the top of rook's folder, can't be
+  opened: restore a backup to bring their data back.
 - rook is now licensed under AGPL-3.0-only (2026-12-26), following
   [kafkade's licensing decision](https://github.com/kafkade/kafkade-core/blob/main/docs/licensing.md)
   of 2026-12-25: anyone who distributes a changed version must offer its source.

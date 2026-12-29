@@ -46,7 +46,8 @@ extension View {
             .tint(RookColor.accent).foregroundStyle(RookColor.onAccent)
     }
 
-    func rookPrivacyCover() -> some View { modifier(RookPrivacyCover()) }
+    /// Covers a sheet or full-screen cover while the scene isn't active, as the root is (spec 009, FR-006).
+    func rookPrivacyCover() -> some View { coverWhenInactive { RookCoverView() } }
 
     func rookIssueHost(active: Bool = true) -> some View {
         modifier(RookIssueHost(active: active))
@@ -67,15 +68,15 @@ private struct RookIssueLayer: ViewModifier {
     }
 }
 
-private struct RookPrivacyCover: ViewModifier {
-    @EnvironmentObject private var model: RookModel
-    func body(content: Content) -> some View {
+/// What the app switcher shows instead of rook's content, drawn by kafkade-core's `coverWhenInactive`.
+struct RookCoverView: View {
+    var body: some View {
         ZStack {
-            content.accessibilityHidden(model.privacyCover)
-            if model.privacyCover {
-                RookColor.canvas.ignoresSafeArea()
-                Label("rook · Your data is yours", systemImage: "lock.fill")
-                    .padding().foregroundStyle(RookColor.secondary)
+            RookColor.canvas.ignoresSafeArea()
+            VStack(spacing: 16) {
+                Image(systemName: "lock.fill").font(.largeTitle)
+                Text("rook").font(.title.bold())
+                Text("Your data is yours.").foregroundStyle(RookColor.secondary)
             }
         }
     }

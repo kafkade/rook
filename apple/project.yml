@@ -6,6 +6,10 @@ options:
 packages:
   RookKit:
     path: RookKit
+  # kafkade-core's shared Swift code, the same release as the Rust crates (specs/009-kafkade-core-v021).
+  KafkadeKit:
+    url: https://github.com/kafkade/kafkade-core
+    exactVersion: 0.2.1
 settings:
   base:
     # Permanent identifier (ADR 0012). scripts/build-apple.sh sets ROOK_BUNDLE_ID;
@@ -18,10 +22,30 @@ targets:
   Rook:
     type: application
     platform: iOS
-    sources: [Rook, Shared]
+    sources:
+      - path: Rook
+        excludes: [Info.plist, Rook.entitlements]
+      - Shared
     dependencies:
       - package: RookKit
+      - package: KafkadeKit
+        product: KafkadeKeychain
+      - package: KafkadeKit
+        product: KafkadeProtection
       - target: RookRestActivity
+    # The library keys' Keychain access group: rook's default group, named in the entitlement and
+    # copied into Info.plist so the app can pass it to KafkadeKeychain (spec 009, D2).
+    info:
+      path: Rook/Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        RookKeychainAccessGroup: "$(AppIdentifierPrefix)$(ROOK_BUNDLE_ID)"
+    entitlements:
+      path: Rook/Rook.entitlements
+      properties:
+        keychain-access-groups:
+          - "$(AppIdentifierPrefix)$(ROOK_BUNDLE_ID)"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(ROOK_BUNDLE_ID)

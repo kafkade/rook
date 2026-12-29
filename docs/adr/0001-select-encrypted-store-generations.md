@@ -10,6 +10,13 @@ open readable store and its reuse of an existing key for a new generation. The
 store generations, selector, operation record and receipt below still describe
 the code; each generation now also has a key check beside its database.
 
+Since [spec 009](../../specs/009-kafkade-core-v021/spec.md) (2026-12-28), a
+generation is a library named by its 16-byte library id: every library,
+including the first, lives in `stores/<library_id>/`, and its key is the
+Keychain item `database.<library_id>` kept through kafkade-core's
+`KafkadeKeychain`. There is no root ("legacy") library and no generation-specific
+Keychain account; a root library from an earlier build is only reported.
+
 ## Context
 
 The accepted [restore contract](../../specs/001-interrupted-encrypted-restore/spec.md)
