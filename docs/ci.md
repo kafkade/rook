@@ -292,6 +292,11 @@ A local pass on a newer Xcode does not guarantee one on CI's pinned Xcode 26.6:
   simulator after such a run.
 - **Shared simulator.** Other projects' UI tests on the same simulator cause
   unrelated failures; pass a dedicated simulator with `SIMULATOR_UDID`.
+- **A crashed simulator shell.** If a run stops before any test with "Simulator
+  device failed to launch com.kafkade.rook" and "The system shell (SpringBoard)
+  probably crashed", the simulator, not the change, failed. Restart it with
+  `xcrun simctl shutdown <udid>` and `xcrun simctl boot <udid>`, then rerun
+  (seen 2026-12-29 on the dedicated simulator; the rerun passed).
 
 ## Required check and skips
 

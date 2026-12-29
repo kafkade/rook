@@ -129,7 +129,7 @@ description: "Task list for spec 009: adopt kafkade-core v0.2.1"
 
 ## Phase 8: Verification and documentation
 
-- [X] TV01 Fill the plan's Verification table with each command, result, and evidence, including `SIMULATOR_UDID=<udid> bash scripts/check-apple.sh`, `cargo deny check`, and the launch-time comparison against spec 008 (SC-004) (done: plan Verification filled; SC-002 waits for the pull request's CI)
+- [X] TV01 Fill the plan's Verification table with each command, result, and evidence, including `SIMULATOR_UDID=<udid> bash scripts/check-apple.sh`, `cargo deny check`, and the launch-time comparison against spec 008 (SC-004) (done: plan Verification filled; SC-002 passed in PR #159's CI)
 - [X] TV02 Update directly related documentation and the changelog's Unreleased section (a `Changed` entry: keys and folder protection through kafkade-core's shared Swift code; libraries from earlier test builds need a backup restore) (done: CHANGELOG Unreleased › Changed, SECURITY.md, docs/dependencies.md, ADR 0001)
 - [X] TV03 Update the release contract or issue checklists only as far as the evidence supports (`docs/release-alpha.md` N-02, #158, kafkade/kafkade-core#26) (done: `docs/release-alpha.md` N-02 note; #158 and kafkade/kafkade-core#26 are updated when the PR merges, as with #151)
 
