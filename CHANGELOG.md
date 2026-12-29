@@ -137,7 +137,7 @@
   of replacing the open one. Libraries made by earlier test builds can't be
   opened: restore a backup to bring their data back.
 - rook now keeps device keys, protects its folder and covers the app switcher
-  through kafkade-core's shared Swift code (KafkadeKit 0.2.1): one Keychain
+  through kafkade-core's shared Swift code (KafkadeKit 0.2.2): one Keychain
   item per library in rook's own access group, every library in its own
   folder named by its library id, and the folder's protection and backup
   exclusion checked after every open. kafkade-core's shared privacy and
