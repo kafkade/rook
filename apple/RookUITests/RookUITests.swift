@@ -71,17 +71,11 @@ final class RookUITests: XCTestCase {
     }
 
     @MainActor
-    func testInterruptedRestoreAfterTransactionCommitOpensCommittedStore() throws {
-        try assertInterruptedRestore(at: "restore.afterCommit", committed: true, transaction: true)
-    }
-
-    @MainActor
-    private func assertInterruptedRestore(at boundary: String, committed: Bool, transaction: Bool = false) throws {
+    private func assertInterruptedRestore(at boundary: String, committed: Bool) throws {
         let app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
         app.launchEnvironment["ROOK_RESTORE_TEST_RUN"] = "true"
         app.launchEnvironment["ROOK_RESTORE_TEST_BOUNDARY"] = boundary
-        app.launchEnvironment["ROOK_RESTORE_TEST_MODE"] = transaction ? "transaction" : "generation"
         app.launch()
         XCTAssertTrue(app.staticTexts["recovery-test-boundary"].appears(within: 20), "Boundary was not reached: \(boundary)")
         app.terminate()

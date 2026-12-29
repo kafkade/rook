@@ -11,7 +11,12 @@ let package = Package(
             name: "RookKit",
             dependencies: ["RookFFI"],
             exclude: ["Generated/RookFFI.h", "Generated/RookFFI.modulemap"],
-            linkerSettings: [.linkedLibrary("rook_ffi")]
+            // SQLCipher in rook_ffi uses CommonCrypto (specs/008-kafkade-core-store, research R3).
+            linkerSettings: [
+                .linkedLibrary("rook_ffi"),
+                .linkedFramework("Security"),
+                .linkedFramework("CoreFoundation")
+            ]
         ),
         .testTarget(name: "RookKitTests", dependencies: ["RookKit"])
     ]

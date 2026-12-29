@@ -23,7 +23,7 @@ verification.
 The initial hosted Swift transport link reported a deployment-target mismatch:
 bundled native host objects targeted macOS 26.5 while the Swift package declared
 macOS 14. `build-apple.sh` now explicitly exports
-`MACOSX_DEPLOYMENT_TARGET=14.0` for the host Rust and bundled SQLCipher/OpenSSL
+`MACOSX_DEPLOYMENT_TARGET=14.0` for the host Rust and bundled SQLCipher
 builds. It keeps the separate iPhone target at iOS 17.0.
 
 `check-apple.sh` inspects every reported deployment record in the staged host

@@ -212,7 +212,7 @@ final class RookUITests: XCTestCase {
         ):
             with self.subTest(path=path):
                 selected = self.plan(paths=(path,)).split()
-                self.assertEqual(sum(name.startswith("testInterruptedRestore") for name in selected), 8)
+                self.assertEqual(sum(name.startswith("testInterruptedRestore") for name in selected), 7)
                 self.assertEqual(len(selected), len(set(selected)))
 
     def test_selection_always_includes_the_recovery_suite(self):

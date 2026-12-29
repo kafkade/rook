@@ -5,36 +5,40 @@ service. Local database encryption and portable backup encryption are separate
 protections. This is not an independently audited implementation or a blanket
 "zero knowledge" guarantee.
 
-This document describes current behaviour. Planned, not built:
+This document describes current behaviour.
 [ADR 0017](docs/adr/0017-adopt-shared-kafkade-vault-format.md) moves rook to
-kafkade-core's shared vault format. SQLCipher will use Apple's CommonCrypto
-instead of OpenSSL, and backups will use the shared backup file with a fixed
-scrypt work factor. Backups in the format below won't restore after that
-change. An optional Face ID, Touch ID, or passcode lock is also planned.
+kafkade-core's shared vault format. Storage and keys use it now
+([spec 008](specs/008-kafkade-core-store/spec.md)). Planned, not built: backups
+will use the shared backup file with a fixed scrypt work factor, and backups in
+the format below won't restore after that change. An optional Face ID, Touch
+ID, or passcode lock is also planned.
 
 ## Local storage
 
-`rook-db` uses bundled SQLCipher with vendored OpenSSL, through `rusqlite`.
-Opening requires a 32-byte raw key, verifies SQLCipher is present, and checks
-the existing schema before performing migrations. It never falls back to
-plaintext SQLite. Schema version 12 stores versioned model JSON, user
-exercises, the order and folders of routines, and a local restore-operation receipt inside encrypted pages; these
-are not separate plaintext workout JSON files. The bundled starter exercise
-library is compiled into the app and is never written to the database or
-backups; records reference its entries by stable `rook:` IDs. Versions 1–5
-migrate transactionally without changing recorded values: an interrupted
-migration leaves the earlier schema intact and retries on the next open.
-Sets recorded before schema 5 read as working sets without effort or notes.
-Schema 6 records each set's entered weight and distance unit; the migration
-fills units on existing sets from the store's weight setting, validates every
-record, and commits only if all succeed. Schema 7 only marks stores that may
-hold workouts started without a routine; schema 8 marks stores that may hold
-pauses, rest starts, and rest preferences; schema 9 marks finished workouts
-that may carry an edit date; schema 10 marks settings that may carry plate
-inventories and bar choices; schema 11 marks settings that may carry a
-warm-up scheme and sets that may be marked generated. None rewrites records.
-Schema 12 adds one encrypted row with the order and folders of routines,
-starting from the alphabetical order shown before; it changes no other record.
+rook creates and opens its library only through kafkade-core's shared
+`kafkade-store` (release `v0.2.0`), with bundled SQLCipher on Apple's
+CommonCrypto; no OpenSSL ships in the app. Creating and opening are separate,
+and opening never creates. Both refuse, before touching any file, unless the
+database code is SQLCipher 4.21.0 or later using CommonCrypto. Opening checks
+read-only first, gives SQLCipher the 32-byte raw key through its key call, and
+compares a small key check kept beside the database (`rook.sqlite.kchk`), which
+helps tell a wrong key from a damaged file. Every refusal leaves the database,
+its journal, its key check and the Keychain as they were, and rook shows the
+likely cause and points to restoring a backup. It never falls back to
+plaintext SQLite, a new key, or a new library. A journal left by an interrupted
+save is repaired only when the key check matches the key, and rook says so. A
+missing or mismatched key check is rewritten after the library opens; a newer
+one is left alone.
+
+The schema is applied by kafkade-store's migration runner as rook's migration
+set, step 1, which marks the database as rook's. Libraries made before this,
+which the runner didn't mark, are refused and left unchanged: restore a backup
+to bring their data back. The database stores versioned model JSON, user
+exercises, the order and folders of routines, and a local restore-operation
+receipt inside encrypted pages; these are not separate plaintext workout JSON
+files. The bundled starter exercise library is compiled into the app and is
+never written to the database or backups; records reference its entries by
+stable `rook:` IDs.
 Portable archives are version 11; version 1–10 backups still restore and are
 converted on import, taking units from the backup's own settings, the standard
 plates, and that starting order. A version 5 or 6
@@ -49,8 +53,9 @@ they are stored only inside the encrypted database and leave the device only
 in encrypted backups or exports you make. Rust limits them to 500, 1,000, and
 2,000 characters.
 
-The iOS app generates the key using `SecRandomCopyBytes` and stores it as a
-Keychain generic password with
+The device key comes from kafkade-core's `kafkade-crypt`, which reads the
+system's random source, and the iOS app stores it as a Keychain generic
+password with
 `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`. Normal use does not require a
 master password. Existing data with a missing, invalid, or incorrect key must
 fail visibly rather than be automatically reset.
@@ -123,16 +128,13 @@ Restore **replaces**, not merges, the local routines, settings, and workout
 history. The user must confirm replacement. Keep a current backup before
 restoring an older one.
 
-An open engine decrypts and validates the archive before a transactional
-replacement. Wrong passphrases, tampered ciphertext, invalid archives, and
-unconfirmed replacements leave current records intact.
-
-Closed-engine recovery prepares a fresh encrypted database under
-`stores/<UUID>/`, leaving the original database and its sidecars in place.
-An accessible valid-length Keychain key is reused. Missing or invalid keys
-are handled only during confirmed recovery by saving a new key under a
-generation-specific Keychain account, not overwriting the original account.
-Unavailable protected storage is not treated as a missing key.
+Every restore follows the vault format's restoring rules: it decrypts and
+validates the archive, then creates a new library under `stores/<UUID>/` with
+a new device key, saved under a generation-specific Keychain account, leaving
+the current library, its key check and its key untouched. Nothing is written
+into the open library. Wrong passphrases, tampered ciphertext, invalid
+archives, and unconfirmed replacements create no library and leave current
+records intact. Unavailable protected storage is not treated as a missing key.
 
 A protected `active-store.json` selector activates the prepared database/key
 pair. A bounded `restore-operation.json` records intent; the selected
@@ -146,9 +148,9 @@ The original is retained until the selected replacement has reopened and its
 records are readable. Cleanup errors are surfaced separately from data success.
 Corrupt metadata and unknown artifacts are preserved, not interpreted as
 deletion authority. Existing-only opening never initializes a missing or empty
-selected store. Downgrading to a binary unaware of schema 8 and the selector
-is unsupported, and older binaries refuse newer archive versions; keep
-portable backups.
+selected store. Builds before spec 008 can't open libraries made by later
+builds, and older binaries refuse newer archive versions; keep portable
+backups.
 
 After interruption, rook opens only the selected usable store; it does not
 promote an orphan candidate or switch to a retained original automatically.
@@ -175,7 +177,13 @@ The user controls where encrypted exports are saved or shared.
 
 Rust and Swift transport tests cover encrypted persistence, wrong keys,
 workflow/relaunch, backup restore under a different key, wrong passphrases,
-tampering, malformed archives, and rollback-journal confidentiality. Native
+tampering, malformed archives, and rollback-journal confidentiality. Rust tests
+cover each case of the vault format's local-library table that rook can reach
+(another crypto provider, a missing, empty, plain or damaged database, a wrong
+key, a held library, creating over existing files, crash journals with and
+without a matching key check, and missing, wrong or newer key checks), each
+asserting that no file changed, plus libraries from earlier builds, newer
+versions or another app. Native
 tests cover the workout loop, valid unfinished edit persistence, empty states,
 editor errors, and the recovery protocol. Controlled Rust process termination
 and native app termination exercise commit/preparation/key/selector/reopen

@@ -3,10 +3,12 @@
 Status: Accepted. Date: 2026-10-11.
 
 Amended 2026-12-26 by [ADR 0017](0017-adopt-shared-kafkade-vault-format.md),
-not yet built: when rook adopts kafkade-core's shared backup file, every
-restore goes into a new library beside the current one, with new keys. That
-replaces the in-place restore of an open store and the reuse of an existing
-key for a new generation. The rest of this ADR describes current code.
+and built on 2026-12-27 by [spec 008](../../specs/008-kafkade-core-store/spec.md)
+(decision D3): every restore goes into a new library beside the current one,
+with a new key. That supersedes this ADR's in-place transactional restore of an
+open readable store and its reuse of an existing key for a new generation. The
+store generations, selector, operation record and receipt below still describe
+the code; each generation now also has a key check beside its database.
 
 ## Context
 

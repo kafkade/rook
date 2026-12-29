@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use rook_core as core;
 use rook_db::{DataError, Database};
 use thiserror::Error;
+use zeroize::Zeroizing;
 
 uniffi::setup_scaffolding!();
 
@@ -21,6 +22,12 @@ pub enum RookError {
     /// The record changed or was removed since an edit began (ADR 0015).
     #[error("{message}")]
     Conflict { message: String },
+    /// No usable library; nothing was changed (spec 008). Swift words the message.
+    #[error("{message}")]
+    Library {
+        refusal: LibraryRefusal,
+        message: String,
+    },
 }
 
 impl From<DataError> for RookError {
@@ -31,9 +38,69 @@ impl From<DataError> for RookError {
             DataError::Sql(_) | DataError::Io(_) => Self::Storage { message },
             DataError::ExistingStore(_) => Self::ExistingStore { message },
             DataError::Conflict(_) => Self::Conflict { message },
+            DataError::Library(rook_db::LibraryRefusal::InvalidKey) => Self::Operation { message },
+            DataError::Library(refusal) => Self::Library {
+                refusal: refusal.into(),
+                message,
+            },
             _ => Self::Operation { message },
         }
     }
+}
+
+/// Why there is no usable library (specs/008-kafkade-core-store, contracts/ffi.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum LibraryRefusal {
+    UnsafeDatabaseCode,
+    NotFound,
+    NotEncrypted,
+    ProbablyWrongKey,
+    ProbablyDamaged,
+    WrongKeyOrDamaged,
+    NeedsRepair,
+    Busy,
+    CantWrite,
+    AlreadyExists,
+    EarlierBuild,
+    NewerBuild,
+    NotRook,
+    Failed,
+}
+
+impl From<rook_db::LibraryRefusal> for LibraryRefusal {
+    fn from(refusal: rook_db::LibraryRefusal) -> Self {
+        use rook_db::LibraryRefusal as Db;
+        match refusal {
+            Db::UnsafeDatabaseCode => Self::UnsafeDatabaseCode,
+            Db::NotFound => Self::NotFound,
+            Db::NotEncrypted => Self::NotEncrypted,
+            Db::ProbablyWrongKey => Self::ProbablyWrongKey,
+            Db::ProbablyDamaged => Self::ProbablyDamaged,
+            Db::WrongKeyOrDamaged => Self::WrongKeyOrDamaged,
+            Db::NeedsRepair => Self::NeedsRepair,
+            Db::Busy => Self::Busy,
+            Db::CantWrite => Self::CantWrite,
+            Db::AlreadyExists => Self::AlreadyExists,
+            Db::EarlierBuild => Self::EarlierBuild,
+            Db::NewerBuild => Self::NewerBuild,
+            Db::NotRook => Self::NotRook,
+            Db::InvalidKey | Db::Failed => Self::Failed,
+        }
+    }
+}
+
+/// A new random device key from kafkade-core, for Swift to keep in the Keychain.
+#[uniffi::export]
+pub fn new_device_key() -> Result<Vec<u8>, RookError> {
+    let key = rook_db::new_device_key().map_err(DataError::from)?;
+    Ok(key.to_vec())
+}
+
+/// The key bytes Swift passed, checked before any file is touched and copied into memory that is
+/// wiped on drop; the bytes passed in are wiped here.
+fn device_key(key: Vec<u8>) -> Result<rook_db::DatabaseKey, RookError> {
+    let key = Zeroizing::new(key);
+    Ok(rook_db::device_key(&key).map_err(DataError::from)?)
 }
 
 #[derive(Clone, Copy, uniffi::Enum)]
@@ -1286,6 +1353,7 @@ impl HistoryEdit {
 #[derive(uniffi::Object)]
 pub struct RookEngine {
     database: Mutex<Option<Database>>,
+    journal_repaired: bool,
 }
 
 impl RookEngine {
@@ -1305,18 +1373,30 @@ impl RookEngine {
 
 #[uniffi::export]
 impl RookEngine {
+    /// Creates a new library through kafkade-store; refuses if any library file is already there.
     #[uniffi::constructor]
-    pub fn new(path: String, key: Vec<u8>) -> Result<Arc<Self>, RookError> {
+    pub fn create(path: String, key: Vec<u8>) -> Result<Arc<Self>, RookError> {
+        let key = device_key(key)?;
         Ok(Arc::new(Self {
-            database: Mutex::new(Some(Database::open(Path::new(&path), key)?)),
+            database: Mutex::new(Some(Database::create(Path::new(&path), &key)?)),
+            journal_repaired: false,
         }))
     }
 
+    /// Opens an existing library through kafkade-store's safe opening; never creates one.
     #[uniffi::constructor]
-    pub fn open_existing(path: String, key: Vec<u8>) -> Result<Arc<Self>, RookError> {
+    pub fn open(path: String, key: Vec<u8>) -> Result<Arc<Self>, RookError> {
+        let key = device_key(key)?;
+        let (database, notice) = Database::open(Path::new(&path), &key)?;
         Ok(Arc::new(Self {
-            database: Mutex::new(Some(Database::open_existing(Path::new(&path), key)?)),
+            database: Mutex::new(Some(database)),
+            journal_repaired: notice.journal_repaired,
         }))
+    }
+
+    /// Whether opening repaired a journal left by an interrupted save, so Swift can say so.
+    pub fn journal_repaired(&self) -> bool {
+        self.journal_repaired
     }
 
     #[uniffi::constructor]
@@ -1327,10 +1407,12 @@ impl RookEngine {
         passphrase: String,
         operation_id: String,
     ) -> Result<Arc<Self>, RookError> {
+        let key = device_key(key)?;
         Ok(Arc::new(Self {
+            journal_repaired: false,
             database: Mutex::new(Some(Database::create_restored_with_id(
                 Path::new(&path),
-                key,
+                &key,
                 ciphertext,
                 passphrase,
                 operation_id,
@@ -1349,34 +1431,6 @@ impl RookEngine {
     ) -> Result<bool, RookError> {
         let archive = rook_db::decrypt_backup(&ciphertext, passphrase)?;
         self.with_database(|database| Ok(database.archive()? == archive))
-    }
-
-    pub fn restore_backup_with_id(
-        &self,
-        ciphertext: Vec<u8>,
-        passphrase: String,
-        operation_id: String,
-    ) -> Result<(), RookError> {
-        self.with_database(|database| {
-            Ok(database.restore_backup_with_id(ciphertext, passphrase, operation_id)?)
-        })
-    }
-
-    #[uniffi::constructor]
-    pub fn create_restored(
-        path: String,
-        key: Vec<u8>,
-        ciphertext: Vec<u8>,
-        passphrase: String,
-    ) -> Result<Arc<Self>, RookError> {
-        Ok(Arc::new(Self {
-            database: Mutex::new(Some(Database::create_restored(
-                Path::new(&path),
-                key,
-                ciphertext,
-                passphrase,
-            )?)),
-        }))
     }
 
     pub fn read_snapshot(&self) -> Result<Snapshot, RookError> {
@@ -1840,18 +1894,6 @@ impl RookEngine {
     pub fn export_backup(&self, passphrase: String) -> Result<Vec<u8>, RookError> {
         self.with_database(|database| Ok(database.export_backup(passphrase)?))
     }
-
-    pub fn restore_backup(
-        &self,
-        ciphertext: Vec<u8>,
-        passphrase: String,
-        confirmed: bool,
-    ) -> Result<Snapshot, RookError> {
-        self.with_database(|database| {
-            database.restore_backup(ciphertext, passphrase, confirmed)?;
-            snapshot(database)
-        })
-    }
 }
 
 #[uniffi::export]
@@ -2075,7 +2117,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("directory");
         let path = directory.path().join("synthetic.sqlite");
         let engine =
-            RookEngine::new(path.to_string_lossy().into_owned(), vec![7; 32]).expect("engine");
+            RookEngine::create(path.to_string_lossy().into_owned(), vec![7; 32]).expect("engine");
         let mut ids = Vec::new();
         for name in ["C", "B", "A"] {
             let bench = plan("rook:barbell-bench-press", "Bench", 1);
@@ -2106,7 +2148,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("directory");
         let path = directory.path().join("synthetic.sqlite");
         let engine =
-            RookEngine::new(path.to_string_lossy().into_owned(), vec![7; 32]).expect("engine");
+            RookEngine::create(path.to_string_lossy().into_owned(), vec![7; 32]).expect("engine");
         let bench = "rook:barbell-bench-press";
         engine
             .save_routine(None, "Synthetic A".into(), vec![plan(bench, "Bench", 1)])
@@ -2196,7 +2238,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("directory");
         let path = directory.path().join("synthetic.sqlite");
         let engine =
-            RookEngine::new(path.to_string_lossy().into_owned(), vec![7; 32]).expect("engine");
+            RookEngine::create(path.to_string_lossy().into_owned(), vec![7; 32]).expect("engine");
         let squat = "rook:barbell-back-squat";
         let routine = engine
             .save_routine(

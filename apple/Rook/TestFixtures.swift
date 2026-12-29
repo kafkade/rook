@@ -47,6 +47,20 @@ enum TestFixture: String {
     /// exercise page on a long history (spec 006, SC-004).
     case longHistory = "long-history"
 
+    /// A fixture that starts as a restored backup is created from it, as every restore is: into a
+    /// new library (spec 008, D3). Returns nil for fixtures seeded into a new empty library.
+    static func library(named name: String, path: String, key: Data) throws -> RookEngine? {
+        guard TestFixture(rawValue: name) == .longHistory else { return nil }
+        guard let file = ProcessInfo.processInfo.environment["ROOK_FIXTURE_FILE"] else {
+            throw StorageFailure.message("Set ROOK_FIXTURE_FILE for the long-history fixture.")
+        }
+        let backup = try Data(contentsOf: URL(fileURLWithPath: file))
+        return try RookEngine.createRestoredWithId(
+            path: path, key: key, ciphertext: backup, passphrase: "synthetic long history",
+            operationId: UUID().uuidString.lowercased()
+        )
+    }
+
     static func seed(named name: String, into engine: RookEngine) throws {
         guard let fixture = TestFixture(rawValue: name) else {
             throw StorageFailure.message("Unknown UI-test fixture.")
@@ -144,11 +158,8 @@ enum TestFixture: String {
         case .exerciseHistory:
             try Self.exerciseHistory(in: engine)
         case .longHistory:
-            guard let path = ProcessInfo.processInfo.environment["ROOK_FIXTURE_FILE"] else {
-                throw StorageFailure.message("Set ROOK_FIXTURE_FILE for the long-history fixture.")
-            }
-            let backup = try Data(contentsOf: URL(fileURLWithPath: path))
-            _ = try engine.restoreBackup(ciphertext: backup, passphrase: "synthetic long history", confirmed: true)
+            // Created from its backup by `library(named:path:key:)`.
+            break
         case .emptyStartedWorkout:
             _ = try engine.startEmptyWorkout(name: "Evening workout")
             _ = try engine.addWorkoutExercise(exerciseId: "rook:barbell-bench-press")

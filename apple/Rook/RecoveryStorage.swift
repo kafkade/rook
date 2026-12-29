@@ -14,7 +14,9 @@ struct StoreReference: Codable, Equatable, Sendable {
                 throw StorageFailure.recovery("Recovery metadata has an invalid reference.")
             }
         }
-        guard generation != nil || keyGeneration == nil else {
+        // Every library has its own key (spec 008, D3), so a reference names one generation for
+        // both its files and its Keychain account, and can't point at another library's key.
+        guard generation == keyGeneration else {
             throw StorageFailure.recovery("Recovery metadata has an invalid key reference.")
         }
     }
@@ -26,12 +28,10 @@ struct StoreSelector: Codable, Equatable, Sendable {
 }
 
 struct RestoreOperation: Codable, Equatable, Sendable {
-    enum Mode: String, Codable { case transaction, generation }
     enum Phase: String, Codable { case preparing, savingKey, activating, verified }
 
     var version = 1
     let id: String
-    let mode: Mode
     let original: StoreReference?
     let selectedBefore: StoreReference
     let target: StoreReference
@@ -81,6 +81,32 @@ struct RecoveryFiles: Sendable {
         var attributes = stat()
         if lstat(url.path, &attributes) == 0 { return true }
         guard errno == ENOENT else { throw posix("Inspect protected storage") }
+        return false
+    }
+
+    /// The key check kafkade-store keeps beside a library (vault format "Local library").
+    static func keyCheck(of database: URL) -> URL {
+        URL(fileURLWithPath: database.path + ".kchk")
+    }
+
+    /// Gives the key check beside `database` the same protection as the database (spec 008, R8).
+    func protectKeyCheck(of database: URL) throws {
+        let keyCheck = Self.keyCheck(of: database)
+        do {
+            if try exists(keyCheck) { try protect(keyCheck) }
+        } catch let failure as StorageFailure {
+            throw failure
+        } catch {
+            throw StorageFailure.message("The library’s key check couldn’t be protected. Unlock the device and retry.")
+        }
+    }
+
+    /// Files a library leaves beside its database: journals and the key check. A database that's
+    /// missing while any of these remain isn't a first launch.
+    func hasLibraryLeftovers(of database: URL) throws -> Bool {
+        for suffix in Self.librarySuffixes.dropFirst() {
+            if try exists(URL(fileURLWithPath: database.path + suffix)) { return true }
+        }
         return false
     }
 
@@ -197,7 +223,7 @@ struct RecoveryFiles: Sendable {
 
     func readOperation() throws -> RestoreOperation? {
         let value = try read(RestoreOperation.self, at: operation, allowed: [
-            "version", "id", "mode", "original", "selectedBefore", "target",
+            "version", "id", "original", "selectedBefore", "target",
             "unknownOriginal", "obsolete", "phase"
         ])
         if let value {
@@ -210,8 +236,8 @@ struct RecoveryFiles: Sendable {
             try value.selectedBefore.validate()
             try value.target.validate()
             try value.obsolete.forEach { try $0.validate() }
-            guard (value.mode == .generation && value.target.generation == value.id) ||
-                    (value.mode == .transaction && value.target == value.selectedBefore) else {
+            // Every restore prepares a new library with its own key (spec 008, D3).
+            guard value.target.generation == value.id, value.target.keyGeneration == value.id else {
                 throw StorageFailure.recovery("Recovery operation references conflict.")
             }
         }
@@ -258,11 +284,16 @@ struct RecoveryFiles: Sendable {
         }
     }
 
+    /// Removes one regular file. Never removes a folder or follows a link, so an unexpected entry
+    /// with a library file's name is kept rather than removed with its contents.
     func remove(_ url: URL) throws {
         try checkPath(url)
         try checkpoint("cleanup.beforeRemove")
         if try exists(url) {
-            try FileManager.default.removeItem(at: url)
+            guard try isRegularFile(url) else {
+                throw StorageFailure.recovery("Recovery found a folder where a file was expected and kept it.")
+            }
+            guard unlink(url.path) == 0 || errno == ENOENT else { throw posix("Remove a recovery file") }
             try synchronize(url.deletingLastPathComponent())
         }
     }
@@ -272,15 +303,57 @@ struct RecoveryFiles: Sendable {
         let directory = database.deletingLastPathComponent()
         if reference.generation != nil, try exists(directory) {
             let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-            guard Set(names).isSubset(of: ["rook.sqlite", "rook.sqlite-journal", "rook.sqlite-wal", "rook.sqlite-shm"]) else {
+            let known = Set(Self.librarySuffixes.map { "rook.sqlite" + $0 })
+            guard try names.allSatisfy({ name in
+                let file = directory.appendingPathComponent(name)
+                return try (known.contains(name) && isRegularFile(file)) || isSharedWriteFile(file) || !exists(file)
+            }) else {
                 throw StorageFailure.recovery("An obsolete store contains unexpected files and was retained.")
             }
         }
-        for suffix in ["", "-journal", "-wal", "-shm"] {
+        for suffix in Self.librarySuffixes {
             let file = URL(fileURLWithPath: database.path + suffix)
             if try exists(file) { try remove(file) }
         }
-        if reference.generation != nil, try exists(directory) { try remove(directory) }
+        // A database or key check kafkade-store was writing when the app stopped.
+        let folder = database.deletingLastPathComponent()
+        if try exists(folder) {
+            for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
+                let file = folder.appendingPathComponent(name)
+                // unlink, not a recursive removal: a name that became a folder meanwhile stays.
+                if try isSharedWriteFile(file) {
+                    guard unlink(file.path) == 0 || errno == ENOENT else { throw posix("Remove a temporary library file") }
+                }
+            }
+        }
+        if reference.generation != nil, try exists(directory) {
+            try checkpoint("cleanup.beforeRemove")
+            // Only an empty generation folder is removed; anything left in it is kept.
+            guard rmdir(directory.path) == 0 else { throw posix("Remove an obsolete store") }
+            try synchronize(directory.deletingLastPathComponent())
+        }
+    }
+
+    /// The files of one library: the database, its journals and its key check.
+    private static let librarySuffixes = ["", "-journal", "-wal", "-shm", ".kchk"]
+    /// Files kafkade-store writes under a temporary name and renames when complete: a new database
+    /// (with any journal SQLite kept for it) and a replacement key check.
+    private static let sharedWritePrefixes = ["rook.sqlite.creating-", "rook.sqlite.kchk.tmp-"]
+
+    /// A regular file kafkade-store left while writing; never a folder or a link.
+    private func isSharedWriteFile(_ url: URL) throws -> Bool {
+        guard Self.sharedWritePrefixes.contains(where: { url.lastPathComponent.hasPrefix($0) }) else { return false }
+        return try isRegularFile(url)
+    }
+
+    /// Whether `url` is a regular file, not a folder or a link. A name that vanished isn't.
+    private func isRegularFile(_ url: URL) throws -> Bool {
+        var attributes = stat()
+        guard lstat(url.path, &attributes) == 0 else {
+            if errno == ENOENT { return false }
+            throw posix("Inspect protected storage")
+        }
+        return attributes.st_mode & S_IFMT == S_IFREG
     }
 
     private func posix(_ action: String, code: Int32 = errno) -> StorageFailure {

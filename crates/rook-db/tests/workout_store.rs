@@ -4,7 +4,7 @@ use std::path::Path;
 
 use age::secrecy::SecretString;
 use rook_core::{Archive, ExerciseDraft, PreferencesPatch, WeightUnit};
-use rook_db::Database;
+use rook_db::{Database, DatabaseKey, LibraryRefusal};
 
 fn kg(value: f64, reps: u32) -> rook_core::SetPatch {
     rook_core::SetPatch {
@@ -21,8 +21,19 @@ use tempfile::TempDir;
 const PASSPHRASE: &str = "synthetic backup phrase for tests";
 const MARKER: &str = "PRIVATE_SYNTHETIC_ROUTINE";
 
+fn key(byte: u8) -> DatabaseKey {
+    DatabaseKey::from_bytes(&[byte; 32])
+}
+
+/// Creates the test library, or opens it when it already exists.
 fn database(path: &Path) -> Database {
-    Database::open(path, vec![17; 32]).expect("test database must open")
+    if path.exists() {
+        Database::open(path, &key(17))
+            .map(|(database, _)| database)
+            .expect("test database must open")
+    } else {
+        Database::create(path, &key(17)).expect("test database must be created")
+    }
 }
 
 fn routine(database: &mut Database) -> String {
@@ -78,7 +89,7 @@ fn encrypted_store_reopens_but_wrong_keys_and_plain_sqlite_cannot_read_it() {
         .close()
         .map_err(|(_, error)| error)
         .expect("close store");
-    assert!(Database::open(&path, vec![18; 32]).is_err());
+    assert!(Database::open(&path, &key(18)).is_err());
     assert_eq!(fs::read(&path).expect("read unchanged fixture"), bytes);
     let plain = rusqlite::Connection::open(&path).expect("SQLite connection");
     assert!(plain.prepare("SELECT * FROM routines").is_err());
@@ -96,7 +107,7 @@ fn encrypted_store_reopens_but_wrong_keys_and_plain_sqlite_cannot_read_it() {
 fn invalid_key_length_and_values_do_not_create_successful_records() {
     let directory = TempDir::new().expect("temporary fixture directory");
     let path = directory.path().join("rook.sqlite");
-    assert!(Database::open(&path, vec![1; 31]).is_err());
+    assert!(rook_db::device_key(&[1; 31]).is_err());
     assert!(!path.exists());
     let mut store = database(&path);
     let routine_id = routine(&mut store);
@@ -211,7 +222,7 @@ fn encrypted_backup_restores_on_a_replacement_device_with_a_different_database_k
     );
     let restored = Database::create_restored(
         &directory.path().join("replacement.sqlite"),
-        vec![99; 32],
+        &key(99),
         backup,
         PASSPHRASE.into(),
     )
@@ -220,31 +231,23 @@ fn encrypted_backup_restores_on_a_replacement_device_with_a_different_database_k
 }
 
 #[test]
-fn wrong_passphrase_tampering_and_unconfirmed_restore_leave_existing_data_unchanged() {
+fn wrong_passphrase_and_tampering_create_no_library() {
     let directory = TempDir::new().expect("temporary fixture directory");
     let mut store = database(&directory.path().join("rook.sqlite"));
     routine(&mut store);
-    let before = store.archive().expect("archive");
     let backup = store.export_backup(PASSPHRASE.into()).expect("backup");
-    assert!(
-        store
-            .restore_backup(backup.clone(), PASSPHRASE.into(), false)
-            .is_err()
-    );
-    assert!(
-        store
-            .restore_backup(backup.clone(), "wrong synthetic passphrase".into(), true)
-            .is_err()
-    );
-    let mut tampered = backup;
+    let mut tampered = backup.clone();
     let last = tampered.last_mut().expect("nonempty age fixture");
     *last ^= 1;
-    assert!(
-        store
-            .restore_backup(tampered, PASSPHRASE.into(), true)
-            .is_err()
-    );
-    assert_eq!(store.archive().expect("archive"), before);
+    for (ciphertext, passphrase) in [
+        (backup, "wrong synthetic passphrase"),
+        (tampered, PASSPHRASE),
+    ] {
+        let path = directory.path().join("restored.sqlite");
+        assert!(Database::create_restored(&path, &key(1), ciphertext, passphrase.into()).is_err());
+        assert!(!path.exists());
+        assert!(!path.with_extension("sqlite.kchk").exists());
+    }
 }
 
 #[test]
@@ -256,22 +259,14 @@ fn unsupported_or_invalid_backup_is_rejected_before_replacement_or_file_creation
     let before = store.archive().expect("archive");
     let mut invalid = before.clone();
     invalid.version = rook_core::ARCHIVE_VERSION + 1;
-    let ciphertext = encrypted_archive(&invalid);
-    assert!(
-        store
-            .restore_backup(ciphertext.clone(), PASSPHRASE.into(), true)
-            .is_err()
-    );
-    let path = directory.path().join("should-not-exist.sqlite");
-    assert!(Database::create_restored(&path, vec![1; 32], ciphertext, PASSPHRASE.into()).is_err());
-    assert!(!path.exists());
+    let newer = encrypted_archive(&invalid);
     invalid.version = rook_core::ARCHIVE_VERSION;
     invalid.workouts.push(invalid.workouts[0].clone());
-    assert!(
-        store
-            .restore_backup(encrypted_archive(&invalid), PASSPHRASE.into(), true)
-            .is_err()
-    );
+    for ciphertext in [newer, encrypted_archive(&invalid)] {
+        let path = directory.path().join("should-not-exist.sqlite");
+        assert!(Database::create_restored(&path, &key(1), ciphertext, PASSPHRASE.into()).is_err());
+        assert!(!path.exists());
+    }
     assert_eq!(store.archive().expect("archive"), before);
 }
 
@@ -409,9 +404,8 @@ fn an_empty_workout_is_edited_live_and_every_edit_survives_reopening() {
     // The empty active workout round-trips through an encrypted backup.
     let backup = store.export_backup(PASSPHRASE.into()).expect("export");
     let restored_path = directory.path().join("restored.sqlite");
-    let restored =
-        Database::create_restored(&restored_path, vec![29; 32], backup, PASSPHRASE.into())
-            .expect("restore empty active workout");
+    let restored = Database::create_restored(&restored_path, &key(29), backup, PASSPHRASE.into())
+        .expect("restore empty active workout");
     assert_eq!(
         restored.archive().expect("restored"),
         store.archive().expect("original")
@@ -642,10 +636,13 @@ fn rest_preferences_pauses_and_remembered_rest_persist_through_reopen_and_backup
 
     let expected = store.archive().expect("archive");
     let backup = store.export_backup(PASSPHRASE.into()).expect("backup");
-    let mut restored = database(&directory.path().join("restored.sqlite"));
-    restored
-        .restore_backup(backup, PASSPHRASE.into(), true)
-        .expect("restore");
+    let restored = Database::create_restored(
+        &directory.path().join("restored.sqlite"),
+        &key(31),
+        backup,
+        PASSPHRASE.into(),
+    )
+    .expect("restore");
     assert_eq!(
         restored.archive().expect("archive"),
         expected,
@@ -703,7 +700,9 @@ fn a_saved_history_edit_persists_marks_the_workout_and_leaves_routines_alone() {
     edit.update_set(&set, kg(100.0, 5)).expect("correct");
     store.save_history_edit(&edit).expect("save");
 
-    let store = Database::open_existing(&path, vec![17; 32]).expect("reopen");
+    let store = Database::open(&path, &key(17))
+        .map(|(database, _)| database)
+        .expect("reopen");
     let after = stored(&store, &id);
     assert_eq!(after.exercises[0].sets[0].weight_kg, 100.0);
     assert_eq!(after.exercises[0].sets[0].reps, 5);
@@ -793,18 +792,6 @@ fn stale_history_edits_conflict_and_change_nothing() {
     conflict(store.save_history_edit(&second));
     assert_eq!(store.archive().expect("archive"), after_first);
 
-    // Replaced by a restore that keeps the ID with different content.
-    let mut edit = store.begin_history_edit(&id).expect("begin");
-    edit.update_set(&set, kg(90.0, 8)).expect("change");
-    let mut replacement = store.archive().expect("archive");
-    replacement.workouts[0].exercises[0].sets[0].reps = 3;
-    store
-        .restore_backup(encrypted_archive(&replacement), PASSPHRASE.into(), true)
-        .expect("restore");
-    let restored = store.archive().expect("archive");
-    conflict(store.save_history_edit(&edit));
-    assert_eq!(store.archive().expect("archive"), restored);
-
     // Deleted.
     let mut edit = store.begin_history_edit(&id).expect("begin");
     edit.update_set(&set, kg(95.0, 8)).expect("change");
@@ -878,7 +865,7 @@ fn edits_and_deletes_follow_backups_made_afterwards_and_earlier_backups_restore_
     let after_edit = store.export_backup(PASSPHRASE.into()).expect("backup");
     let restored = Database::create_restored(
         &directory.path().join("edited.sqlite"),
-        vec![23; 32],
+        &key(23),
         after_edit,
         PASSPHRASE.into(),
     )
@@ -894,22 +881,29 @@ fn edits_and_deletes_follow_backups_made_afterwards_and_earlier_backups_restore_
     let after_delete = store.export_backup(PASSPHRASE.into()).expect("backup");
     let restored = Database::create_restored(
         &directory.path().join("deleted.sqlite"),
-        vec![29; 32],
+        &key(29),
         after_delete,
         PASSPHRASE.into(),
     )
     .expect("restore deleted");
     assert!(restored.archive().expect("archive").workouts.is_empty());
 
-    store
-        .restore_backup(earlier, PASSPHRASE.into(), true)
-        .expect("restore earlier");
+    let restored = Database::create_restored(
+        &directory.path().join("earlier.sqlite"),
+        &key(31),
+        earlier,
+        PASSPHRASE.into(),
+    )
+    .expect("restore earlier");
     assert_eq!(
-        store.archive().expect("archive"),
+        restored.archive().expect("archive"),
         original,
         "an earlier backup brings the workout back"
     );
-    assert_eq!(store.archive().expect("archive").routines[0].id, routine_id);
+    assert_eq!(
+        restored.archive().expect("archive").routines[0].id,
+        routine_id
+    );
 }
 
 #[test]
@@ -935,7 +929,9 @@ fn deleting_removes_only_finished_workouts_and_keeps_routines() {
         store.delete_workout(&id).is_err(),
         "a missing workout can't be deleted twice"
     );
-    let store = Database::open_existing(&path, vec![17; 32]).expect("reopen");
+    let store = Database::open(&path, &key(17))
+        .map(|(database, _)| database)
+        .expect("reopen");
     let archive = store.archive().expect("archive");
     assert!(
         archive.workouts.iter().all(|workout| workout.id != id),
@@ -1021,7 +1017,7 @@ fn plate_inventories_and_bar_choices_persist_validate_and_restore_on_a_replaceme
     let backup = store.export_backup(PASSPHRASE.into()).expect("backup");
     let restored = Database::create_restored(
         &directory.path().join("replacement.sqlite"),
-        vec![77; 32],
+        &key(77),
         backup,
         PASSPHRASE.into(),
     )
@@ -1143,7 +1139,7 @@ fn warm_ups_and_the_scheme_persist_validate_and_restore_on_a_replacement_device(
     let backup = store.export_backup(PASSPHRASE.into()).expect("backup");
     let restored = Database::create_restored(
         &directory.path().join("replacement.sqlite"),
-        vec![77; 32],
+        &key(77),
         backup,
         PASSPHRASE.into(),
     )
@@ -1318,7 +1314,7 @@ fn records_follow_history_edits_deletions_merges_and_restores() {
     let backup = store.export_backup(PASSPHRASE.into()).expect("backup");
     let restored = Database::create_restored(
         &directory.path().join("replacement.sqlite"),
-        vec![77; 32],
+        &key(77),
         backup,
         PASSPHRASE.into(),
     )
@@ -1641,7 +1637,7 @@ fn an_arrangement_survives_reopening_and_a_restore_on_a_replacement_device() {
     assert_eq!(store.archive().expect("archive"), expected);
     let restored = Database::create_restored(
         &directory.path().join("replacement.sqlite"),
-        vec![99; 32],
+        &key(99),
         store.export_backup(PASSPHRASE.into()).expect("backup"),
         PASSPHRASE.into(),
     )
@@ -1665,11 +1661,16 @@ fn restoring_a_backup_without_an_arrangement_replaces_the_current_one() {
         .expect("write");
     writer.finish().expect("finish");
 
-    let mut store = arranged_store(&directory.path().join("arranged.sqlite"));
-    store
-        .restore_backup(backup.clone(), PASSPHRASE.into(), true)
-        .expect("restore");
-    let restored = store.archive().expect("archive");
+    arranged_store(&directory.path().join("arranged.sqlite"));
+    let restored = Database::create_restored(
+        &directory.path().join("restored.sqlite"),
+        &key(31),
+        backup.clone(),
+        PASSPHRASE.into(),
+    )
+    .expect("restore")
+    .archive()
+    .expect("archive");
     assert!(restored.layout.folders.is_empty());
     assert_eq!(restored.layout.unfiled, [a, b, c]);
     let parsed = rook_db::decrypt_backup(&backup, PASSPHRASE.into()).expect("second parse");
@@ -1761,4 +1762,417 @@ fn a_duplicate_is_independent_and_shares_exercise_history() {
     assert!(find(&store, &original).is_some());
     store.delete_routine(&original).expect("delete original");
     assert_eq!(find(&store, &second), kept);
+}
+
+fn key_check_matches(path: &Path, byte: u8) -> bool {
+    let bytes = fs::read(path.with_extension("sqlite.kchk")).expect("key check beside the library");
+    let app = kafkade_crypt::AppId::new("rook").expect("app id");
+    kafkade_crypt::KeyCheck::compare(&bytes, &key(byte), &app)
+        == kafkade_crypt::KeyCheckResult::Matches
+}
+
+#[test]
+fn creating_writes_a_matching_key_check() {
+    let directory = TempDir::new().expect("temporary fixture directory");
+    let path = directory.path().join("rook.sqlite");
+    database(&path);
+    let mut names: Vec<_> = fs::read_dir(directory.path())
+        .expect("folder")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .into_string()
+                .expect("name")
+        })
+        .collect();
+    names.sort();
+    assert_eq!(names, ["rook.sqlite", "rook.sqlite.kchk"]);
+    assert!(key_check_matches(&path, 17));
+    assert!(!key_check_matches(&path, 18));
+    assert!(
+        Database::create(&path, &key(17)).is_err(),
+        "creating never replaces a library"
+    );
+}
+
+#[test]
+fn no_workout_text_in_any_library_file() {
+    const NOTE: &str = "PRIVATE_SYNTHETIC_NOTE";
+    let directory = TempDir::new().expect("temporary fixture directory");
+    let path = directory.path().join("rook.sqlite");
+    let mut store = database(&path);
+    let routine_id = routine(&mut store);
+    store.start_workout(&routine_id).expect("start workout");
+    store
+        .set_workout_note(Some(NOTE.into()))
+        .expect("workout note");
+    let set = store.archive().expect("archive").workouts[0].exercises[0].sets[0]
+        .id
+        .clone();
+    store
+        .update_set(&set, kg(60.0, 8), Some(true))
+        .expect("log a set");
+    // Hold a write open so the rollback journal exists while the folder is read.
+    let writer = rusqlite::Connection::open(&path).expect("second connection");
+    writer
+        .pragma_update(None, "key", format!("x'{}'", "11".repeat(32)))
+        .expect("synthetic key");
+    writer
+        .execute_batch("BEGIN IMMEDIATE; UPDATE workouts SET body = body || ' ';")
+        .expect("open transaction");
+    let mut files = 0;
+    for entry in fs::read_dir(directory.path()).expect("folder") {
+        let bytes = fs::read(entry.expect("entry").path()).expect("file");
+        files += 1;
+        for text in [MARKER, NOTE, "Synthetic press"] {
+            assert!(
+                !bytes
+                    .windows(text.len())
+                    .any(|window| window == text.as_bytes()),
+                "{text} found in a library file"
+            );
+        }
+    }
+    assert_eq!(files, 3, "database, journal and key check");
+    writer.execute_batch("ROLLBACK").expect("rollback");
+}
+
+// Spec 008: every refusal from safe opening, one test per vault-format row rook can reach.
+
+type Folder = std::collections::BTreeMap<String, Vec<u8>>;
+
+fn snapshot(directory: &Path) -> Folder {
+    fs::read_dir(directory)
+        .expect("folder")
+        .map(|entry| {
+            let entry = entry.expect("entry");
+            let name = entry.file_name().into_string().expect("name");
+            (name, fs::read(entry.path()).expect("file"))
+        })
+        .collect()
+}
+
+fn refusal(result: Result<(Database, rook_db::OpenNotice), rook_db::DataError>) -> LibraryRefusal {
+    match result {
+        Err(rook_db::DataError::Library(refusal)) => refusal,
+        Err(error) => panic!("expected a library refusal, got {error}"),
+        Ok(_) => panic!("expected a library refusal, but the library opened"),
+    }
+}
+
+/// A closed library with one routine, in its own folder.
+fn library(directory: &TempDir) -> std::path::PathBuf {
+    let path = directory.path().join("rook.sqlite");
+    let mut store = database(&path);
+    routine(&mut store);
+    store.close().map_err(|(_, error)| error).expect("close");
+    path
+}
+
+fn assert_refused_unchanged(path: &Path, key_byte: u8, expected: LibraryRefusal) {
+    let folder = path.parent().expect("folder");
+    let before = snapshot(folder);
+    assert_eq!(refusal(Database::open(path, &key(key_byte))), expected);
+    assert_eq!(snapshot(folder), before, "{expected:?} changed a file");
+}
+
+#[test]
+fn refusal_l3_wrong_provider() {
+    let directory = TempDir::new().expect("fixture");
+    let path = library(&directory);
+    let other = if cfg!(target_vendor = "apple") {
+        kafkade_store::Provider::OpenSsl
+    } else {
+        kafkade_store::Provider::CommonCrypto
+    };
+    let before = snapshot(directory.path());
+    let app = kafkade_crypt::AppId::new("rook").expect("app id");
+    let error = kafkade_store::open(&path, &key(17), &app, other, kafkade_store::Repair::Refuse)
+        .expect_err("another provider is refused");
+    assert_eq!(
+        LibraryRefusal::from(error),
+        LibraryRefusal::UnsafeDatabaseCode
+    );
+    assert_eq!(snapshot(directory.path()), before);
+}
+
+#[test]
+fn refusal_l4_missing_database() {
+    let directory = TempDir::new().expect("fixture");
+    let path = library(&directory);
+    fs::remove_file(&path).expect("remove database");
+    assert_refused_unchanged(&path, 17, LibraryRefusal::NotFound);
+    assert!(!path.exists(), "nothing was created");
+}
+
+#[test]
+fn refusal_l5_empty_file() {
+    let directory = TempDir::new().expect("fixture");
+    let path = directory.path().join("rook.sqlite");
+    fs::write(&path, []).expect("empty file");
+    assert_refused_unchanged(&path, 17, LibraryRefusal::NotEncrypted);
+}
+
+#[test]
+fn refusal_l6_plain_sqlite() {
+    let directory = TempDir::new().expect("fixture");
+    let path = directory.path().join("rook.sqlite");
+    rusqlite::Connection::open(&path)
+        .expect("plain database")
+        .execute_batch("CREATE TABLE routines (id TEXT PRIMARY KEY, body TEXT NOT NULL);")
+        .expect("plain table");
+    assert_refused_unchanged(&path, 17, LibraryRefusal::NotEncrypted);
+}
+
+#[test]
+fn refusal_l7_wrong_key() {
+    let directory = TempDir::new().expect("fixture");
+    let path = library(&directory);
+    assert_refused_unchanged(&path, 18, LibraryRefusal::ProbablyWrongKey);
+}
+
+/// Flips one bit in page 1 after SQLCipher's salt, so the page fails its authentication.
+fn damage_page_one(path: &Path) {
+    let mut bytes = fs::read(path).expect("database");
+    bytes[200] ^= 1;
+    fs::write(path, bytes).expect("damaged database");
+}
+
+#[test]
+fn refusal_l8_damaged_page() {
+    let directory = TempDir::new().expect("fixture");
+    let path = library(&directory);
+    damage_page_one(&path);
+    assert_refused_unchanged(&path, 17, LibraryRefusal::ProbablyDamaged);
+}
+
+#[test]
+fn refusal_l9_damaged_without_key_check() {
+    let directory = TempDir::new().expect("fixture");
+    let path = library(&directory);
+    damage_page_one(&path);
+    fs::remove_file(path.with_extension("sqlite.kchk")).expect("remove key check");
+    assert_refused_unchanged(&path, 17, LibraryRefusal::WrongKeyOrDamaged);
+}
+
+#[test]
+fn refusal_l15_busy() {
+    let directory = TempDir::new().expect("fixture");
+    let path = library(&directory);
+    let holder = rusqlite::Connection::open(&path).expect("second connection");
+    holder
+        .pragma_update(None, "key", format!("x'{}'", "11".repeat(32)))
+        .expect("synthetic key");
+    holder
+        .execute_batch("BEGIN EXCLUSIVE;")
+        .expect("hold the library");
+    let before = snapshot(directory.path());
+    assert_eq!(
+        refusal(Database::open(&path, &key(17))),
+        LibraryRefusal::Busy
+    );
+    assert_eq!(snapshot(directory.path()), before);
+    holder.execute_batch("ROLLBACK;").expect("release");
+}
+
+#[test]
+fn refusal_l16_already_exists() {
+    let directory = TempDir::new().expect("fixture");
+    library(&directory);
+    for leftover in ["rook.sqlite", "rook.sqlite-journal", "rook.sqlite.kchk"] {
+        let other = TempDir::new().expect("fixture");
+        let source = directory.path().join(leftover);
+        if source.exists() {
+            fs::copy(source, other.path().join(leftover)).expect("copy");
+        } else {
+            fs::write(other.path().join(leftover), b"synthetic journal").expect("journal");
+        }
+        let before = snapshot(other.path());
+        let result = Database::create(&other.path().join("rook.sqlite"), &key(17));
+        assert!(
+            matches!(
+                result,
+                Err(rook_db::DataError::Library(LibraryRefusal::AlreadyExists))
+            ),
+            "{leftover}"
+        );
+        assert_eq!(snapshot(other.path()), before);
+    }
+}
+
+/// A copy of the library taken while a write is open: the database and a hot journal, as a
+/// crash leaves them, plus the key check.
+fn crashed_copy(directory: &TempDir) -> TempDir {
+    let path = library(directory);
+    let writer = rusqlite::Connection::open(&path).expect("second connection");
+    writer
+        .pragma_update(None, "key", format!("x'{}'", "11".repeat(32)))
+        .expect("synthetic key");
+    writer
+        .execute_batch("PRAGMA cache_size = 0; BEGIN IMMEDIATE; DELETE FROM routines; ")
+        .expect("open write");
+    writer
+        .cache_flush()
+        .expect("write the change to the database while the journal holds the original");
+    let crashed = TempDir::new().expect("fixture");
+    for name in ["rook.sqlite", "rook.sqlite-journal", "rook.sqlite.kchk"] {
+        fs::copy(directory.path().join(name), crashed.path().join(name)).expect("copy");
+    }
+    writer.execute_batch("ROLLBACK;").expect("rollback");
+    crashed
+}
+
+#[test]
+fn a_hot_journal_is_repaired_when_the_key_check_matches() {
+    let directory = TempDir::new().expect("fixture");
+    let crashed = crashed_copy(&directory);
+    let (store, notice) =
+        Database::open(&crashed.path().join("rook.sqlite"), &key(17)).expect("repaired");
+    assert!(notice.journal_repaired);
+    assert_eq!(
+        store.archive().expect("archive").routines.len(),
+        1,
+        "the interrupted change was undone"
+    );
+}
+
+#[test]
+fn a_hot_journal_is_kept_without_a_matching_key_check() {
+    let directory = TempDir::new().expect("fixture");
+    let crashed = crashed_copy(&directory);
+    fs::remove_file(crashed.path().join("rook.sqlite.kchk")).expect("remove key check");
+    assert_refused_unchanged(
+        &crashed.path().join("rook.sqlite"),
+        17,
+        LibraryRefusal::NeedsRepair,
+    );
+}
+
+fn raw(path: &Path) -> rusqlite::Connection {
+    let connection = rusqlite::Connection::open(path).expect("raw connection");
+    connection
+        .pragma_update(None, "key", format!("x'{}'", "11".repeat(32)))
+        .expect("synthetic key");
+    connection
+}
+
+#[test]
+fn an_earlier_build_library_is_refused_unchanged() {
+    let directory = TempDir::new().expect("fixture");
+    let path = directory.path().join("rook.sqlite");
+    // As builds before spec 008 made it: a raw key, rook's own schema number, no key check.
+    raw(&path)
+        .execute_batch(
+            "CREATE TABLE routines (id TEXT PRIMARY KEY, body TEXT NOT NULL);
+             PRAGMA user_version = 12;",
+        )
+        .expect("earlier library");
+    assert_refused_unchanged(&path, 17, LibraryRefusal::EarlierBuild);
+    assert!(
+        !path.with_extension("sqlite.kchk").exists(),
+        "no key check is written beside a refused library"
+    );
+}
+
+#[test]
+fn a_newer_step_is_refused() {
+    let directory = TempDir::new().expect("fixture");
+    let path = library(&directory);
+    raw(&path)
+        .pragma_update(None, "user_version", 2)
+        .expect("newer step");
+    assert_refused_unchanged(&path, 17, LibraryRefusal::NewerBuild);
+}
+
+#[test]
+fn another_set_is_refused() {
+    let directory = TempDir::new().expect("fixture");
+    let path = library(&directory);
+    raw(&path)
+        .pragma_update(None, "application_id", 7)
+        .expect("another set's mark");
+    assert_refused_unchanged(&path, 17, LibraryRefusal::NotRook);
+}
+
+// Spec 008 US3: a library that opens fixes its own key check.
+
+#[test]
+fn a_missing_or_wrong_key_check_is_repaired_on_open() {
+    let directory = TempDir::new().expect("fixture");
+    let path = library(&directory);
+    let key_check = path.with_extension("sqlite.kchk");
+    let app = kafkade_crypt::AppId::new("rook").expect("app id");
+    let other = kafkade_crypt::KeyCheck::make(&key(18), &app).expect("another key's check");
+    for damage in [None, Some(other.to_bytes()), Some(b"KCHK".to_vec())] {
+        match &damage {
+            None => fs::remove_file(&key_check).expect("remove"),
+            Some(bytes) => fs::write(&key_check, bytes).expect("replace"),
+        }
+        let (store, notice) = Database::open(&path, &key(17)).expect("opens");
+        assert!(notice.key_check_repaired && !notice.journal_repaired);
+        assert!(key_check_matches(&path, 17));
+        store.close().map_err(|(_, error)| error).expect("close");
+    }
+}
+
+#[test]
+fn a_newer_key_check_is_left_alone() {
+    let directory = TempDir::new().expect("fixture");
+    let path = library(&directory);
+    let key_check = path.with_extension("sqlite.kchk");
+    let mut newer = fs::read(&key_check).expect("key check");
+    newer[4] = 1;
+    fs::write(&key_check, &newer).expect("newer version");
+    let (_, notice) = Database::open(&path, &key(17)).expect("opens");
+    assert!(!notice.key_check_repaired);
+    assert_eq!(fs::read(&key_check).expect("key check"), newer);
+}
+
+/// A first launch stopped after the shared create and before rook's schema: the library has
+/// page 1 and a key check but no tables, and the next open continues it.
+#[test]
+fn a_first_launch_stopped_before_the_schema_continues_on_the_next_open() {
+    for keep_key_check in [true, false] {
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("rook.sqlite");
+        let app = kafkade_crypt::AppId::new("rook").expect("app id");
+        let provider = if cfg!(target_vendor = "apple") {
+            kafkade_store::Provider::CommonCrypto
+        } else {
+            kafkade_store::Provider::OpenSsl
+        };
+        drop(kafkade_store::create(&path, &key(17), &app, provider).expect("shared create"));
+        if !keep_key_check {
+            fs::remove_file(path.with_extension("sqlite.kchk")).expect("remove key check");
+        }
+        let (mut store, notice) = Database::open(&path, &key(17)).expect("continues");
+        assert_eq!(notice.key_check_repaired, !keep_key_check);
+        routine(&mut store);
+        assert!(key_check_matches(&path, 17));
+    }
+}
+
+#[test]
+fn a_library_held_after_the_first_read_is_reported_busy() {
+    let directory = TempDir::new().expect("fixture");
+    let path = library(&directory);
+    // A reader that starts after safe opening's own read: the write lock rook needs to migrate
+    // and to set its journal mode waits, then reports busy, as a held library should.
+    let holder = raw(&path);
+    holder
+        .execute_batch("BEGIN IMMEDIATE;")
+        .expect("hold a write lock");
+    let before = snapshot(directory.path());
+    let result = Database::open(&path, &key(17));
+    assert!(
+        matches!(
+            result,
+            Err(rook_db::DataError::Library(LibraryRefusal::Busy))
+        ),
+        "{:?}",
+        result.as_ref().err()
+    );
+    assert_eq!(snapshot(directory.path()), before);
+    holder.execute_batch("ROLLBACK;").expect("release");
 }
