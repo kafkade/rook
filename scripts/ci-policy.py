@@ -87,6 +87,11 @@ REQUIRED_NATIVE_TESTS = {
     "RecoveryTests/testALockedKeychainIsNeverAMissingKey()",
     "RecoveryTests/testEveryLibraryFolderIsProtectedAndKeptOutOfBackups()",
     "RookUITests/testTheAppSwitcherShowsRooksCover()",
+    "RookUITests/testRoutinesAreOrganizedIntoFoldersAndDuplicated()",
+    "OrganizeTests/testEveryDragMapsToTheArrangementTheDroppedListShows()",
+    "OrganizeTests/testNamedDrops()",
+    "OrganizeTests/testWithoutFoldersRoutinesMoveInOneList()",
+    "RecoveryTests/testARestoredBackupBringsBackTheRoutineFoldersAndOrder()",
 }
 
 UI_TEST_CLASS = "RookUITests/"

@@ -57,6 +57,11 @@ Values are stored canonically (kilograms, metres, seconds) alongside the
 entered unit. New input is limited to two decimal places and displays round to
 two, so a value reads back exactly as entered.
 
+Routine and folder names are kept only in the encrypted database and backups.
+The app remembers which routine folders are collapsed in `UserDefaults`, as
+random folder identifiers and a marker for "No folder", never names; this
+preference isn't encrypted by rook or included in backups.
+
 Set, exercise, and workout notes are workout content. rook never logs them;
 they are stored only inside the encrypted database and leave the device only
 in encrypted backups or exports you make. Rust limits them to 500, 1,000, and

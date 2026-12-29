@@ -447,6 +447,76 @@ final class RookModel: ObservableObject {
         return saved == nil ? (message ?? String(localized: "rook is busy. Try again.")) : nil
     }
 
+    // MARK: Routine organization (spec 007). Rust owns every rule; these run one command and announce it.
+
+    /// Moves a routine to a folder (nil: none) at `index`, counted without it (nil: the end).
+    @discardableResult
+    func moveRoutine(_ id: String, to folder: String?, index: UInt32?) async -> Bool {
+        guard await performUpdate(.moveRoutine(id, folder: folder, index: index)) != nil else { return false }
+        announce(routinePlace(id))
+        return true
+    }
+
+    /// Moves a folder, with its routines, to `index`.
+    @discardableResult
+    func moveRoutineFolder(_ id: String, to index: UInt32) async -> Bool {
+        guard await performUpdate(.moveRoutineFolder(id, index)) != nil else { return false }
+        if let folders = snapshot?.folders, let position = folders.firstIndex(where: { $0.id == id }) {
+            announce(String(localized: "\(folders[position].name), folder \(position + 1) of \(folders.count)"))
+        }
+        return true
+    }
+
+    /// Creates a folder at the end, moving `routine` into it; returns an error message to show inline.
+    func createRoutineFolder(_ name: String, moving routine: String?) async -> String? {
+        var message: String?
+        let created = await performUpdate(.createRoutineFolder(name, moving: routine)) { message = $0.localizedDescription }
+        guard created != nil else { return message ?? String(localized: "rook is busy. Try again.") }
+        if let routine { announce(routinePlace(routine)) } else { announce(String(localized: "Created folder \(name)")) }
+        return nil
+    }
+
+    /// Renames a folder; returns an error message to show inline.
+    func renameRoutineFolder(_ id: String, to name: String) async -> String? {
+        var message: String?
+        let renamed = await performUpdate(.renameRoutineFolder(id, name)) { message = $0.localizedDescription }
+        guard renamed != nil else { return message ?? String(localized: "rook is busy. Try again.") }
+        announce(String(localized: "Renamed folder to \(name)"))
+        return nil
+    }
+
+    /// Deletes a folder, keeping its routines at the end of No folder or deleting them too.
+    func deleteRoutineFolder(_ folder: RoutineFolder, deletingRoutines: Bool) async {
+        guard await performUpdate(.deleteRoutineFolder(folder.id, deletingRoutines: deletingRoutines)) != nil else { return }
+        announce(String(localized: "Deleted folder \(folder.name)"))
+    }
+
+    /// Adds a copy directly below the routine and announces its name.
+    func duplicateRoutine(_ id: String) async {
+        guard await performUpdate(.duplicateRoutine(id)) != nil, let routines = snapshot?.routines,
+              let original = routines.firstIndex(where: { $0.id == id }), original + 1 < routines.count else { return }
+        announce(String(localized: "Added \(routines[original + 1].name)"))
+    }
+
+    /// "Upper B, position 1 of 4 in Strength block", from the stored arrangement.
+    func routinePlace(_ id: String) -> String {
+        guard let snapshot, let routine = snapshot.routines.first(where: { $0.id == id }) else { return "" }
+        let siblings = snapshot.routines.filter { $0.folderId == routine.folderId }
+        let position = (siblings.firstIndex { $0.id == id } ?? 0) + 1
+        if let folder = snapshot.folders.first(where: { $0.id == routine.folderId }) {
+            return String(localized: "\(routine.name), position \(position) of \(siblings.count) in \(folder.name)")
+        }
+        if snapshot.folders.isEmpty {
+            return String(localized: "\(routine.name), position \(position) of \(siblings.count)")
+        }
+        return String(localized: "\(routine.name), position \(position) of \(siblings.count) in No folder")
+    }
+
+    private func announce(_ message: String) {
+        guard !message.isEmpty else { return }
+        AccessibilityNotification.Announcement(message).post()
+    }
+
     /// Creates a user exercise and returns its ID once the new snapshot is applied.
     func createExercise(_ input: ExerciseInput) async -> String? {
         await performUpdate(.createExercise(input))?.createdExerciseId

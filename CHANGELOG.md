@@ -112,6 +112,14 @@
   workout behind the chart. The exercise's name in a finished workout opens
   the same page. Charts follow your kg/lb setting while sets read as you
   entered them, and VoiceOver reads a summary and each point.
+- Organize routines into folders: group them, put them in the order you
+  train, collapse a folder you don't need today, and Start workout stays one
+  tap. Organize (in Routines) arranges routines and folders by dragging or from
+  each row's menu, each routine's menu offers Move to folder, and deleting a
+  folder asks whether to keep its routines or delete them too; completed
+  workouts are kept either way. Duplicate adds an independent copy of a
+  routine directly below it. Moves are announced to VoiceOver. Backups keep
+  your folders and order.
 - Planned design (not built): rook will use the shared kafkade vault format
   (ADR 0017). SQLCipher will use Apple's CommonCrypto instead of OpenSSL, and
   backups will use the shared age backup file with a fixed work factor, still

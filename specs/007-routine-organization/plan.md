@@ -4,7 +4,7 @@
 
 **Input**: Feature specification from `specs/007-routine-organization/spec.md` (accepted 2026-12-25; D1 = A, D2 = A, D3 = B, D4 = A)
 
-**Status**: Accepted 2026-12-25. The first pull request (Rust, migration, archive, bindings) is authorized; the second is not.
+**Status**: Accepted 2026-12-25. The first pull request (Rust, migration, archive, bindings) merged as #144; the second (the app) was authorized 2026-12-29 and is implemented.
 
 ## Summary
 
@@ -147,36 +147,36 @@ Covering checks before review are the four commands in [quickstart.md](quickstar
 
 | Criterion | Command or procedure | Result | Evidence |
 | --- | --- | --- | --- |
-| FR-001 | `rook-db`: order persists across reopen; UI `testRoutinesAreOrganizedIntoFoldersAndDuplicated`: order after a relaunch | Pending | |
-| FR-002 | `rook-core`: a routine moves from every position to every other; the rest keep their order; an index past the end changes nothing | Pending | |
-| FR-003 | `rook-core`: create, rename, move, and delete folders, including empty ones | Pending | |
-| FR-004 | `rook-core`: move between folders and to none, with and without an index; each routine is listed once afterwards | Pending | |
-| FR-005 | `rook-core`: blank, 121 characters, and names repeated by case or spacing are refused; UI: the refused name stays in the field with the message | Pending | |
-| FR-006 | `rook-db`: deleting a folder both ways leaves workouts, including an active one, equal; UI: the confirmation states the count, and Cancel changes nothing | Pending | |
-| FR-007 | `rook-db`: a new routine and one saved from a workout go to the end of No folder | Pending | |
-| FR-008 | `rook-db`: the layout is equal before and after a routine edit, an exercise edit with a new measure, and a merge | Pending | |
-| FR-009 | `rook-core`: a duplicate has new routine and entry identifiers and otherwise equal entries, including an archived exercise | Pending | |
-| FR-010 | `rook-core`: naming table in [data-model.md](data-model.md) and position after the original; `rook-db`: workouts unchanged | Pending | |
-| FR-011 | `rook-db`: backup and restore into a new store with another key gives an equal archive, including an empty folder | Pending | |
-| FR-012 | `rook-db`: stores from every faked schema and archives 1–10 open with their existing data and the starting order, ties included | Pending | |
-| FR-013 | `rook-db`: an interrupted 11 → 12 migration leaves 11 readable and retries; newer versions are refused | Pending | |
-| FR-014 | `rook-db`: each failed operation leaves the archive equal; process-termination test for a folder deletion with its routines | Pending | |
-| FR-015 | `rook-db`: archives with a missing, repeated, or unknown routine, or a repeated folder ID or name, are rejected, and the store is unchanged | Pending | |
-| FR-016 | Diff review: Swift holds no order, naming, or duplication rule | Pending | |
-| FR-017 | UI: without folders, the screen shows "Your routines" and no folder headings | Pending | |
-| FR-018 | UI: collapse and expand; Organize; Move to folder from the routine menu; Start workout in one tap | Pending | |
-| FR-019 | UI: moves through menus only; `bash scripts/check-accessibility.sh` audits Routines with folders and Organize at default and largest sizes; VoiceOver announcements by the manual walk-through | Pending | |
-| FR-020 | Diff review: no network, telemetry, or notification code | Pending | |
-| SC-001 | `rook-db`: 20 routines in 4 folders (one empty) and none, compared after reopen and after restore | Pending | |
-| SC-002 | FR-012 evidence | Pending | |
-| SC-003 | FR-013 and FR-014 evidence | Pending | |
-| SC-004 | `rook-db`: editing, moving, and deleting either of a pair leaves the other equal; no shared identifiers | Pending | |
-| SC-005 | `OrganizeTests`: every source and destination offset of a 20-routine arrangement gives the expected command; UI: one drag into an empty folder | Pending | |
-| SC-006 | UI: menu, then Duplicate | Pending | |
-| SC-007 | Timed `rook-db` run with 100 routines, 10 folders, and 1,000 workouts: a move and snapshot in well under 1 second; the interface by the manual walk-through | Core passed; interface pending | 2026-12-25: a move plus the full engine snapshot took 40 ms median, 47 ms maximum over 20 moves (release build on a Mac, 5 exercises and 20 sets per workout; temporary test, removed) |
-| SC-008 | FR-019 evidence | Pending | |
-| Bindings | `EngineTests.swift`: every new method through the real bindings | Pending | |
-| Existing tests | Full UI suite, because routine order changes from alphabetical to creation order (R12) | Pending | |
+| FR-001 | `rook-db`: order persists across reopen; UI `testRoutinesAreOrganizedIntoFoldersAndDuplicated`: order after a relaunch | Pass | `rook-db` order across reopen (T018); UI `testRoutinesAreOrganizedIntoFoldersAndDuplicated` relaunch keeps order and membership |
+| FR-002 | `rook-core`: a routine moves from every position to every other; the rest keep their order; an index past the end changes nothing | Pass | `rook-core` move tests (T017); UI: Move up through the ••• menu |
+| FR-003 | `rook-core`: create, rename, move, and delete folders, including empty ones | Pass | `rook-core` folder tests (T026); UI: New folder, Delete folder |
+| FR-004 | `rook-core`: move between folders and to none, with and without an index; each routine is listed once afterwards | Pass | `rook-core` (T026); UI: drag into the empty folder, Move to folder → No folder |
+| FR-005 | `rook-core`: blank, 121 characters, and names repeated by case or spacing are refused; UI: the refused name stays in the field with the message | Pass | `rook-core` name tests (T026); UI: "travel" refused with `folder-name-error`, field keeps "travel" |
+| FR-006 | `rook-db`: deleting a folder both ways leaves workouts, including an active one, equal; UI: the confirmation states the count, and Cancel changes nothing | Pass | `rook-db` (T027, T028); UI: alert states "1 routine", Cancel keeps Travel, Keep routines moves Hotel gym to the end of No folder |
+| FR-007 | `rook-db`: a new routine and one saved from a workout go to the end of No folder | Pass | `rook-db` (T010 tests) |
+| FR-008 | `rook-db`: the layout is equal before and after a routine edit, an exercise edit with a new measure, and a merge | Pass | `rook-db` (T018) |
+| FR-009 | `rook-core`: a duplicate has new routine and entry identifiers and otherwise equal entries, including an archived exercise | Pass | `rook-core` (T045) |
+| FR-010 | `rook-core`: naming table in [data-model.md](data-model.md) and position after the original; `rook-db`: workouts unchanged | Pass | `rook-core`, `rook-db` (T045, T046); UI: "Upper A copy" directly below Upper A |
+| FR-011 | `rook-db`: backup and restore into a new store with another key gives an equal archive, including an empty folder | Pass | `rook-db` round trip (T041); recovery `testARestoredBackupBringsBackTheRoutineFoldersAndOrder` |
+| FR-012 | `rook-db`: stores from every faked schema and archives 1–10 open with their existing data and the starting order, ties included | Pass | `rook-db` version tests (T012, T043) |
+| FR-013 | `rook-db`: an interrupted 11 → 12 migration leaves 11 readable and retries; newer versions are refused | Pass | `rook-db` (T012) |
+| FR-014 | `rook-db`: each failed operation leaves the archive equal; process-termination test for a folder deletion with its routines | Pass | `rook-db` (T027, T028); a refused Organize move resets the sheet to the stored order |
+| FR-015 | `rook-db`: archives with a missing, repeated, or unknown routine, or a repeated folder ID or name, are rejected, and the store is unchanged | Pass | `rook-db` (T042) |
+| FR-016 | Diff review: Swift holds no order, naming, or duplication rule | Pass | Diff review (T055): Swift maps drag positions to one command and formats announcements; no order, naming or duplication rule |
+| FR-017 | UI: without folders, the screen shows "Your routines" and no folder headings | Pass | UI: with `routines-unfiled`, "Your routines" and no `folder-heading` |
+| FR-018 | UI: collapse and expand; Organize; Move to folder from the routine menu; Start workout in one tap | Pass | UI: collapse persists across relaunch; Organize; Move to folder; Start workout stays on each card |
+| FR-019 | UI: moves through menus only; `bash scripts/check-accessibility.sh` audits Routines with folders and Organize at default and largest sizes; VoiceOver announcements by the manual walk-through | Pass (VoiceOver walk-through blocked) | UI moves through menus only; audits `testRoutineOrganizationScreens…` at default and XXXL passed; announcements are built but not heard: no VoiceOver walk-through was run |
+| FR-020 | Diff review: no network, telemetry, or notification code | Pass | Diff review (T055): no network, telemetry, or notification code |
+| SC-001 | `rook-db`: 20 routines in 4 folders (one empty) and none, compared after reopen and after restore | Pass | FR-011 evidence |
+| SC-002 | FR-012 evidence | Pass | FR-012 evidence |
+| SC-003 | FR-013 and FR-014 evidence | Pass | FR-013 and FR-014 evidence |
+| SC-004 | `rook-db`: editing, moving, and deleting either of a pair leaves the other equal; no shared identifiers | Pass | `rook-db` (T046) |
+| SC-005 | `OrganizeTests`: every source and destination offset of a 20-routine arrangement gives the expected command; UI: one drag into an empty folder | Pass | `OrganizeTests`: all 650 source and destination offsets of a 20-routine arrangement match an independent model, plus named drops; UI: one drag into the empty Deload |
+| SC-006 | UI: menu, then Duplicate | Pass | UI: menu, then Duplicate |
+| SC-007 | Timed `rook-db` run with 100 routines, 10 folders, and 1,000 workouts: a move and snapshot in well under 1 second; the interface by the manual walk-through | Core passed; interface by walk-through blocked | 2026-12-25: a move plus the full engine snapshot took 40 ms median, 47 ms maximum over 20 moves (release build on a Mac, 5 exercises and 20 sets per workout; temporary test, removed) |
+| SC-008 | FR-019 evidence | Pass | FR-019 evidence |
+| Bindings | `EngineTests.swift`: every new method through the real bindings | Pass | `EngineTests.testRoutineOrganizationWorksThroughTheBindings` (T051) in `check-apple.sh` |
+| Existing tests | Full UI suite, because routine order changes from alphabetical to creation order (R12) | Pass | `SIMULATOR_UDID=5CC1ECE4-… bash scripts/check-apple.sh` (2026-12-29): 70 native tests, the full suite, without skips; every required identity passed |
 
 New native test identities go into `REQUIRED_NATIVE_TESTS`. Before review, build SwiftUI changes with `-Xfrontend -warn-long-expression-type-checking=150`. If the UI test's drag proves unreliable on hosted runners, `OrganizeTests` still covers the mapping; record the change here.
 
@@ -191,9 +191,23 @@ Changing `rook-db` makes a pull request run every interrupted-restore test. Labe
 
 <!-- Append approved changes to the plan here instead of rewriting it. -->
 
+- 2026-12-29 (second pull request, implementation notes; no design change):
+  - A second Debug fixture, `routines-unfiled` (the same eight routines, no folders), lets the UI
+    test check the no-folder screen before the folder steps. The test launches twice plus one
+    relaunch, instead of once plus one relaunch.
+  - Organize keeps a local copy of its rows during a drag and resets it to the stored arrangement
+    after each command, so a refused move snaps back. Its row menus are labelled "Arrange …", so
+    they don't collide with the cards' "Actions for …" under the sheet.
+  - The first audit of the Routines tab found two older issues, fixed here: the start-empty footer
+    now uses `RookColor.secondary` (the system footer gray measured 3.3:1), and Start empty workout
+    is an `HStack` instead of a `Label`, whose wrapped title the audit reported as clipped at XXXL
+    though it showed in full. The folder name sheet is full height: with a medium detent, its
+    system bar buttons sat mid-screen, outside the audit's existing navigation-bar allowance.
+
 ## Approval
 
 | Date | Gate | Decision |
 | --- | --- | --- |
 | 2026-12-25 | Plan | Maintainer accepted plan 007 with all four additions: the ••• menu on Organize rows, drag handles on folder headings, the delete confirmation and Move to folder menu as drawn, and ADR 0016. Implementation is not yet authorized. |
 | 2026-12-25 | Implementation, first pull request | Maintainer authorized the tasks listed for the first pull request only (Rust core, migration, archive, bindings), stopping there for review. |
+| 2026-12-29 | Implementation, second pull request | After the recommendation to start #31 next, the maintainer ran `/speckit-implement` for the remaining tasks. |

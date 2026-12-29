@@ -122,6 +122,102 @@ final class RookUITests: XCTestCase {
         app.terminate()
     }
 
+    /// Spec 007: order without folders, then folders, Move to folder, a refused name, deleting a
+    /// folder, Duplicate, and one relaunch that keeps the arrangement and a collapsed folder.
+    @MainActor
+    func testRoutinesAreOrganizedIntoFoldersAndDuplicated() throws {
+        // Without folders: no headings, and a move through the ••• menu shows in the list.
+        let plain = launch(fixture: "routines-unfiled", animations: false)
+        XCTAssertTrue(plain.buttons["organize-routines"].appears(within: 20))
+        XCTAssertTrue(plain.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Your routines")).firstMatch.exists)
+        XCTAssertFalse(plain.buttons["folder-heading"].exists, "no folder headings without folders")
+        plain.buttons["organize-routines"].tap()
+        tapHittable(plain.buttons.matching(identifier: "Arrange Mobility"), "Mobility's menu opens")
+        tapHittable(plain.buttons.matching(identifier: "Move up"), "Move up is offered")
+        XCTAssertTrue(plain.buttons["organize-done"].appears(within: 5))
+        plain.buttons["organize-done"].tap()
+        let mobility = plain.staticTexts["Mobility"]
+        reveal(mobility, in: plain)
+        XCTAssertTrue(mobility.appears(within: 5))
+        let fullBody = plain.staticTexts["Full body"]
+        reveal(fullBody, in: plain)
+        XCTAssertLessThan(mobility.frame.minY, fullBody.frame.minY, "Mobility moved above Full body")
+        plain.terminate()
+
+        let app = launch(fixture: "routine-folders", animations: false)
+        XCTAssertTrue(app.buttons["organize-routines"].appears(within: 20))
+        app.buttons["organize-routines"].tap()
+        XCTAssertTrue(app.buttons["organize-done"].appears(within: 10))
+        // Drag Bands only down onto the empty Deload's heading: it lands just below it, in Deload.
+        let handle = app.buttons["Reorder Bands only"]
+        let deloadRow = app.staticTexts["Deload"]
+        XCTAssertTrue(handle.appears(within: 5) && deloadRow.exists)
+        handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.6, thenDragTo: deloadRow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
+        XCTAssertTrue(app.staticTexts["Bands only"].appears(within: 5))
+        XCTAssertTrue(app.buttons["Reorder Deload"].appears(within: 5))
+        XCTAssertGreaterThan(app.staticTexts["Bands only"].frame.minY, app.staticTexts["Deload"].frame.minY, "Bands only is in Deload")
+        // Move Lower B to No folder without dragging.
+        tapHittable(app.buttons.matching(identifier: "Arrange Lower B"), "Lower B's menu opens")
+        tapHittable(app.buttons.matching(identifier: "Move to folder"), "Move to folder is offered")
+        tapHittable(app.buttons.matching(identifier: "No folder"), "No folder is offered")
+        // A repeated name is refused, and the typed text stays.
+        app.buttons["new-folder"].tap()
+        let name = app.textFields["folder-name"]
+        XCTAssertTrue(name.appears(within: 5))
+        name.typeText("travel")
+        app.buttons["save-folder"].tap()
+        XCTAssertTrue(app.staticTexts["folder-name-error"].appears(within: 5), "the repeated name is refused")
+        XCTAssertEqual(name.value as? String, "travel", "the typed name stays")
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(name.disappears(within: 5))
+        // Delete Travel: Cancel first, then Keep routines.
+        tapHittable(app.buttons.matching(identifier: "Arrange folder Travel"), "Travel's menu opens")
+        tapHittable(app.buttons.matching(identifier: "Delete folder"), "Delete folder is offered")
+        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "1 routine")).firstMatch.appears(within: 5),
+                      "the confirmation states the count")
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertTrue(app.staticTexts["Travel"].exists, "Cancel changes nothing")
+        tapHittable(app.buttons.matching(identifier: "Arrange folder Travel"), "Travel's menu opens again")
+        tapHittable(app.buttons.matching(identifier: "Delete folder"), "Delete folder is offered again")
+        XCTAssertTrue(app.alerts.buttons["Keep routines"].appears(within: 5))
+        app.alerts.buttons["Keep routines"].tap()
+        XCTAssertTrue(app.staticTexts["Travel"].disappears(within: 5))
+        app.buttons["organize-done"].tap()
+
+        // Duplicate puts the copy directly below its original.
+        tapHittable(app.buttons.matching(identifier: "Actions for Upper A"), "Upper A's menu opens")
+        tapHittable(app.buttons.matching(identifier: "Duplicate"), "Duplicate is offered")
+        let copy = app.staticTexts["Upper A copy"]
+        XCTAssertTrue(copy.appears(within: 10))
+        XCTAssertGreaterThan(copy.frame.minY, app.staticTexts["Upper A"].frame.minY)
+        XCTAssertLessThan(copy.frame.minY, app.staticTexts["Lower A"].frame.minY)
+
+        // Collapse Strength block, then relaunch.
+        let strength = app.buttons.matching(identifier: "folder-heading").matching(NSPredicate(format: "label BEGINSWITH %@", "Strength block")).firstMatch
+        XCTAssertTrue(strength.appears(within: 5))
+        strength.tap()
+        XCTAssertTrue(app.staticTexts["Upper A"].disappears(within: 5), "a collapsed folder hides its routines")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(strength.appears(within: 20))
+        XCTAssertEqual(strength.value as? String, "Collapsed", "the folder stays collapsed")
+        XCTAssertFalse(app.staticTexts["Upper A"].exists)
+        let deload = app.buttons.matching(identifier: "folder-heading").matching(NSPredicate(format: "label BEGINSWITH %@", "Deload")).firstMatch
+        let unfiled = app.buttons.matching(identifier: "folder-heading").matching(NSPredicate(format: "label BEGINSWITH %@", "No folder")).firstMatch
+        XCTAssertTrue(deload.exists && app.staticTexts["Bands only"].exists && unfiled.exists)
+        XCTAssertLessThan(deload.frame.minY, app.staticTexts["Bands only"].frame.minY)
+        XCTAssertLessThan(app.staticTexts["Bands only"].frame.minY, unfiled.frame.minY)
+        XCTAssertFalse(app.staticTexts["Travel"].exists)
+        let hotel = app.staticTexts["Hotel gym"]
+        reveal(hotel, in: app)
+        XCTAssertTrue(hotel.exists)
+        let lowerB = app.staticTexts["Lower B"]
+        XCTAssertTrue(lowerB.exists)
+        XCTAssertLessThan(lowerB.frame.minY, hotel.frame.minY, "No folder: Lower B, then the kept Hotel gym")
+        app.terminate()
+    }
+
     @MainActor
     func testExampleWorkoutPersistsAndFinishesIntoHistory() throws {
         let app = XCUIApplication()

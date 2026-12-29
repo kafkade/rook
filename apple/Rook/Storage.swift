@@ -142,6 +142,13 @@ enum DeviceKey {
 enum EngineCommand: Sendable {
     case saveRoutine(String?, String, [ExerciseDraft])
     case deleteRoutine(String)
+    /// A routine to a folder (nil: none) at an index counted without it (nil: the end).
+    case moveRoutine(String, folder: String?, index: UInt32?)
+    case duplicateRoutine(String)
+    case createRoutineFolder(String, moving: String?)
+    case renameRoutineFolder(String, String)
+    case moveRoutineFolder(String, UInt32)
+    case deleteRoutineFolder(String, deletingRoutines: Bool)
     case startWorkout(String)
     case startEmptyWorkout(String)
     case addWorkoutExercise(String)
@@ -489,6 +496,15 @@ actor RookRepository {
         case .saveRoutine(let id, let name, let exercises):
             snapshot = try engine.saveRoutine(id: id, name: name, exercises: exercises)
         case .deleteRoutine(let id): snapshot = try engine.deleteRoutine(id: id)
+        case .moveRoutine(let id, let folder, let index):
+            snapshot = try engine.moveRoutine(id: id, folderId: folder, toIndex: index)
+        case .duplicateRoutine(let id): snapshot = try engine.duplicateRoutine(id: id)
+        case .createRoutineFolder(let name, let routine):
+            snapshot = try engine.createRoutineFolder(name: name, routineId: routine)
+        case .renameRoutineFolder(let id, let name): snapshot = try engine.renameRoutineFolder(id: id, name: name)
+        case .moveRoutineFolder(let id, let index): snapshot = try engine.moveRoutineFolder(id: id, toIndex: index)
+        case .deleteRoutineFolder(let id, let deleting):
+            snapshot = try engine.deleteRoutineFolder(id: id, deleteRoutines: deleting)
         case .startWorkout(let id): snapshot = try engine.startWorkout(routineId: id)
         case .startEmptyWorkout(let name): snapshot = try engine.startEmptyWorkout(name: name)
         case .addWorkoutExercise(let id): snapshot = try engine.addWorkoutExercise(exerciseId: id)

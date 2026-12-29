@@ -43,6 +43,11 @@ enum TestFixture: String {
     /// one from "Full body" in lb, and one started empty with 15 reps. The newest
     /// has a warm-up. For the exercise page (spec 006 quickstart).
     case exerciseHistory = "exercise-history"
+    /// "Strength block" (Upper A, Lower A, Upper B, Lower B), "Travel" (Hotel gym, Bands only),
+    /// an empty "Deload", and Full body and Mobility in no folder (spec 007 quickstart).
+    case routineFolders = "routine-folders"
+    /// The same eight routines in that order, with no folders.
+    case routinesUnfiled = "routines-unfiled"
     /// Restores the synthetic backup named by `ROOK_FIXTURE_FILE`, for timing the
     /// exercise page on a long history (spec 006, SC-004).
     case longHistory = "long-history"
@@ -96,6 +101,10 @@ enum TestFixture: String {
             }
             _ = try engine.setCompleted(setId: set.id, completed: true)
             _ = try engine.finishWorkout()
+        case .routineFolders:
+            try Self.organizedRoutines(in: engine, folders: true)
+        case .routinesUnfiled:
+            try Self.organizedRoutines(in: engine, folders: false)
         case .plates:
             try Self.platesWorkout(in: engine)
         case .historyCorrection:
@@ -230,6 +239,32 @@ enum TestFixture: String {
     }
 
     static let techniqueBarID = "6f1c2a7e-3b4d-4e5f-8a9b-0c1d2e3f4a5b"
+
+    private static func organizedRoutines(in engine: RookEngine, folders: Bool) throws {
+        let groups: [(String?, [String])] = [
+            ("Strength block", ["Upper A", "Lower A", "Upper B", "Lower B"]),
+            ("Travel", ["Hotel gym", "Bands only"]),
+            ("Deload", []),
+            (nil, ["Full body", "Mobility"])
+        ]
+        var snapshot: Snapshot?
+        for name in groups.flatMap(\.1) {
+            snapshot = try engine.saveRoutine(id: nil, name: name, exercises: [
+                ExerciseDraft(id: nil, exerciseId: nil, name: "Synthetic press", sets: 3, reps: 8, weightKg: 40, restSeconds: 90)
+            ])
+        }
+        guard folders, let routines = snapshot?.routines else { return }
+        for case let (folder?, names) in groups {
+            let created = try engine.createRoutineFolder(name: folder, routineId: nil)
+            guard let id = created.folders.last?.id else {
+                throw StorageFailure.message("The folders fixture did not create a folder.")
+            }
+            for name in names {
+                guard let routine = routines.first(where: { $0.name == name }) else { continue }
+                _ = try engine.moveRoutine(id: routine.id, folderId: id, toIndex: nil)
+            }
+        }
+    }
 
     private static func platesWorkout(in engine: RookEngine) throws {
         var inventory = defaultPlateSettings().kg

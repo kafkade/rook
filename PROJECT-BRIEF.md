@@ -14,7 +14,8 @@ The user accepted the prototype as a first cut for code, Rust/Swift bindings,
 and design language. It targets iPhone first and works offline without an
 account, server, telemetry, or sync prerequisite.
 
-Current slice: manually defined routines; kg/lb set/repetition logging; rest
+Current slice: manually defined routines, in an order the lifter chooses and
+optional folders, with duplication; kg/lb set/repetition logging; rest
 deadlines; resumable active workouts; immutable historical snapshots; basic
 separate Progress; encrypted backup and confirmed replacement restore; the
 lowercase rook brand and app icons; an exercise catalog that gives each
