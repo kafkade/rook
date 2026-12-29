@@ -21,10 +21,10 @@ age = "0.13.0"
 # SQLCipher on Apple's CommonCrypto (ADR 0017); rook-db adds vendored OpenSSL only for non-Apple test builds.
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled-sqlcipher"] }
 # kafkade-core's shared store and keys, from its release tag (specs/008-kafkade-core-store).
-kafkade-crypt = { git = "https://github.com/kafkade/kafkade-core", tag = "v0.2.1", version = "0.2.1" }
-kafkade-store = { git = "https://github.com/kafkade/kafkade-core", tag = "v0.2.1", version = "0.2.1" }
+kafkade-crypt = { git = "https://github.com/kafkade/kafkade-core", tag = "v0.2.2", version = "0.2.2" }
+kafkade-store = { git = "https://github.com/kafkade/kafkade-core", tag = "v0.2.2", version = "0.2.2" }
 # The shared Phase 1 checks, for tests only (specs/009-kafkade-core-v021).
-kafkade-testkit = { git = "https://github.com/kafkade/kafkade-core", tag = "v0.2.1", version = "0.2.1" }
+kafkade-testkit = { git = "https://github.com/kafkade/kafkade-core", tag = "v0.2.2", version = "0.2.2" }
 uniffi = "0.33.0"
 tempfile = "3"
 
