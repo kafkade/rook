@@ -28,7 +28,9 @@ Create routines with manually named exercises, record each exercise's measure
 load, reps, time, distance, or distance and time), complete sets, manage rest, and finish into history. Valid edits save
 without requiring set completion. An unfinished workout can be resumed after
 relaunch. Completed history retains the exercise and routine names recorded at
-the time, independently of later routine edits.
+the time, independently of later routine edits. Routines keep the order you
+choose, in collapsible folders, arranged in Organize or from each routine's
+menu, and Duplicate starts a variation from an existing routine.
 
 Progress lists your exercises. Each has a page with charts, such as estimated
 1RM, session volume, longest time, or distance, its records, and the workouts

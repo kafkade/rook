@@ -403,6 +403,37 @@ final class RecoveryTests: XCTestCase {
         }
     }
 
+    func testARestoredBackupBringsBackTheRoutineFoldersAndOrder() async throws {
+        let fixture = try await fixture()
+        let repository = fixture.repository
+        _ = try await seedOriginal(fixture)
+        let draft = [ExerciseDraft(id: nil, exerciseId: nil, name: "Synthetic press", sets: 2, reps: 8, weightKg: 40, restSeconds: 90)]
+        for name in ["Synthetic upper", "Synthetic lower"] {
+            _ = try await repository.perform(.saveRoutine(nil, name, draft), expectedEpoch: 0)
+        }
+        var snapshot = try await repository.perform(.createRoutineFolder("Synthetic block", moving: nil), expectedEpoch: 0).snapshot
+        let block = try XCTUnwrap(snapshot.folders.first)
+        _ = try await repository.perform(.createRoutineFolder("Synthetic deload", moving: nil), expectedEpoch: 0)
+        for name in ["Synthetic upper", "Synthetic lower"] {
+            let id = try XCTUnwrap(snapshot.routines.first { $0.name == name }?.id)
+            _ = try await repository.perform(.moveRoutine(id, folder: block.id, index: 0), expectedEpoch: 0)
+        }
+        snapshot = try await repository.perform(.duplicateRoutine(try XCTUnwrap(snapshot.routines.first { $0.name == "Synthetic original" }?.id)), expectedEpoch: 0).snapshot
+        let arranged = snapshot
+        XCTAssertEqual(arranged.folders.map(\.name), ["Synthetic block", "Synthetic deload"])
+        XCTAssertEqual(arranged.routines.map(\.name), ["Synthetic lower", "Synthetic upper", "Synthetic original", "Synthetic original copy"])
+        let data = try await repository.export(passphrase: phrase, expectedEpoch: 0)
+        _ = try await repository.perform(.deleteRoutineFolder(block.id, deletingRoutines: false), expectedEpoch: 0)
+        _ = try await repository.perform(.renameRoutineFolder(arranged.folders[1].id, "Synthetic renamed"), expectedEpoch: 0)
+        let epoch = try await repository.beginRestore(expectedEpoch: 0)
+        guard case .restored(let update) = try await repository.restore(
+            data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch
+        ) else { return XCTFail("The restore didn't complete") }
+        XCTAssertEqual(update.snapshot.folders, arranged.folders, "folders, their order and empty ones return")
+        XCTAssertEqual(update.snapshot.routines.map(\.id), arranged.routines.map(\.id))
+        XCTAssertEqual(update.snapshot.routines.map(\.folderId), arranged.routines.map(\.folderId))
+    }
+
     func testTheKeyIsKeptByTheSharedKeychainUnderTheLibraryID() async throws {
         let fixture = try await fixture()
         _ = try await seedOriginal(fixture)

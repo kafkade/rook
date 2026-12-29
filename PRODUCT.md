@@ -55,6 +55,11 @@ must remain independent of later routine edits.
   effort, notes, timing, sets, and exercises) and are marked with the date of
   the last edit; previous values aren't kept. Deleting a workout asks for
   confirmation. Routine edits never change history.
+- Routines keep the order you choose, in collapsible folders or in none.
+  Organize arranges them by dragging or by menus, each routine's menu moves it
+  to a folder, and deleting a folder keeps or deletes its routines as you
+  choose, never a completed workout. Duplicate copies a routine directly
+  below it, with its own identity. Backups include the arrangement.
 - Barbell and Smith machine sets show the plates to load per side, from kg
   and lb plate inventories and named bars kept on the device. Loads the
   plates can't make are flagged with the nearest ones; choosing one sets the

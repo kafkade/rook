@@ -151,10 +151,10 @@ impl Database {
         connection
             .busy_timeout(Duration::from_secs(3))
             .map_err(busy)?;
+        // Temporary storage is kafkade-store's: it keeps it in memory, and apps must not change it.
         connection
             .execute_batch(
                 "PRAGMA foreign_keys = ON;
-                 PRAGMA temp_store = MEMORY;
                  PRAGMA journal_mode = DELETE;
                  PRAGMA synchronous = FULL;",
             )
@@ -1342,6 +1342,32 @@ mod recovery_tests {
         let id = database.archive().expect("archive").routines[0].id.clone();
         database.start_workout(&id).expect("workout");
         database
+    }
+
+    #[test]
+    fn temporary_storage_stays_in_memory_without_rook_setting_it() {
+        // kafkade-store owns `temp_store` since v0.2.2: SQLCipher doesn't encrypt temporary
+        // tables, sorts or statement journals, so they stay in memory (2), and rook sets nothing.
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("rook.sqlite");
+        let temporary = |database: &Database| -> i64 {
+            database
+                .connection
+                .query_row("PRAGMA temp_store", [], |row| row.get(0))
+                .expect("temp_store")
+        };
+        let created = fixture(&path, "Synthetic routine");
+        assert_eq!(temporary(&created), 2, "after create");
+        drop(created);
+        assert_eq!(
+            temporary(&reopen(&path).expect("reopened")),
+            2,
+            "after open"
+        );
+        assert!(
+            !include_str!("lib.rs").contains(concat!("PRAGMA temp_store", " =")),
+            "rook leaves temp_store to kafkade-store"
+        );
     }
 
     #[test]

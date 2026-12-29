@@ -214,6 +214,12 @@ Settings › Exercises is a native inset list with a persistent search field: a 
 
 **Usage markers** end each exercise row: three circles that fill with the accent at 1, 5, and 10 logged sessions (track tint otherwise), followed by the tabular session count in footnote secondary text. The circles are 7 pt scaled with Dynamic Type relative to footnote, and the group reads as one accessibility label ("N logged sessions"). At accessibility text sizes the markers move below the name and summary. A session counts only when the exercise has a completed set other than a warm-up in a finished workout.
 
+### Routine folders and Organize
+
+Without folders, Routines keeps its single "Your routines" section; Organize sits at the leading edge of the navigation bar, opposite New routine, once any routine or folder exists. With folders, each folder is a section whose header is a plain button: the name in `.headline` `Color.primary`, its routine count in caption secondary text, and an accent chevron (down when expanded, right when collapsed), read by VoiceOver as one header button with an Expanded or Collapsed value. "No folder" comes last. Routine cards are unchanged, and their ••• menu adds Duplicate and a Move to folder submenu with the current folder checked and New folder….
+
+Organize is a sheet with New folder and Done in its bar and one always-editing native list: folder headings in `.headline` on the canvas, routines on the surface, each row with a ••• menu (Move up, Move down, and Move to folder or Rename and Delete folder) and the system reorder handle. Every row, "No folder" included, keeps its handle, because SwiftUI refuses drops just above a row that can't move. Folder names use a small form sheet whose inline error keeps the typed text; deleting a folder uses a native alert with Keep routines, a destructive Delete N routines, and Cancel.
+
 ### Source authority and evidence
 
 - `apple/Rook/Theme.swift`: adaptive role definitions; list, prominent-action, privacy-cover, and alert-host modifiers.

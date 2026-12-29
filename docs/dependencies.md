@@ -17,9 +17,9 @@ without publishable version constraints because this workspace is unpublished.
 | Component | Resolved version | License / origin |
 | --- | --- | --- |
 | UniFFI | 0.33.0 | MPL-2.0; [upstream source](https://github.com/mozilla/uniffi-rs/tree/v0.33.0) |
-| kafkade-crypt / kafkade-store | 0.2.1, from the `v0.2.1` Git tag | AGPL-3.0-only; [kafkade-core](https://github.com/kafkade/kafkade-core) |
-| KafkadeKit: KafkadeKeychain, KafkadeProtection | 0.2.1 (Swift package, exact version; `Package.resolved` is committed) | AGPL-3.0-only; [kafkade-core](https://github.com/kafkade/kafkade-core) |
-| kafkade-testkit | 0.2.1, from the `v0.2.1` Git tag, rook-db's tests only; never shipped | AGPL-3.0-only; [kafkade-core](https://github.com/kafkade/kafkade-core) |
+| kafkade-crypt / kafkade-store | 0.2.2, from the `v0.2.2` Git tag | AGPL-3.0-only; [kafkade-core](https://github.com/kafkade/kafkade-core) |
+| KafkadeKit: KafkadeKeychain, KafkadeProtection | 0.2.2 (Swift package, exact version; `Package.resolved` is committed) | AGPL-3.0-only; [kafkade-core](https://github.com/kafkade/kafkade-core) |
+| kafkade-testkit | 0.2.2, from the `v0.2.2` Git tag, rook-db's tests only; never shipped | AGPL-3.0-only; [kafkade-core](https://github.com/kafkade/kafkade-core) |
 | rusqlite / libsqlite3-sys | 0.44.0 / 0.41.0 | MIT wrappers; bundled database source has its own license |
 | SQLCipher | 4.21.0, source shipped by sqlcipher-src | BSD-3-Clause, Zetetic; [upstream](https://github.com/sqlcipher/sqlcipher) |
 | foldhash | 0.2.0 | Zlib, through rusqlite's default features, which kafkade-store uses |

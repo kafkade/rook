@@ -229,7 +229,12 @@ each path that adds or removes a routine updates the document in the same
 transaction (`Database::arrange`). Routine edits and exercise merges never
 touch it. `Snapshot.routines` follows it, `Routine.folder_id` names the folder,
 and `Snapshot.folders` includes empty ones. The engine can move, group, and
-duplicate routines; the app doesn't show those controls yet. Schema 12 adds the
+duplicate routines. In the app, Routines shows each folder as a collapsible
+group, and the Organize sheet is one flat list of folder headings and routines
+in which `OrganizeRow.command(rows:from:to:)` turns a drag into one engine
+command, or none; it holds no rule beyond mapping positions. Which folders are
+collapsed is a display preference in `UserDefaults`, by folder identifier only,
+and isn't backed up. Schema 12 adds the
 single-row `routine_layout` table, and archive version 11 the top-level
 `layout`. Older stores and backups start with no folders and routines by
 lowercased name, then ID, the order shown before. Migration steps before

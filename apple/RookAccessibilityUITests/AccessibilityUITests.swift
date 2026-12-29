@@ -6,7 +6,8 @@ import XCTest
 /// confirmations) and spec 003 added (barbell rows' plate lines, the plate calculator, and
 /// Plates and bars), spec 004 added (generated warm-up rows and Settings → Warm-ups), and spec
 /// 005 added (record lines and records), and spec 006 added (the Progress list and the exercise
-/// page), at the default and the largest accessibility text size. Modeled on toku's
+/// page), and spec 007 added (folders on Routines, Organize, and the folder name sheet), at the default
+/// and the largest accessibility text size. Modeled on toku's
 /// `AccessibilityUITests`. Issues that come from system controls are allowed one by one in
 /// `isSystemIssue`, each with its reason; anything else fails with the element and the issue.
 ///
@@ -67,7 +68,38 @@ final class AccessibilityUITests: XCTestCase {
         try auditRecordScreens(largestText: true)
     }
 
+    @MainActor
+    func testRoutineOrganizationScreensPassTheAccessibilityAudit() throws {
+        try auditRoutineOrganization(largestText: false)
+    }
+
+    @MainActor
+    func testRoutineOrganizationScreensAtAccessibilityTextSize() throws {
+        try auditRoutineOrganization(largestText: true)
+    }
+
     // MARK: - Screens
+
+    /// Routines with folders, a collapsed one included, then Organize and the folder name sheet.
+    @MainActor
+    private func auditRoutineOrganization(largestText: Bool) throws {
+        self.largestText = largestText
+        launch(fixture: "routine-folders", largestText: largestText)
+        let heading = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@", "folder-heading", "Strength block")).firstMatch
+        try waitFor(heading, timeout: 30)
+        try audit("routines with folders")
+        heading.tap()
+        let travel = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@", "folder-heading", "Travel")).firstMatch
+        try scrollTo(travel)
+        try raiseAboveTabBar(travel)
+        try audit("routines with a collapsed folder")
+        app.buttons["organize-routines"].tap()
+        try waitFor(app.buttons["organize-done"])
+        try audit("organize")
+        app.buttons["new-folder"].tap()
+        try waitFor(app.textFields["folder-name"])
+        try audit("folder name")
+    }
 
     @MainActor
     private func auditRecordScreens(largestText: Bool) throws {

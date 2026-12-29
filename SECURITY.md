@@ -18,10 +18,12 @@ ID, or passcode lock is also planned.
 ## Local storage
 
 rook creates and opens its library only through kafkade-core's shared
-`kafkade-store` (release `v0.2.1`), with bundled SQLCipher on Apple's
+`kafkade-store` (release `v0.2.2`), with bundled SQLCipher on Apple's
 CommonCrypto; no OpenSSL ships in the app. Creating and opening are separate,
 and opening never creates. Both refuse, before touching any file, unless the
-database code is SQLCipher 4.21.0 or later using CommonCrypto. Opening checks
+database code is SQLCipher 4.21.0 or later using CommonCrypto and keeps SQLite's
+temporary storage in memory, which SQLCipher doesn't encrypt. kafkade-store sets
+that on every library connection, and rook never changes it. Opening checks
 read-only first, gives SQLCipher the 32-byte raw key through its key call, and
 compares a small key check kept beside the database (`rook.sqlite.kchk`), which
 helps tell a wrong key from a damaged file. Every refusal leaves the database,
@@ -57,6 +59,11 @@ Values are stored canonically (kilograms, metres, seconds) alongside the
 entered unit. New input is limited to two decimal places and displays round to
 two, so a value reads back exactly as entered.
 
+Routine and folder names are kept only in the encrypted database and backups.
+The app remembers which routine folders are collapsed in `UserDefaults`, as
+random folder identifiers and a marker for "No folder", never names; this
+preference isn't encrypted by rook or included in backups.
+
 Set, exercise, and workout notes are workout content. rook never logs them;
 they are stored only inside the encrypted database and leave the device only
 in encrypted backups or exports you make. Rust limits them to 500, 1,000, and
@@ -76,7 +83,7 @@ The Application Support `Rook` folder, and everything in it, gets complete
 file protection and is excluded from ordinary iCloud Backup through
 kafkade-core's `KafkadeProtection`, after creating or opening any library;
 rook reads both back and refuses to continue if they didn't apply. SQLCipher uses a delete rollback journal,
-full synchronization, and in-memory temporary storage. Keychain accessibility
+full synchronization, and in-memory temporary storage (kafkade-store's). Keychain accessibility
 and app file protection deliberately require the device to be unlocked.
 Rest deadlines survive suspension; optional local notifications and the rest
 Live Activity do not need a background database read. Both are visible on the
