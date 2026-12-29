@@ -296,6 +296,19 @@ class RepositoryTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     policy.check_files()
 
+    def test_only_the_package_resolution_of_the_xcode_project_can_be_tracked(self):
+        response = subprocess.CompletedProcess([], 0, stdout=policy.PACKAGE_RESOLVED.encode() + b"\0")
+        with patch.object(policy.subprocess, "run", return_value=response):
+            policy.check_files()
+        for path in (
+            "apple/Rook.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/configuration/x",
+            "apple/Rook.xcodeproj/project.xcworkspace/contents.xcworkspacedata",
+        ):
+            response = subprocess.CompletedProcess([], 0, stdout=path.encode() + b"\0")
+            with self.subTest(path=path), patch.object(policy.subprocess, "run", return_value=response):
+                with self.assertRaises(ValueError):
+                    policy.check_files()
+
     def test_title_convention_supports_scopes_and_breaking_changes(self):
         for title in ("feat: Add routines", "chore(deps): Update Cargo", "fix(storage)!: Change archive"):
             self.assertIsNotNone(policy.PR_TITLE.fullmatch(title))

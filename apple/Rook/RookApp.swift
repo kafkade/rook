@@ -43,44 +43,34 @@ struct RookRoot: View {
     @State private var savedRoutine: String?
 
     var body: some View {
-        ZStack {
-            Group {
-                if model.snapshot != nil {
-                    TabView {
-                        NavigationStack { RoutinesView() }
-                            .tabItem { Label("Routines", systemImage: "square.stack") }
-                        NavigationStack { HistoryView() }
-                            .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }
-                        NavigationStack { ProgressViewPage() }
-                            .tabItem { Label("Progress", systemImage: "chart.xyaxis.line") }
-                        NavigationStack { SettingsView() }
-                            .tabItem { Label("Settings", systemImage: "slider.horizontal.3") }
-                    }
-                } else if let error = model.startupError {
-                    ContentUnavailableView {
-                        Label("rook couldn't open", systemImage: "lock.trianglebadge.exclamationmark")
-                    } description: {
-                        Text(error)
-                    } actions: {
-                        Button("Try again") { Task { await model.open() } }.rookPrimary()
-                        Button("Restore a backup") { model.showsImport = true }
-                            .buttonStyle(.bordered)
-                    }
-                } else {
-                    ProgressView("Opening your encrypted journal")
+        Group {
+            if model.snapshot != nil {
+                TabView {
+                    NavigationStack { RoutinesView() }
+                        .tabItem { Label("Routines", systemImage: "square.stack") }
+                    NavigationStack { HistoryView() }
+                        .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }
+                    NavigationStack { ProgressViewPage() }
+                        .tabItem { Label("Progress", systemImage: "chart.xyaxis.line") }
+                    NavigationStack { SettingsView() }
+                        .tabItem { Label("Settings", systemImage: "slider.horizontal.3") }
                 }
-            }
-            .accessibilityHidden(model.privacyCover)
-            if model.privacyCover {
-                RookColor.canvas.ignoresSafeArea()
-                VStack(spacing: 16) {
-                    Image(systemName: "lock.fill").font(.largeTitle)
-                    Text("rook").font(.title.bold())
-                    Text("Your data is yours.").foregroundStyle(RookColor.secondary)
+            } else if let error = model.startupError {
+                ContentUnavailableView {
+                    Label("rook couldn't open", systemImage: "lock.trianglebadge.exclamationmark")
+                } description: {
+                    Text(error)
+                } actions: {
+                    Button("Try again") { Task { await model.open() } }.rookPrimary()
+                    Button("Restore a backup") { model.showsImport = true }
+                        .buttonStyle(.bordered)
                 }
+            } else {
+                ProgressView("Opening your encrypted journal")
             }
         }
         .background(RookColor.canvas)
+        .coverWhenInactive { RookCoverView() }
         #if DEBUG
         .overlay(alignment: .top) {
             if let boundary = model.testBoundary {

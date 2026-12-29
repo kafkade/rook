@@ -20,31 +20,46 @@ enum StorageFailure: LocalizedError {
     }
 }
 
+/// The device key of each library, kept by kafkade-core's `KafkadeKeychain` as `database.<library_id>`
+/// in rook's service and access group, device-only and readable while unlocked (spec 009). This is
+/// only an adapter: every Keychain call goes through the shared module.
 enum DeviceKey {
-    private static let service = "com.kafkade.rook.database.v1"
+    static let service = "com.kafkade.rook.database.v1"
 
-    private static func query(_ account: String) -> [String: Any] {
-        [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
+    /// The Keychain the app uses. Tests may replace it to report results a simulator can't produce.
+    nonisolated(unsafe) private(set) static var store: any KeychainStore = SystemKeychain()
+
+    /// rook's Keychain access group, as the entitlement names it (spec 009, D2).
+    static func accessGroup() throws -> String {
+        guard let group = Bundle.main.object(forInfoDictionaryKey: "RookKeychainAccessGroup") as? String,
+              !group.isEmpty, !group.contains("$(") else {
+            throw StorageFailure.message("rook’s Keychain group is missing from this build. Install an official build.")
+        }
+        return group
     }
 
-    static func read(account: String) throws -> Data? {
-        var request = query(account)
-        request[kSecReturnData as String] = true
-        request[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(request as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess else {
+    static func item(_ library: StoreReference, service: String) throws -> KeychainItem {
+        try KeychainItem.databaseKey(
+            library: library.libraryID(), service: service, accessGroup: accessGroup(),
+            availability: .whileUnlocked
+        )
+    }
+
+    /// The library's key, nil when it has none. A locked device is never reported as a missing key.
+    static func read(_ library: StoreReference, service: String) throws -> Data? {
+        switch store.read(try item(library, service: service), prompt: nil) {
+        case .found(let key):
+            guard key.count == 32 else { throw StorageFailure.invalidKey }
+            return key
+        case .missing:
+            return nil
+        case .notAvailableNow:
             throw StorageFailure.unavailable
+        case .cancelled, .authenticationFailed, .noLongerUsable:
+            throw StorageFailure.message("The device key couldn’t be read. Unlock the device and retry.")
+        case .failed(let status):
+            throw StorageFailure.message("The device key couldn’t be read (Keychain \(status)). Unlock the device and retry.")
         }
-        guard let key = result as? Data, key.count == 32 else {
-            throw StorageFailure.invalidKey
-        }
-        return key
     }
 
     /// A new random key from kafkade-core's shared key code (spec 008, FR-004).
@@ -56,61 +71,70 @@ enum DeviceKey {
         return key
     }
 
-    static func save(_ key: Data, account: String) throws {
+    /// Saves a new library's key. An existing item is never replaced.
+    static func save(_ key: Data, for library: StoreReference, service: String) throws {
         guard key.count == 32 else { throw StorageFailure.invalidKey }
-        var request = query(account)
-        request[kSecValueData as String] = key
-        request[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        let status = SecItemAdd(request as CFDictionary, nil)
-        guard status == errSecSuccess else {
-            throw StorageFailure.message(
-                "The device key could not be saved (Keychain \(status)). Existing keys were not replaced."
-            )
+        switch store.save(key, as: try item(library, service: service), replacing: false) {
+        case .saved:
+            return
+        case .alreadyExists:
+            throw StorageFailure.recovery("A device key already exists for this library. Nothing was replaced or created; restore a backup.")
+        case .passcodeNotSet:
+            throw StorageFailure.message("The device key couldn’t be saved without a device passcode. Nothing was created.")
+        case .failed(let status):
+            throw StorageFailure.message("The device key couldn’t be saved (Keychain \(status)). Nothing was created.")
         }
     }
 
-    static func remove(account: String) throws {
-        let status = SecItemDelete(query(account) as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw StorageFailure.message("An obsolete device key could not be removed (Keychain \(status)).")
-        }
+    static func remove(_ library: StoreReference, service: String) throws {
+        guard case .failed(let status) = store.delete(try item(library, service: service)) else { return }
+        throw StorageFailure.message("An obsolete device key couldn’t be removed (Keychain \(status)).")
     }
 
     #if DEBUG
-    static func saveInvalidFixture(account: String) throws {
-        guard account.hasPrefix("test-"), UUID(uuidString: String(account.dropFirst(5))) != nil else {
-            throw StorageFailure.message("Refusing a non-fixture invalid-key write.")
-        }
-        var request = query(account)
-        request[kSecValueData as String] = Data(repeating: 19, count: 16)
-        request[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        guard SecItemAdd(request as CFDictionary, nil) == errSecSuccess else {
+    static func useStore(_ replacement: any KeychainStore) { store = replacement }
+
+    /// An isolated test store's Keychain service, so its items never mix with the app's.
+    static func testService(_ id: UUID) -> String { "\(service).test-\(id.uuidString.lowercased())" }
+
+    private static func isTestService(_ name: String) -> Bool {
+        name.hasPrefix(service + ".test-") && UUID(uuidString: String(name.dropFirst(service.count + 6))) != nil
+    }
+
+    static func saveInvalidFixture(_ library: StoreReference, service: String) throws {
+        guard isTestService(service) else { throw StorageFailure.message("Refusing a non-fixture invalid-key write.") }
+        guard store.save(Data(repeating: 19, count: 16), as: try item(library, service: service), replacing: false) == .saved else {
             throw StorageFailure.message("Could not create an isolated invalid-key fixture.")
         }
     }
 
-    static func removeFixtureAccounts(base: String) throws {
-        for account in try fixtureAccounts(base: base) { try remove(account: account) }
-    }
-
-    /// The Keychain accounts of one isolated test store: its first library and every generation.
-    static func fixtureAccounts(base: String) throws -> [String] {
-        guard base.hasPrefix("test-"), UUID(uuidString: String(base.dropFirst(5))) != nil else {
-            throw StorageFailure.message("Refusing non-fixture Keychain access.")
-        }
-        var request = query(base)
-        request.removeValue(forKey: kSecAttrAccount as String)
-        request[kSecMatchLimit as String] = kSecMatchLimitAll
-        request[kSecReturnAttributes as String] = true
+    /// The item names in one isolated test service. `KafkadeKeychain` can't list items by design, so
+    /// this Debug-only helper queries the Keychain itself (pilot report).
+    static func fixtureItems(service: String) throws -> [String] {
+        guard isTestService(service) else { throw StorageFailure.message("Refusing non-fixture Keychain access.") }
+        let request: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecUseDataProtectionKeychain as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+            kSecReturnAttributes as String: true
+        ]
         var result: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &result)
         if status == errSecItemNotFound { return [] }
-        guard status == errSecSuccess, let items = result as? [[String: Any]] else {
-            throw StorageFailure.unavailable
-        }
-        return items.compactMap { $0[kSecAttrAccount as String] as? String }
-            .filter { $0 == base || $0.hasPrefix(base + "-generation-") }
-            .sorted()
+        guard status == errSecSuccess, let items = result as? [[String: Any]] else { throw StorageFailure.unavailable }
+        return items.compactMap { $0[kSecAttrAccount as String] as? String }.sorted()
+    }
+
+    static func removeFixtureItems(service: String) throws {
+        guard isTestService(service) else { throw StorageFailure.message("Refusing non-fixture Keychain cleanup.") }
+        let request: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecUseDataProtectionKeychain as String: true
+        ]
+        let status = SecItemDelete(request as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw StorageFailure.unavailable }
     }
     #endif
 }
@@ -215,7 +239,7 @@ actor RookRepository {
     private var epoch: UInt64 = 0
     private var restoring = false
     private var mutationBlocked = false
-    private var context: (directory: URL, database: URL, account: String)?
+    private var context: (directory: URL, service: String)?
     private var testID: UUID?
     private var checkpoint: @Sendable (String) throws -> Void = { _ in }
 
@@ -225,7 +249,7 @@ actor RookRepository {
             testID = UUID(uuidString: value)
             if testID != nil, let point = ProcessInfo.processInfo.environment["ROOK_RESTORE_TEST_BOUNDARY"] {
                 checkpoint = { name in
-                    if name == point {
+                    if name == point, RookRepository.testBoundaryArmed {
                         NotificationCenter.default.post(name: .init("RookRecoveryTestBoundary"), object: name)
                         while true { Thread.sleep(forTimeInterval: 1) }
                     }
@@ -236,37 +260,36 @@ actor RookRepository {
     }
 
     #if DEBUG
+    /// Set once the UI-test restore starts, so first launch's selector write passes the boundary.
+    /// Written once on the main actor before the restore's first actor hop.
+    nonisolated(unsafe) static var testBoundaryArmed = false
+
     init(testID: UUID, checkpoint: @escaping @Sendable (String) throws -> Void = { _ in }) {
         self.testID = testID
         self.checkpoint = checkpoint
     }
     #endif
 
-    private func location() throws -> (directory: URL, database: URL, account: String) {
+    private func location() throws -> (directory: URL, service: String) {
         if let context { return context }
         let support = try FileManager.default.url(
             for: .applicationSupportDirectory, in: .userDomainMask,
             appropriateFor: nil, create: true
         )
         var directory = support.appendingPathComponent("Rook", isDirectory: true)
-        var account = "database-key"
+        var service = DeviceKey.service
         #if DEBUG
         if let uuid = testID {
             directory = support.appendingPathComponent("RookUITests", isDirectory: true)
                 .appendingPathComponent(uuid.uuidString.lowercased(), isDirectory: true)
-            account = "test-\(uuid.uuidString.lowercased())"
+            service = DeviceKey.testService(uuid)
         } else if ProcessInfo.processInfo.environment["ROOK_TEST_ID"] != nil {
             throw StorageFailure.message("Invalid isolated test-store identifier.")
         }
         #endif
-        try FileManager.default.createDirectory(
-            at: directory, withIntermediateDirectories: true,
-            attributes: [.protectionKey: FileProtectionType.complete]
-        )
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try directory.setResourceValues(values)
-        let value = (directory, directory.appendingPathComponent("rook.sqlite"), account)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try RecoveryFiles(root: directory).protectLibraries()
+        let value = (directory, service)
         context = value
         return value
     }
@@ -280,10 +303,7 @@ actor RookRepository {
         RecoveryFiles(root: try location().directory, checkpoint: checkpoint)
     }
 
-    private func account(_ reference: StoreReference) throws -> String {
-        let base = try location().account
-        return reference.keyGeneration.map { "\(base)-generation-\($0)" } ?? base
-    }
+    private func service() throws -> String { try location().service }
 
     private func checkEpoch(_ expected: UInt64) throws {
         guard expected == epoch else { throw StorageFailure.stale }
@@ -316,12 +336,12 @@ actor RookRepository {
         guard try files.exists(database) else {
             throw StorageFailure.recovery("The selected database is missing. Restore an encrypted backup; no blank database was created.")
         }
-        guard let key = try DeviceKey.read(account: account(reference)) else {
+        guard let key = try DeviceKey.read(reference, service: service()) else {
             throw StorageFailure.recovery("This encrypted database has no device key. Restore a passphrase-encrypted backup.")
         }
         let opened = try library { try RookEngine.open(path: database.path, key: key) }
-        try files.protect(database)
-        try files.protectKeyCheck(of: database)
+        // Opening may have written a journal or a new key check; they take the folder's protection.
+        try files.protectLibraries()
         return opened
     }
 
@@ -346,41 +366,33 @@ actor RookRepository {
         let files = try files()
         let selector = try files.readSelector()
         let operation = try files.readOperation()
-        let reference = selector?.store ?? .legacy
-        let path = try files.database(reference)
-        let preparationOnly = try files.hasOnlyPreparationMetadata()
-        let existingDestination = try files.exists(path)
-        if selector == nil, try files.hasArtifacts(),
-           operation?.selectedBefore != .legacy,
-           !(operation == nil && preparationOnly && existingDestination) {
-            throw StorageFailure.recovery("Recovery artifacts exist without a valid store selector. Restore a backup; existing files were retained.")
-        }
         let opened: RookEngine
-        if !(try files.exists(path)), selector == nil, operation == nil,
-           !(try files.hasArtifacts()), allowInitialization {
-            let context = try location()
-            guard try DeviceKey.read(account: context.account) == nil else {
-                throw StorageFailure.recovery("A device key exists without its database. Restore a backup; no blank database was created.")
-            }
-            // Checked before the Keychain changes: the shared create would refuse these anyway.
-            guard !(try files.hasLibraryLeftovers(of: path)) else {
-                throw StorageFailure.recovery("Files from an earlier library remain without its database. Restore an encrypted backup; nothing was changed.")
-            }
+        let reference: StoreReference
+        if let selected = selector?.store {
+            reference = selected
+            opened = try openSelected(selected)
+        } else if operation == nil, !(try files.hasArtifacts()), allowInitialization {
+            // First launch: a library id and key from kafkade-core, the key saved first, then the
+            // library in its own folder, and only then the selector (spec 009, research R2). Stopping
+            // anywhere leaves nothing selected, so the next launch reports what it finds.
+            reference = try StoreReference.new()
             let key = try DeviceKey.generate()
-            try DeviceKey.save(key, account: context.account)
+            try DeviceKey.save(key, for: reference, service: service())
+            let path = try files.database(reference)
+            try files.directory(path.deletingLastPathComponent())
             var created: RookEngine?
             #if DEBUG
             let fixture = testID == nil ? nil : ProcessInfo.processInfo.environment["ROOK_FIXTURE"]
             if let fixture { created = try TestFixture.library(named: fixture, path: path.path, key: key) }
             #endif
             opened = try created ?? library { try RookEngine.create(path: path.path, key: key) }
-            try files.protect(path)
-            try files.protectKeyCheck(of: path)
+            try files.protectLibraries()
             #if DEBUG
             if let fixture { try TestFixture.seed(named: fixture, into: opened) }
             #endif
+            try files.write(StoreSelector(store: reference), to: files.selector)
         } else {
-            opened = try openSelected(reference)
+            throw StorageFailure.recovery("No library is selected, and rook found files it doesn’t recognise. Restore an encrypted backup; existing files were retained.")
         }
         let snapshot = try opened.readSnapshot()
         var result = update(snapshot)
@@ -406,7 +418,7 @@ actor RookRepository {
                 result.warnings.append("Your journal is readable, but recovery cleanup needs attention. \(error.localizedDescription)")
             }
         }
-        if operation == nil, selector == nil, try files.hasArtifacts() {
+        if operation == nil, try files.hasArtifacts(besides: reference) {
             result.warnings.append("Restore stopped before its preparation intent was committed. Your original journal is open; reselect the backup to retry.")
         }
         if operation?.unknownOriginal == true {
@@ -419,35 +431,30 @@ actor RookRepository {
 
     private func cleanup(_ operation: RestoreOperation, selected: StoreReference, verified: Bool) throws {
         let files = try files()
-        guard try files.readOperation() == operation,
-              (try files.readSelector()?.store ?? .legacy) == selected else {
+        guard try files.readOperation() == operation, try files.readSelector()?.store == selected else {
             throw StorageFailure.recovery("Recovery cleanup was blocked by changed metadata.")
         }
         var references = operation.obsolete
         if verified && !operation.unknownOriginal {
             if let original = operation.original { references.append(original) }
-            references.append(operation.selectedBefore)
+            if let before = operation.selectedBefore { references.append(before) }
         } else { references.append(operation.target) }
-        var unusedAccounts: Set<String> = []
+        var unusedKeys: [StoreReference] = []
         for reference in references where reference != selected && (verified || reference != operation.original) {
-            guard try files.readOperation() == operation,
-                  (try files.readSelector()?.store ?? .legacy) == selected else {
+            guard try files.readOperation() == operation, try files.readSelector()?.store == selected else {
                 throw StorageFailure.recovery("Recovery cleanup was blocked by changed metadata.")
             }
             try files.removeStore(reference)
             // Every library has its own key (spec 008, D3), and an unknown original is never in this
             // list, so each removed library's key goes with it.
-            if reference.keyGeneration != selected.keyGeneration {
-                unusedAccounts.insert(try account(reference))
-            }
+            if !unusedKeys.contains(reference) { unusedKeys.append(reference) }
         }
-        for unused in unusedAccounts {
-            guard try files.readOperation() == operation,
-                  (try files.readSelector()?.store ?? .legacy) == selected else {
+        for unused in unusedKeys {
+            guard try files.readOperation() == operation, try files.readSelector()?.store == selected else {
                 throw StorageFailure.recovery("Key cleanup was blocked by changed recovery metadata.")
             }
             try checkpoint("key.beforeRemove")
-            try DeviceKey.remove(account: unused)
+            try DeviceKey.remove(unused, service: service())
         }
         for file in [files.selector.appendingPathExtension("pending"), files.operation.appendingPathExtension("pending")] {
             if try files.exists(file) { try files.remove(file) }
@@ -462,9 +469,10 @@ actor RookRepository {
     }
 
     #if DEBUG
+    /// The isolated store's folder and Keychain service.
     func testLocation() throws -> (URL, String) {
         let context = try location()
-        return (context.directory, context.account)
+        return (context.directory, context.service)
     }
     #endif
 
@@ -650,36 +658,32 @@ actor RookRepository {
                     selection = try files.readSelector()
                 }
             }
-            let current = selection?.store ?? .legacy
+            let current = selection?.store
             let id = attemptId
-            // Every restore goes into a new library beside the current one, with a new key
-            // (vault format "Restoring"; spec 008, D3). Nothing is written into the open library.
+            // Every restore goes into a new library beside the current one, with a new library id
+            // and key (vault format "Restoring"; specs 008 D3 and 009 D1). Nothing is written into
+            // the open library.
             try close()
             let key = try DeviceKey.generate()
-            let target = StoreReference(generation: id, keyGeneration: id)
+            let target = try StoreReference.new()
             for reference in prior?.obsolete ?? [] where reference != current && reference != prior?.original {
                 try files.removeStore(reference)
-                if reference.keyGeneration != nil, reference.keyGeneration != current.keyGeneration,
-                   reference.keyGeneration != prior?.original?.keyGeneration {
-                    try DeviceKey.remove(account: account(reference))
-                }
+                try DeviceKey.remove(reference, service: service())
             }
             var obsolete: [StoreReference] = []
             if let prior, prior.target != current, prior.target != prior.original {
                 // The candidate was never selected; a confirmed valid retry may discard it.
                 try files.removeStore(prior.target)
-                if prior.target.keyGeneration != nil, prior.target.keyGeneration != current.keyGeneration,
-                   prior.target.keyGeneration != prior.original?.keyGeneration {
-                    try DeviceKey.remove(account: account(prior.target))
-                }
+                try DeviceKey.remove(prior.target, service: service())
             }
-            if let prior, prior.target == current, current != prior.original { obsolete.append(current) }
+            if let prior, let current, prior.target == current, current != prior.original { obsolete.append(current) }
             obsolete = obsolete.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
             guard obsolete.count <= 4 else { throw StorageFailure.recovery("Retained recovery cleanup must finish before another retry.") }
             let original: StoreReference?
             if unknown || prior?.unknownOriginal == true { original = nil }
             else if let prior { original = prior.original }
-            else { original = (try files.exists(try files.database(current))) ? current : nil }
+            else if let current { original = (try files.exists(try files.database(current))) ? current : nil }
+            else { original = nil }
             var operation = RestoreOperation(
                 id: id,
                 original: original,
@@ -695,8 +699,7 @@ actor RookRepository {
             )
             _ = try prepared.readSnapshot()
             try prepared.close()
-            try files.protect(database)
-            try files.protectKeyCheck(of: database)
+            try files.protectLibraries()
             try files.synchronize(database)
             try files.synchronize(database.deletingLastPathComponent())
             try files.synchronize(database.deletingLastPathComponent().deletingLastPathComponent())
@@ -704,8 +707,8 @@ actor RookRepository {
             operation.phase = .savingKey
             try files.write(operation, to: files.operation)
             try checkpoint("key.beforeSave")
-            try DeviceKey.save(key, account: account(target))
-            guard try DeviceKey.read(account: account(target)) == key else { throw StorageFailure.unavailable }
+            try DeviceKey.save(key, for: target, service: service())
+            guard try DeviceKey.read(target, service: service()) == key else { throw StorageFailure.unavailable }
             try checkpoint("key.afterSave")
             // The candidate must reopen as a relaunch would, through safe opening with the key read
             // back from the Keychain, before it is selected; otherwise the original stays selected

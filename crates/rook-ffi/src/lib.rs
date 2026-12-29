@@ -96,6 +96,13 @@ pub fn new_device_key() -> Result<Vec<u8>, RookError> {
     Ok(key.to_vec())
 }
 
+/// A new library's id from kafkade-core, 16 random bytes, for Swift to name its folder and Keychain
+/// item (spec 009).
+#[uniffi::export]
+pub fn new_library_id() -> Result<Vec<u8>, RookError> {
+    Ok(rook_db::new_library_id().map_err(DataError::from)?.to_vec())
+}
+
 /// The key bytes Swift passed, checked before any file is touched and copied into memory that is
 /// wiped on drop; the bytes passed in are wiped here.
 fn device_key(key: Vec<u8>) -> Result<rook_db::DatabaseKey, RookError> {

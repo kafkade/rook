@@ -64,6 +64,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aho-corasick"
+version = "1.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "anstyle"
 version = "1.0.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -989,8 +998,8 @@ dependencies = [
 
 [[package]]
 name = "kafkade-crypt"
-version = "0.2.0"
-source = "git+https://github.com/kafkade/kafkade-core?tag=v0.2.0#542b1b29d0783410ba3dd808f506bb66d1477d51"
+version = "0.2.1"
+source = "git+https://github.com/kafkade/kafkade-core?tag=v0.2.1#317929b49f20ecce2b356dcdd3b5dcc74264e8b5"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -1005,11 +1014,21 @@ dependencies = [
 
 [[package]]
 name = "kafkade-store"
-version = "0.2.0"
-source = "git+https://github.com/kafkade/kafkade-core?tag=v0.2.0#542b1b29d0783410ba3dd808f506bb66d1477d51"
+version = "0.2.1"
+source = "git+https://github.com/kafkade/kafkade-core?tag=v0.2.1#317929b49f20ecce2b356dcdd3b5dcc74264e8b5"
 dependencies = [
  "kafkade-crypt",
  "rusqlite",
+ "zeroize",
+]
+
+[[package]]
+name = "kafkade-testkit"
+version = "0.2.1"
+source = "git+https://github.com/kafkade/kafkade-core?tag=v0.2.1#317929b49f20ecce2b356dcdd3b5dcc74264e8b5"
+dependencies = [
+ "aho-corasick",
+ "serde_json",
  "zeroize",
 ]
 
@@ -1451,6 +1470,7 @@ dependencies = [
  "age",
  "kafkade-crypt",
  "kafkade-store",
+ "kafkade-testkit",
  "rook-core",
  "rusqlite",
  "serde",

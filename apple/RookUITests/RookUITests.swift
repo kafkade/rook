@@ -92,6 +92,37 @@ final class RookUITests: XCTestCase {
     }
 
     @MainActor
+    func testTheAppSwitcherShowsRooksCover() throws {
+        // Pulling down Notification Center makes the scene inactive while its picture is still
+        // queryable, which is when iOS takes the app-switcher picture (spec 009, FR-006).
+        let app = XCUIApplication()
+        app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
+        app.launchEnvironment["ROOK_FIXTURE"] = "resting-workout"
+        app.launchEnvironment["ROOK_TEST_ANIMATIONS"] = "off"
+        app.launch()
+        XCTAssertTrue(app.buttons["resume-workout"].appears(within: 20))
+        app.buttons["resume-workout"].tap()
+        let clock = app.staticTexts["rest-clock"]
+        XCTAssertTrue(clock.appears(within: 10))
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.001))
+        top.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.7)))
+        let cover = app.staticTexts["Your data is yours."]
+        // Hiding the content behind the cover is kafkade-core's `coverWhenInactive` (its CoverTests);
+        // here, rook's cover must show over the open workout. XCUITest still lists a hidden List's rows.
+        XCTAssertTrue(cover.appears(within: 5), "the cover is shown")
+        XCTAssertEqual(
+            app.staticTexts.matching(NSPredicate(format: "label == %@", "Your data is yours.")).count, 2,
+            "the root and the presented workout are each covered"
+        )
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.999))
+            .press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+        XCTAssertTrue(clock.appears(within: 10), "the workout returns when rook is active again")
+        XCTAssertTrue(cover.disappears(within: 5), "the cover leaves")
+        app.terminate()
+    }
+
+    @MainActor
     func testExampleWorkoutPersistsAndFinishesIntoHistory() throws {
         let app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString

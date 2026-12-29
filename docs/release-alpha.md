@@ -62,6 +62,12 @@ replaces rook's own store migrations, and libraries from earlier builds are refu
 not migrated, so R-06's store-migration criteria no longer apply; its archive
 criteria still do. Every restore now goes into a new library with a new key.
 
+Built 2026-12-28 by [spec 009](../specs/009-kafkade-core-v021/spec.md): N-02's Keychain
+key, folder protection and app-switcher cover use kafkade-core's shared Swift code
+(`v0.2.1`), every library has its own folder and Keychain item named by its library id,
+and kafkade-core's four shared checks run on rook's storage code. File protection
+classes still need hardware evidence (#36).
+
 | ID | Requirement | Acceptance criteria | Source |
 | --- | --- | --- | --- |
 | R-01 | Routines (J1) | Create and edit routines; the first run is empty with an optional example routine; routine edits never alter historical workouts. | `PRODUCT.md` |

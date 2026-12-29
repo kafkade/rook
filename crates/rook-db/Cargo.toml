@@ -23,3 +23,6 @@ rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"]
 
 [dev-dependencies]
 tempfile.workspace = true
+kafkade-testkit.workspace = true
+# The progress handler that lets the shared interruption checks stop rook's own connection.
+rusqlite = { workspace = true, features = ["hooks"] }

@@ -17,7 +17,9 @@ without publishable version constraints because this workspace is unpublished.
 | Component | Resolved version | License / origin |
 | --- | --- | --- |
 | UniFFI | 0.33.0 | MPL-2.0; [upstream source](https://github.com/mozilla/uniffi-rs/tree/v0.33.0) |
-| kafkade-crypt / kafkade-store | 0.2.0, from the `v0.2.0` Git tag | AGPL-3.0-only; [kafkade-core](https://github.com/kafkade/kafkade-core) |
+| kafkade-crypt / kafkade-store | 0.2.1, from the `v0.2.1` Git tag | AGPL-3.0-only; [kafkade-core](https://github.com/kafkade/kafkade-core) |
+| KafkadeKit: KafkadeKeychain, KafkadeProtection | 0.2.1 (Swift package, exact version; `Package.resolved` is committed) | AGPL-3.0-only; [kafkade-core](https://github.com/kafkade/kafkade-core) |
+| kafkade-testkit | 0.2.1, from the `v0.2.1` Git tag, rook-db's tests only; never shipped | AGPL-3.0-only; [kafkade-core](https://github.com/kafkade/kafkade-core) |
 | rusqlite / libsqlite3-sys | 0.44.0 / 0.41.0 | MIT wrappers; bundled database source has its own license |
 | SQLCipher | 4.21.0, source shipped by sqlcipher-src | BSD-3-Clause, Zetetic; [upstream](https://github.com/sqlcipher/sqlcipher) |
 | foldhash | 0.2.0 | Zlib, through rusqlite's default features, which kafkade-store uses |
@@ -36,7 +38,12 @@ any new or upgraded MPL-2.0 crate.
 
 No vendor source or compiled Rust/Swift libraries is included in the initial
 Git source inventory; Cargo fetches the pinned dependency versions.
-Generated bindings are reproducible and ignored, not manually patched.
+Generated bindings are reproducible and ignored, not manually patched. Swift
+packages resolve through Xcode; the committed
+`apple/Rook.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`
+pins KafkadeKit's version and revision, and `scripts/ci-policy.py` allows only
+that resolution file inside the generated project. KafkadeKit's
+`KafkadeTestSupport` product is never linked into the app.
 
 **Before distributing an app binary**, assemble and ship complete applicable
 copyright, license, attribution, and source-availability notices for all

@@ -79,6 +79,15 @@ private final class WriteGate: @unchecked Sendable {
     }
 }
 
+/// A Keychain that answers with fixed results, for outcomes a simulator can't produce.
+private struct ScriptedKeychain: KeychainStore {
+    var save: SaveResult = .failed(errSecNotAvailable)
+    var read: ReadResult = .missing
+    func save(_ bytes: Data, as item: KeychainItem, replacing: Bool) -> SaveResult { save }
+    func read(_ item: KeychainItem, prompt: String?) -> ReadResult { read }
+    func delete(_ item: KeychainItem) -> DeleteResult { .failed(errSecNotAvailable) }
+}
+
 /// A value a `@Sendable` checkpoint closure reads and a test sets.
 private final class Shared<Value>: @unchecked Sendable {
     private let lock = NSLock()
@@ -90,10 +99,11 @@ private final class Shared<Value>: @unchecked Sendable {
     }
 }
 
-/// Flips one bit in page 1 of every restored candidate under `root`, so safe opening refuses it.
-private func damageCandidates(under root: URL) throws {
+/// Flips one bit in page 1 of every library under `root` except `original`, so safe opening refuses
+/// the restored candidates.
+private func damageCandidates(under root: URL, except original: StoreReference) throws {
     let stores = root.appendingPathComponent("stores", isDirectory: true)
-    for name in try FileManager.default.contentsOfDirectory(atPath: stores.path) {
+    for name in try FileManager.default.contentsOfDirectory(atPath: stores.path) where name != original.library {
         let path = stores.appendingPathComponent(name).appendingPathComponent("rook.sqlite")
         var bytes = try Data(contentsOf: path)
         bytes[200] ^= 1
@@ -107,21 +117,43 @@ final class RecoveryTests: XCTestCase {
 
     private struct Fixture {
         let repository: RookRepository
+        let id: UUID
         let root: URL
-        let account: String
+        /// The isolated store's Keychain service.
+        let service: String
     }
 
     private func fixture(checkpoint: @escaping @Sendable (String) throws -> Void = { _ in }) async throws -> Fixture {
-        let repository = RookRepository(testID: UUID(), checkpoint: checkpoint)
-        let (root, account) = try await repository.testLocation()
+        let id = UUID()
+        let repository = RookRepository(testID: id, checkpoint: checkpoint)
+        let (root, service) = try await repository.testLocation()
         addTeardownBlock {
             try await repository.close()
-            try DeviceKey.removeFixtureAccounts(base: account)
+            try DeviceKey.removeFixtureItems(service: service)
             if FileManager.default.fileExists(atPath: root.path) {
                 try FileManager.default.removeItem(at: root)
             }
         }
-        return Fixture(repository: repository, root: root, account: account)
+        return Fixture(repository: repository, id: id, root: root, service: service)
+    }
+
+    /// The library the selector names.
+    private func selected(_ fixture: Fixture) throws -> StoreReference {
+        try XCTUnwrap(RecoveryFiles(root: fixture.root).readSelector()?.store)
+    }
+
+    private func database(_ fixture: Fixture, _ reference: StoreReference) throws -> URL {
+        try RecoveryFiles(root: fixture.root).database(reference)
+    }
+
+    /// The Keychain item names of the isolated store, sorted.
+    private func keys(_ fixture: Fixture) throws -> [String] {
+        try DeviceKey.fixtureItems(service: fixture.service)
+    }
+
+    private func excludedFromBackup(_ file: URL, under root: URL) -> Bool? {
+        FileProtector().inspect(root).first { $0.key.standardizedFileURL.path == file.standardizedFileURL.path }?
+            .value.excludedFromBackup
     }
 
     private func seedOriginal(_ fixture: Fixture) async throws -> StoreUpdate {
@@ -154,9 +186,8 @@ final class RecoveryTests: XCTestCase {
 
     private func assertMatches(_ fixture: Fixture, _ data: Data) throws {
         let files = RecoveryFiles(root: fixture.root)
-        let reference = try files.readSelector()?.store ?? .legacy
-        let account = reference.keyGeneration.map { "\(fixture.account)-generation-\($0)" } ?? fixture.account
-        let key = try XCTUnwrap(DeviceKey.read(account: account))
+        let reference = try selected(fixture)
+        let key = try XCTUnwrap(DeviceKey.read(reference, service: fixture.service))
         let engine = try RookEngine.open(path: files.database(reference).path, key: key)
         XCTAssertTrue(try engine.matchesBackup(ciphertext: data, passphrase: phrase))
         try engine.close()
@@ -166,20 +197,20 @@ final class RecoveryTests: XCTestCase {
         for point in ["metadata.beforeWrite", "metadata.afterWrite", "metadata.afterSync", "selector.afterRename", "metadata.afterDirectorySync"] {
             let fixture = try await fixture()
             let files = RecoveryFiles(root: fixture.root)
-            try files.write(StoreSelector(store: .legacy), to: files.selector)
-            let generation = UUID().uuidString.lowercased()
-            let reference = StoreReference(generation: generation, keyGeneration: generation)
+            let first = try StoreReference.new()
+            try files.write(StoreSelector(store: first), to: files.selector)
+            let reference = try StoreReference.new()
             let failing = RecoveryFiles(root: fixture.root, checkpoint: { name in
                 if name == point { throw StorageFailure.message("Synthetic write failure") }
             })
             XCTAssertThrowsError(try failing.write(StoreSelector(store: reference), to: files.selector))
             let selected = try XCTUnwrap(files.readSelector())
-            XCTAssertEqual(selected.store, point == "selector.afterRename" || point == "metadata.afterDirectorySync" ? reference : .legacy)
+            XCTAssertEqual(selected.store, point == "selector.afterRename" || point == "metadata.afterDirectorySync" ? reference : first)
             #if !targetEnvironment(simulator)
             let protection = try FileManager.default.attributesOfItem(atPath: files.selector.path)[.protectionKey] as? String
             XCTAssertEqual(protection, FileProtectionType.complete.rawValue)
             #endif
-            XCTAssertEqual(try files.selector.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+            XCTAssertEqual(excludedFromBackup(files.selector, under: fixture.root), true)
         }
     }
 
@@ -190,6 +221,8 @@ final class RecoveryTests: XCTestCase {
             "{\"version\":1,\"store\":{},\"extra\":true}",
             "{\"version\":2,\"store\":{}}",
             "{\"version\":1,\"store\":{\"generation\":\"../outside\"}}",
+            "{\"version\":1,\"store\":{\"library\":\"../outside\"}}",
+            "{\"version\":1,\"store\":{\"library\":\"0123456789ABCDEF0123456789ABCDEF\"}}",
             "{\"version\":1,\"store\":{\"extra\":true}}",
             "{\"version\":"
         ] {
@@ -201,7 +234,25 @@ final class RecoveryTests: XCTestCase {
         try files.remove(files.selector)
         try FileManager.default.createSymbolicLink(at: files.selector, withDestinationURL: fixture.root.appendingPathComponent("elsewhere"))
         XCTAssertThrowsError(try files.readSelector())
-        XCTAssertThrowsError(try files.write(StoreSelector(store: .legacy), to: files.selector))
+        XCTAssertThrowsError(try files.write(StoreSelector(store: try StoreReference.new()), to: files.selector))
+    }
+
+    func testTheInfoPlistAccessGroupKeepsASharedKeychainItem() throws {
+        let group = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "RookKeychainAccessGroup") as? String)
+        XCTAssertFalse(group.isEmpty)
+        XCTAssertFalse(group.contains("$("), "the build expanded the group")
+        let library = try XCTUnwrap(LibraryID(bytes: Data(repeating: 7, count: 16)))
+        let item = KeychainItem.databaseKey(
+            library: library, service: "com.kafkade.rook.database.v1.probe-\(UUID().uuidString)",
+            accessGroup: group, availability: .whileUnlocked
+        )
+        let keychain = SystemKeychain()
+        defer { _ = keychain.delete(item) }
+        XCTAssertEqual(keychain.save(Data(repeating: 9, count: 32), as: item, replacing: false), .saved)
+        XCTAssertEqual(keychain.read(item, prompt: nil), .found(Data(repeating: 9, count: 32)))
+        XCTAssertEqual(keychain.delete(item), .deleted)
+        XCTAssertEqual(keychain.read(item, prompt: nil), .missing)
+        print("RookKeychainAccessGroup expanded to a \(group.count)-character group")
     }
 
     func testEveryLibraryRefusalHasAMessageWithoutAPath() {
@@ -217,6 +268,7 @@ final class RecoveryTests: XCTestCase {
         }
     }
 
+    /// The selected library's files, or a folder's `rook.sqlite*` files.
     private func libraryFiles(_ root: URL) throws -> [String: Data] {
         var files: [String: Data] = [:]
         for name in try FileManager.default.contentsOfDirectory(atPath: root.path) where name.hasPrefix("rook.sqlite") {
@@ -230,9 +282,11 @@ final class RecoveryTests: XCTestCase {
         _ = try await seedOriginal(fixture)
         try await fixture.repository.close()
         let other = try DeviceKey.generate()
-        try DeviceKey.remove(account: fixture.account)
-        try DeviceKey.save(other, account: fixture.account)
-        let before = try libraryFiles(fixture.root)
+        let library = try selected(fixture)
+        try DeviceKey.remove(library, service: fixture.service)
+        try DeviceKey.save(other, for: library, service: fixture.service)
+        let folder = try database(fixture, library).deletingLastPathComponent()
+        let before = try libraryFiles(folder)
         XCTAssertEqual(Set(before.keys), ["rook.sqlite", "rook.sqlite.kchk"])
         do {
             _ = try await fixture.repository.open()
@@ -240,15 +294,15 @@ final class RecoveryTests: XCTestCase {
         } catch StorageFailure.recovery(let message) {
             XCTAssertEqual(message, LibraryRefusal.probablyWrongKey.message)
         }
-        XCTAssertEqual(try libraryFiles(fixture.root), before)
-        XCTAssertEqual(try DeviceKey.read(account: fixture.account), other)
+        XCTAssertEqual(try libraryFiles(folder), before)
+        XCTAssertEqual(try DeviceKey.read(library, service: fixture.service), other)
     }
 
     func testAMissingKeyCheckIsRewrittenAndProtectedOnOpen() async throws {
         let fixture = try await fixture()
         _ = try await seedOriginal(fixture)
         try await fixture.repository.close()
-        let keyCheck = fixture.root.appendingPathComponent("rook.sqlite.kchk")
+        let keyCheck = RecoveryFiles.keyCheck(of: try database(fixture, selected(fixture)))
         try FileManager.default.removeItem(at: keyCheck)
         let reopened = try await fixture.repository.open()
         XCTAssertEqual(reopened.snapshot.routines.count, 1)
@@ -258,7 +312,7 @@ final class RecoveryTests: XCTestCase {
         let protection = try FileManager.default.attributesOfItem(atPath: keyCheck.path)[.protectionKey] as? String
         XCTAssertEqual(protection, FileProtectionType.complete.rawValue)
         #endif
-        XCTAssertEqual(try keyCheck.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        XCTAssertEqual(excludedFromBackup(keyCheck, under: fixture.root), true)
     }
 
     func testEveryRestoreMakesANewLibraryWithANewKey() async throws {
@@ -266,19 +320,17 @@ final class RecoveryTests: XCTestCase {
         _ = try await seedOriginal(fixture)
         let data = try backup(fixture)
         let files = RecoveryFiles(root: fixture.root)
-        var previous = StoreReference.legacy
-        var previousKey = try XCTUnwrap(DeviceKey.read(account: fixture.account))
+        var previous = try selected(fixture)
+        var previousKey = try XCTUnwrap(DeviceKey.read(previous, service: fixture.service))
         var epoch: UInt64 = 0
         for _ in 0..<2 {
             epoch = try await fixture.repository.beginRestore(expectedEpoch: epoch)
             guard case .restored = try await fixture.repository.restore(
                 data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch
             ) else { return XCTFail("The restore didn't complete") }
-            let current = try XCTUnwrap(files.readSelector()?.store)
-            let generation = try XCTUnwrap(current.generation)
+            let current = try selected(fixture)
             XCTAssertNotEqual(current, previous, "a restore never writes into the open library")
-            XCTAssertEqual(current.keyGeneration, generation, "each restored library has its own key")
-            let key = try XCTUnwrap(DeviceKey.read(account: "\(fixture.account)-generation-\(generation)"))
+            let key = try XCTUnwrap(DeviceKey.read(current, service: fixture.service), "each restored library has its own key")
             XCTAssertNotEqual(key, previousKey)
             let library = try files.database(current)
             XCTAssertTrue(FileManager.default.fileExists(atPath: library.path + ".kchk"))
@@ -286,15 +338,16 @@ final class RecoveryTests: XCTestCase {
             for suffix in ["", "-journal", ".kchk"] {
                 XCTAssertFalse(FileManager.default.fileExists(atPath: replaced.path + suffix), "replaced \(suffix)")
             }
-            let replacedAccount = previous.keyGeneration.map { "\(fixture.account)-generation-\($0)" } ?? fixture.account
-            XCTAssertNil(try DeviceKey.read(account: replacedAccount), "the replaced library's key is removed")
+            XCTAssertNil(try DeviceKey.read(previous, service: fixture.service), "the replaced library's key is removed")
+            XCTAssertEqual(try keys(fixture), ["database.\(current.library)"], "one key per library")
             try assertMatches(fixture, data)
             (previous, previousKey) = (current, key)
         }
     }
 
-    func testLibraryLeftoversWithoutADatabaseChangeNeitherFilesNorKeychain() async throws {
-        for leftover in ["rook.sqlite.kchk", "rook.sqlite-journal"] {
+    func testRootLibraryFilesFromEarlierBuildsChangeNeitherFilesNorKeychain() async throws {
+        // An earlier build's library at the root is never opened, moved or replaced (spec 009, FR-003).
+        for leftover in ["rook.sqlite", "rook.sqlite.kchk", "rook.sqlite-journal"] {
             let fixture = try await fixture()
             try FileManager.default.createDirectory(at: fixture.root, withIntermediateDirectories: true)
             try Data("synthetic leftover".utf8).write(to: fixture.root.appendingPathComponent(leftover))
@@ -304,7 +357,7 @@ final class RecoveryTests: XCTestCase {
                 XCTFail("\(leftover): a blank library was created")
             } catch StorageFailure.recovery {}
             XCTAssertEqual(try libraryFiles(fixture.root), before, leftover)
-            XCTAssertNil(try DeviceKey.read(account: fixture.account), "\(leftover): no key was saved")
+            XCTAssertEqual(try keys(fixture), [], "\(leftover): no key was saved")
         }
     }
 
@@ -312,8 +365,7 @@ final class RecoveryTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("rook-cleanup-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let generation = UUID().uuidString.lowercased()
-        let reference = StoreReference(generation: generation, keyGeneration: generation)
+        let reference = try StoreReference.new()
         let files = RecoveryFiles(root: root)
         let folder = try files.database(reference).deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -341,99 +393,208 @@ final class RecoveryTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: keyCheckFolder.appendingPathComponent("kept").path))
     }
 
-    func testStoreReferencesNameOneGenerationForFilesAndKey() throws {
-        let one = UUID().uuidString.lowercased(), other = UUID().uuidString.lowercased()
-        XCTAssertNoThrow(try StoreReference.legacy.validate())
-        XCTAssertNoThrow(try StoreReference(generation: one, keyGeneration: one).validate())
-        XCTAssertThrowsError(try StoreReference(generation: one, keyGeneration: other).validate())
-        XCTAssertThrowsError(try StoreReference(generation: one, keyGeneration: nil).validate())
+    func testStoreReferencesNameALibraryByItsSixteenByteID() throws {
+        let made = try StoreReference.new()
+        XCTAssertNoThrow(try made.validate())
+        XCTAssertNotEqual(made, try StoreReference.new())
+        XCTAssertNotNil(try made.libraryID())
+        for invalid in [UUID().uuidString.lowercased(), String(repeating: "A", count: 32), String(repeating: "0", count: 31), "../outside"] {
+            XCTAssertThrowsError(try StoreReference(library: invalid).validate(), invalid)
+        }
     }
 
-    func testAFailedRestoreAfterCorruptMetadataRemovesItsCandidatesKey() async throws {
+    func testTheKeyIsKeptByTheSharedKeychainUnderTheLibraryID() async throws {
+        let fixture = try await fixture()
+        _ = try await seedOriginal(fixture)
+        let first = try selected(fixture)
+        let item = try DeviceKey.item(first, service: fixture.service)
+        XCTAssertEqual(item.name, "database.\(first.library)")
+        XCTAssertEqual(item.accessGroup, try DeviceKey.accessGroup())
+        XCTAssertEqual(item.availability, .whileUnlocked)
+        XCTAssertEqual(item.faceID, FaceID.none)
+        XCTAssertEqual(try keys(fixture), [item.name], "one item, named after the selected library")
+        let data = try backup(fixture)
+        let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
+        guard case .restored = try await fixture.repository.restore(
+            data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch
+        ) else { return XCTFail("The restore didn't complete") }
+        let restored = try selected(fixture)
+        XCTAssertEqual(try keys(fixture), ["database.\(restored.library)"], "the replaced library's item is gone")
+    }
+
+    func testAnExistingKeyItemIsNeverReplaced() async throws {
+        let fixture = try await fixture()
+        let reference = try StoreReference.new()
+        let key = try DeviceKey.generate()
+        try DeviceKey.save(key, for: reference, service: fixture.service)
+        XCTAssertThrowsError(try DeviceKey.save(DeviceKey.generate(), for: reference, service: fixture.service)) {
+            guard case StorageFailure.recovery = $0 else { return XCTFail("\($0)") }
+        }
+        XCTAssertEqual(try DeviceKey.read(reference, service: fixture.service), key)
+
+        // First launch refuses when its new item already exists, and creates nothing.
+        DeviceKey.useStore(ScriptedKeychain(save: .alreadyExists))
+        defer { DeviceKey.useStore(SystemKeychain()) }
+        do {
+            _ = try await fixture.repository.open()
+            XCTFail("First launch replaced or ignored an existing key item")
+        } catch StorageFailure.recovery {}
+        let files = RecoveryFiles(root: fixture.root)
+        XCTAssertNil(try files.readSelector())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("stores").path))
+    }
+
+    func testALockedKeychainIsNeverAMissingKey() async throws {
+        let fixture = try await fixture()
+        _ = try await seedOriginal(fixture)
+        try await fixture.repository.close()
+        let library = try selected(fixture)
+        let folder = try database(fixture, library).deletingLastPathComponent()
+        let before = try libraryFiles(folder)
+        let stores = try FileManager.default.contentsOfDirectory(atPath: fixture.root.appendingPathComponent("stores").path)
+        DeviceKey.useStore(ScriptedKeychain(read: .notAvailableNow))
+        defer { DeviceKey.useStore(SystemKeychain()) }
+        do {
+            _ = try await fixture.repository.open()
+            XCTFail("A locked Keychain opened the library")
+        } catch StorageFailure.unavailable {
+            XCTAssertEqual(StorageFailure.unavailable.localizedDescription, "Protected storage is unavailable. Unlock the device and retry.")
+        }
+        XCTAssertEqual(try libraryFiles(folder), before)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.root.appendingPathComponent("stores").path), stores)
+        XCTAssertEqual(try selected(fixture), library)
+        DeviceKey.useStore(SystemKeychain())
+        XCTAssertEqual(try keys(fixture), ["database.\(library.library)"], "the key item is untouched")
+    }
+
+    func testEveryLibraryFolderIsProtectedAndKeptOutOfBackups() async throws {
+        let fixture = try await fixture()
+        _ = try await seedOriginal(fixture)
+        try assertProtected(fixture, try selected(fixture))
+        let data = try backup(fixture)
+        let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
+        guard case .restored = try await fixture.repository.restore(
+            data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch
+        ) else { return XCTFail("The restore didn't complete") }
+        try assertProtected(fixture, try selected(fixture))
+    }
+
+    private func assertProtected(_ fixture: Fixture, _ library: StoreReference, file: StaticString = #filePath, line: UInt = #line) throws {
+        let folder = try database(fixture, library).deletingLastPathComponent()
+        let entries = FileProtector().inspect(fixture.root)
+        let inLibrary = entries.filter { $0.key.standardizedFileURL.path.hasPrefix(folder.standardizedFileURL.path) }
+        XCTAssertTrue(inLibrary.keys.contains { $0.lastPathComponent == "rook.sqlite" }, "the library is inspected", file: file, line: line)
+        for (url, inspection) in entries {
+            XCTAssertTrue(inspection.excludedFromBackup, url.lastPathComponent, file: file, line: line)
+            #if !targetEnvironment(simulator)
+            XCTAssertEqual(inspection.protection, .complete, url.lastPathComponent, file: file, line: line)
+            #endif
+        }
+    }
+
+    func testARetryAfterCorruptMetadataRemovesTheFailedCandidatesKey() async throws {
+        let fails = Shared(true)
         let fixture = try await fixture(checkpoint: { name in
-            if name == "key.afterSave" {
+            if name == "key.afterSave", fails.value {
                 throw StorageFailure.message("Synthetic failure after the candidate's key was saved")
             }
         })
         _ = try await seedOriginal(fixture)
+        let original = try selected(fixture)
         let data = try backup(fixture)
         try await fixture.repository.close()
         let files = RecoveryFiles(root: fixture.root)
         try Data("{\"version\":9}".utf8).write(to: files.selector)
         try Data("broken".utf8).write(to: files.operation)
-        let before = try DeviceKey.fixtureAccounts(base: fixture.account)
-        XCTAssertEqual(before, [fixture.account])
-        let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
-        let outcome = try await fixture.repository.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch)
-        guard case .notApplied = outcome else { return XCTFail("The interrupted restore was reported as \(outcome)") }
-        XCTAssertEqual(try DeviceKey.fixtureAccounts(base: fixture.account), before, "the discarded candidate's key is removed")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("rook.sqlite").path))
+        XCTAssertEqual(try keys(fixture), ["database.\(original.library)"])
+        var epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
+        // Nothing is selected once the metadata is unreadable, so there is no library to reopen.
+        guard case .needsRecovery = try await fixture.repository.restore(
+            data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch
+        ) else { return XCTFail("The interrupted restore wasn't reported") }
+        XCTAssertEqual(try keys(fixture).count, 2)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try database(fixture, original).path))
+        fails.value = false
+        epoch = try await fixture.repository.beginRestore(expectedEpoch: epoch)
+        guard case .restored = try await fixture.repository.restore(
+            data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch
+        ) else { return XCTFail("The retry didn't restore") }
+        XCTAssertEqual(
+            try keys(fixture),
+            ["database.\(original.library)", "database.\(try selected(fixture).library)"].sorted(),
+            "the unknown original's key stays; the failed candidate's key goes with its files"
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try database(fixture, original).path))
     }
 
     func testACandidateThatDoesntReopenIsNeverSelected() async throws {
-        let root = Shared<URL?>(nil)
+        let damage = Shared<(URL, StoreReference)?>(nil)
         let fixture = try await fixture(checkpoint: { name in
-            if name == "key.afterSave", let root = root.value { try damageCandidates(under: root) }
+            if name == "key.afterSave", let (root, original) = damage.value {
+                try damageCandidates(under: root, except: original)
+            }
         })
-        root.value = fixture.root
         _ = try await seedOriginal(fixture)
+        let original = try selected(fixture)
+        damage.value = (fixture.root, original)
         let data = try backup(fixture)
         let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
         let outcome = try await fixture.repository.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch)
         guard case .notApplied(let update, _) = outcome else { return XCTFail("A damaged candidate was reported as \(outcome)") }
         XCTAssertEqual(update?.snapshot.routines.map(\.name), ["Synthetic original"])
-        XCTAssertEqual(try RecoveryFiles(root: fixture.root).readSelector()?.store ?? .legacy, .legacy)
-        XCTAssertEqual(try DeviceKey.fixtureAccounts(base: fixture.account), [fixture.account])
+        XCTAssertEqual(try selected(fixture), original)
+        XCTAssertEqual(try keys(fixture), ["database.\(original.library)"])
     }
 
     func testACandidateWhoseKeyIsGoneIsNeverSelected() async throws {
-        let base = Shared<String?>(nil)
+        let kept = Shared<(String, StoreReference)?>(nil)
         let fixture = try await fixture(checkpoint: { name in
-            if name == "key.afterSave", let base = base.value {
-                for account in try DeviceKey.fixtureAccounts(base: base) where account != base {
-                    try DeviceKey.remove(account: account)
+            if name == "key.afterSave", let (service, original) = kept.value {
+                for name in try DeviceKey.fixtureItems(service: service) where name != "database.\(original.library)" {
+                    try DeviceKey.remove(StoreReference(library: String(name.dropFirst("database.".count))), service: service)
                 }
             }
         })
-        base.value = fixture.account
         _ = try await seedOriginal(fixture)
+        let original = try selected(fixture)
+        kept.value = (fixture.service, original)
         let data = try backup(fixture)
         let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
         let outcome = try await fixture.repository.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch)
         guard case .notApplied(let update, _) = outcome else { return XCTFail("A keyless candidate was reported as \(outcome)") }
         XCTAssertEqual(update?.snapshot.routines.map(\.name), ["Synthetic original"])
-        XCTAssertEqual(try RecoveryFiles(root: fixture.root).readSelector()?.store ?? .legacy, .legacy)
+        XCTAssertEqual(try selected(fixture), original)
     }
 
     func testARetryAfterAnUnreadableCandidateRemovesThatCandidatesKey() async throws {
-        let root = Shared<URL?>(nil)
+        let damage = Shared<(URL, StoreReference)?>(nil)
         let fixture = try await fixture(checkpoint: { name in
             // Once: the first restore selects a candidate that then won't reopen.
-            if name == "restore.afterActivate", let folder = root.value {
-                root.value = nil
-                try damageCandidates(under: folder)
+            if name == "restore.afterActivate", let (folder, original) = damage.value {
+                damage.value = nil
+                try damageCandidates(under: folder, except: original)
             }
         })
         _ = try await seedOriginal(fixture)
+        let original = try selected(fixture)
         let data = try backup(fixture)
         try await fixture.repository.close()
         let files = RecoveryFiles(root: fixture.root)
         try Data("{\"version\":9}".utf8).write(to: files.selector)
         try Data("broken".utf8).write(to: files.operation)
-        root.value = fixture.root
+        damage.value = (fixture.root, original)
         var epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
         guard case .needsRecovery = try await fixture.repository.restore(
             data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch
         ) else { return XCTFail("The unreadable candidate wasn't reported") }
-        XCTAssertEqual(try DeviceKey.fixtureAccounts(base: fixture.account).count, 2)
+        XCTAssertEqual(try keys(fixture).count, 2)
         epoch = try await fixture.repository.beginRestore(expectedEpoch: epoch)
         guard case .restored = try await fixture.repository.restore(
             data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch
         ) else { return XCTFail("The retry didn't restore") }
-        let selected = try XCTUnwrap(files.readSelector()?.store.keyGeneration)
         XCTAssertEqual(
-            try DeviceKey.fixtureAccounts(base: fixture.account),
-            [fixture.account, "\(fixture.account)-generation-\(selected)"].sorted(),
+            try keys(fixture),
+            ["database.\(original.library)", "database.\(try selected(fixture).library)"].sorted(),
             "the unknown original's key stays; the unreadable candidate's key goes with its files"
         )
         try assertMatches(fixture, data)
@@ -447,20 +608,22 @@ final class RecoveryTests: XCTestCase {
             _ = try await seedOriginal(fixture)
             let data = try backup(fixture)
             try await fixture.repository.close()
-            try DeviceKey.remove(account: fixture.account)
-            if invalid { try DeviceKey.saveInvalidFixture(account: fixture.account) }
+            let original = try selected(fixture)
+            let originalDatabase = try database(fixture, original)
+            try DeviceKey.remove(original, service: fixture.service)
+            if invalid { try DeviceKey.saveInvalidFixture(original, service: fixture.service) }
             let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
             let outcome = try await fixture.repository.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch)
             guard case .needsRecovery = outcome else { return XCTFail("Reopen failure was reported as success") }
-            XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("rook.sqlite").path))
-            if invalid { XCTAssertThrowsError(try DeviceKey.read(account: fixture.account)) }
-            else { XCTAssertNil(try DeviceKey.read(account: fixture.account)) }
-            let fresh = RookRepository(testID: try XCTUnwrap(UUID(uuidString: String(fixture.account.dropFirst(5)))))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: originalDatabase.path))
+            if invalid { XCTAssertThrowsError(try DeviceKey.read(original, service: fixture.service)) }
+            else { XCTAssertNil(try DeviceKey.read(original, service: fixture.service)) }
+            let fresh = RookRepository(testID: fixture.id)
             let reopened = try await fresh.open()
             XCTAssertEqual(reopened.recovery, .restored)
-            XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("rook.sqlite").path))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: originalDatabase.path))
             XCTAssertFalse(
-                FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("rook.sqlite.kchk").path),
+                FileManager.default.fileExists(atPath: RecoveryFiles.keyCheck(of: originalDatabase).path),
                 "cleanup removes the replaced library's key check"
             )
             try assertMatches(fixture, data)
@@ -487,22 +650,26 @@ final class RecoveryTests: XCTestCase {
     private func assertReportedRestoreFailuresRemainRetryable(at points: [String]) async throws {
         var shared: Data?
         for point in points {
+            // Armed after seeding: first launch writes the selector through the same metadata points.
+            let armed = Shared(false)
             let fixture = try await fixture(checkpoint: { name in
-                if name == point { throw StorageFailure.message("Synthetic restore failure") }
+                if armed.value, name == point { throw StorageFailure.message("Synthetic restore failure") }
             })
             _ = try await seedOriginal(fixture)
+            armed.value = true
             let data = try shared ?? backup(fixture)
             shared = data
             try await fixture.repository.close()
-            try DeviceKey.remove(account: fixture.account)
+            let original = try selected(fixture)
+            try DeviceKey.remove(original, service: fixture.service)
             let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
             _ = try await fixture.repository.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch)
-            let fresh = RookRepository(testID: try XCTUnwrap(UUID(uuidString: String(fixture.account.dropFirst(5)))))
+            let fresh = RookRepository(testID: fixture.id)
             do {
                 _ = try await fresh.open()
                 try assertMatches(fixture, data)
             } catch {
-                XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("rook.sqlite").path))
+                XCTAssertTrue(FileManager.default.fileExists(atPath: try database(fixture, original).path))
                 let retryEpoch = try await fresh.beginRestore(expectedEpoch: 0)
                 let retried = try await fresh.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: retryEpoch)
                 guard case .restored = retried else { return XCTFail("Valid backup retry failed at \(point)") }
@@ -517,29 +684,32 @@ final class RecoveryTests: XCTestCase {
             if name == "cleanup.beforeRemove" { throw StorageFailure.message("Synthetic cleanup failure") }
         })
         _ = try await seedOriginal(fixture)
+        let original = try selected(fixture)
         let data = try backup(fixture)
         try await fixture.repository.close()
         let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
         let outcome = try await fixture.repository.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch)
         guard case .restored(let update) = outcome else { return XCTFail("Cleanup masked successful restore") }
         XCTAssertFalse(update.warnings.isEmpty)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("rook.sqlite").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try database(fixture, original).path))
         try assertMatches(fixture, data)
     }
 
     func testClosedReadableOriginalReopensAfterPreparationFailure() async throws {
         for point in ["metadata.afterWrite", "restore.afterPrepare"] {
+            let armed = Shared(false)
             let fixture = try await fixture(checkpoint: { name in
-                if name == point { throw StorageFailure.message("Synthetic preparation failure") }
+                if armed.value, name == point { throw StorageFailure.message("Synthetic preparation failure") }
             })
             _ = try await seedOriginal(fixture)
+            armed.value = true
             let original = try await fixture.repository.export(passphrase: phrase, expectedEpoch: 0)
             let data = try backup(fixture)
             try await fixture.repository.close()
             let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
             let outcome = try await fixture.repository.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch)
             guard case .notApplied = outcome else { return XCTFail("Readable original was not preserved") }
-            let fresh = RookRepository(testID: try XCTUnwrap(UUID(uuidString: String(fixture.account.dropFirst(5)))))
+            let fresh = RookRepository(testID: fixture.id)
             _ = try await fresh.open()
             try assertMatches(fixture, original)
             try await fresh.close()
@@ -574,22 +744,22 @@ final class RecoveryTests: XCTestCase {
         _ = try await seedOriginal(fixture)
         let firstBackup = try backup(fixture)
         try await fixture.repository.close()
-        try DeviceKey.remove(account: fixture.account)
+        let original = try selected(fixture)
+        try DeviceKey.remove(original, service: fixture.service)
         let firstEpoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
         let first = try await fixture.repository.restore(data: firstBackup, passphrase: phrase, confirmed: true, expectedEpoch: firstEpoch)
         guard case .restored = first else { return XCTFail("First restore failed") }
         let files = RecoveryFiles(root: fixture.root)
-        let firstReference = try XCTUnwrap(files.readSelector()?.store)
-        let keyGeneration = try XCTUnwrap(firstReference.keyGeneration)
+        let firstReference = try selected(fixture)
         try await fixture.repository.close()
-        try DeviceKey.remove(account: "\(fixture.account)-generation-\(keyGeneration)")
+        try DeviceKey.remove(firstReference, service: fixture.service)
         let nextBackup = try backup(fixture)
-        let fresh = RookRepository(testID: try XCTUnwrap(UUID(uuidString: String(fixture.account.dropFirst(5)))))
+        let fresh = RookRepository(testID: fixture.id)
         let nextEpoch = try await fresh.beginRestore(expectedEpoch: 0)
         let next = try await fresh.restore(data: nextBackup, passphrase: phrase, confirmed: true, expectedEpoch: nextEpoch)
         guard case .restored = next else { return XCTFail("Replacement-device retry failed") }
         try assertMatches(fixture, nextBackup)
-        XCTAssertFalse(try files.exists(files.database(.legacy)))
+        XCTAssertFalse(try files.exists(files.database(original)))
         XCTAssertFalse(try files.exists(files.database(firstReference)))
         try await fresh.close()
     }
@@ -627,6 +797,7 @@ final class RecoveryTests: XCTestCase {
     func testCorruptMetadataRecoveryPreservesUnknownArtifacts() async throws {
         let fixture = try await fixture()
         _ = try await seedOriginal(fixture)
+        let original = try selected(fixture)
         let data = try backup(fixture)
         try await fixture.repository.close()
         let files = RecoveryFiles(root: fixture.root)
@@ -638,7 +809,7 @@ final class RecoveryTests: XCTestCase {
         let outcome = try await fixture.repository.restore(data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch)
         guard case .restored(let update) = outcome else { return XCTFail("Valid backup could not recover corrupt metadata") }
         XCTAssertFalse(update.warnings.isEmpty)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("rook.sqlite").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try database(fixture, original).path))
         try assertMatches(fixture, data)
     }
 

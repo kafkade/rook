@@ -807,12 +807,14 @@ final class RookModel: ObservableObject {
     }
 
     private func runTestRestore() async throws {
-        let (root, account) = try await repository.testLocation()
+        let (root, service) = try await repository.testLocation()
         _ = try await repository.perform(.saveRoutine(nil, "Synthetic original", [
             ExerciseDraft(id: nil, exerciseId: nil, name: "Synthetic press", sets: 2, reps: 8, weightKg: 42.5, restSeconds: 90)
         ]), expectedEpoch: sessionEpoch)
         try await repository.close(expectedEpoch: sessionEpoch)
-        try DeviceKey.remove(account: account)
+        // The original library loses its key, so the restore must use the portable backup.
+        try DeviceKey.removeFixtureItems(service: service)
+        RookRepository.testBoundaryArmed = true
         let sourceURL = root.appendingPathComponent("synthetic-source.sqlite")
         let source = try RookEngine.create(path: sourceURL.path, key: Data(repeating: 83, count: 32))
         _ = try source.saveRoutine(id: nil, name: "Synthetic restored", exercises: [

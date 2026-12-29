@@ -60,10 +60,10 @@ REQUIRED_NATIVE_TESTS = {
     "RecoveryTests/testAWrongDeviceKeyIsExplainedAndChangesNothing()",
     "RecoveryTests/testAMissingKeyCheckIsRewrittenAndProtectedOnOpen()",
     "RecoveryTests/testEveryRestoreMakesANewLibraryWithANewKey()",
-    "RecoveryTests/testLibraryLeftoversWithoutADatabaseChangeNeitherFilesNorKeychain()",
+    "RecoveryTests/testRootLibraryFilesFromEarlierBuildsChangeNeitherFilesNorKeychain()",
     "RecoveryTests/testCleanupRemovesFilesSharedCreateLeftInACandidate()",
-    "RecoveryTests/testStoreReferencesNameOneGenerationForFilesAndKey()",
-    "RecoveryTests/testAFailedRestoreAfterCorruptMetadataRemovesItsCandidatesKey()",
+    "RecoveryTests/testStoreReferencesNameALibraryByItsSixteenByteID()",
+    "RecoveryTests/testARetryAfterCorruptMetadataRemovesTheFailedCandidatesKey()",
     "RecoveryTests/testACandidateThatDoesntReopenIsNeverSelected()",
     "RecoveryTests/testACandidateWhoseKeyIsGoneIsNeverSelected()",
     "RecoveryTests/testARetryAfterAnUnreadableCandidateRemovesThatCandidatesKey()",
@@ -81,6 +81,12 @@ REQUIRED_NATIVE_TESTS = {
     "RecoveryTests/testCoveredCompletionClearsEditsButDefersSuccess()",
     "RecoveryTests/testRevertTypedDuringInFlightWriteStillSaves()",
     "RecoveryTests/testLockScreenRestSurfacesFollowPrivacyAndEndWithTheWorkout()",
+    "RecoveryTests/testTheInfoPlistAccessGroupKeepsASharedKeychainItem()",
+    "RecoveryTests/testTheKeyIsKeptByTheSharedKeychainUnderTheLibraryID()",
+    "RecoveryTests/testAnExistingKeyItemIsNeverReplaced()",
+    "RecoveryTests/testALockedKeychainIsNeverAMissingKey()",
+    "RecoveryTests/testEveryLibraryFolderIsProtectedAndKeptOutOfBackups()",
+    "RookUITests/testTheAppSwitcherShowsRooksCover()",
 }
 
 UI_TEST_CLASS = "RookUITests/"
@@ -361,11 +367,16 @@ def native_plan(event, labels, base, head):
     return plan_native_tests(event, labels, paths, versions)
 
 
+# kafkade-core's conventions: commit the one Package.resolved that pins KafkadeKit, nothing else of
+# the generated Xcode project (specs/009-kafkade-core-v021).
+PACKAGE_RESOLVED = "apple/Rook.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+
+
 def check_files():
     result = subprocess.run(["git", "ls-files", "-z"], check=True, stdout=subprocess.PIPE)
     forbidden = []
     for name in result.stdout.decode().split("\0"):
-        if not name:
+        if not name or name == PACKAGE_RESOLVED:
             continue
         path = PurePosixPath(name)
         if (

@@ -1,4 +1,6 @@
 mod library;
+#[cfg(test)]
+mod shared_checks;
 
 use std::collections::HashSet;
 use std::io::{Read, Write};
@@ -21,7 +23,7 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 pub use kafkade_crypt::DatabaseKey;
-pub use library::{LibraryRefusal, OpenNotice, device_key, new_device_key};
+pub use library::{LibraryRefusal, OpenNotice, device_key, new_device_key, new_library_id};
 
 pub const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
 /// Wall-clock milliseconds since the Unix epoch, negative for pre-epoch clocks.
@@ -128,6 +130,17 @@ impl Database {
 
     /// rook's connection settings, then its migrations, before any temporary table exists.
     fn prepare(connection: &mut Connection) -> Result<(), DataError> {
+        // The shared interruption checks stop rook's own connection at its SQLite steps (spec 009).
+        #[cfg(test)]
+        if shared_checks::TICKS.load(std::sync::atomic::Ordering::Relaxed) {
+            connection.progress_handler(
+                1,
+                Some(|| {
+                    kafkade_testkit::interrupt::tick();
+                    false
+                }),
+            )?;
+        }
         let busy = |error: rusqlite::Error| {
             if library::busy(&error) {
                 DataError::Library(LibraryRefusal::Busy)

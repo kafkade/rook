@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-27
 
-**Status**: Accepted 2026-12-27; implemented 2026-12-27 on branch `008-kafkade-core-store`, pending the pilot report (SC-007)
+**Status**: Accepted 2026-12-27; implemented 2026-12-27 (#157); pilot report posted 2026-12-28
 
 **Input**: User description: issue #151 "feat: adopt kafkade-core's shared store and keys (Phase 1 pilot)". rook is one of three Phase 1 pilots in kafkade-core's roadmap, as the simplest Standard app. Adopt `kafkade-store`'s safe opening and `kafkade-crypt`'s database key and key check from the next kafkade-core release, as ADR 0017 decided. Install the release from its tag; SQLCipher on Apple's CommonCrypto. The library is always encrypted, with no plaintext fallback. Report every special case back to kafkade-core's stop and check.
 
