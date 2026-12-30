@@ -773,7 +773,12 @@ final class RookUITests: XCTestCase {
         // Appending keeps typing short (about 0.4 s per key on hosted runners).
         let routine = title + " pull"
         typeAtEnd(name, " pull")
-        XCTAssertEqual(name.value as? String, routine, "Every key reached the name")
+        // The field's value can trail the last key by a moment on hosted runners (run 52819998772).
+        XCTAssertTrue(
+            app.textFields.matching(NSPredicate(format: "identifier == %@ AND value == %@", "save-routine-name", routine))
+                .firstMatch.appears(within: 5),
+            "Every key reached the name"
+        )
         app.buttons["save-workout-routine"].tap()
         let saved = app.alerts["Routine saved"]
         XCTAssertTrue(saved.appears(within: 10))
