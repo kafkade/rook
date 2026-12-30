@@ -121,7 +121,7 @@ description: "Task list for spec 010: adopt kafkade-core v0.3.0"
 - [X] T031 [P] Update `docs/dependencies.md` (v0.3.0, what rook uses), the N-02 note in `docs/release-alpha.md`, and `CHANGELOG.md` `Unreleased` (an interrupted first launch now finishes; kafkade-core v0.3.0) (FR-013). (verified: docs/dependencies.md, docs/release-alpha.md and CHANGELOG.md updated)
 - [X] T032 Review: no Swift list of library file names or leftover prefixes remains (`rg "creating-|kchk.tmp|librarySuffixes" apple/Rook`), every storage call stays on the `RookRepository` actor, and new messages name no path, key or id (SC-006, FR-007, FR-011). (verified: no `creating-`, `kchk.tmp` or suffix lists in `apple/Rook/`; every library call is in `Storage.swift` on the `RookRepository` actor; new messages name no path, key or id)
 - [X] T033 Measure `testEmptyFirstRunHasNoFabricatedHistory` and `testExampleWorkoutPersistsAndFinishesIntoHistory` on the same simulator as spec 009 and compare (SC-005). (verified: 6.95 s → 7.00 s and 12.42 s → 12.56 s on the same simulator as spec 009, within 10%)
-- [ ] T034 Post the special cases found to the pilot report on kafkade/kafkade-core#25 (FR-012), after the maintainer agrees to the comment's text. (waiting: draft ready for the maintainer's approval)
+- [X] T034 Post the special cases found to the pilot report on kafkade/kafkade-core#25 (FR-012), after the maintainer agrees to the comment's text. (verified: approved and posted, [comment](https://github.com/kafkade/kafkade-core/issues/25#issuecomment-8209915348))
 - [X] T035 Run [quickstart.md](quickstart.md) in full, including `cargo +1.91 check --workspace --all-targets --all-features --locked` and `bash scripts/check-repository.sh`. (verified: `check-rust.sh`, `cargo +1.91 check … --locked`, `cargo deny check`, `check-repository.sh` and `check-apple.sh` all passed)
 
 ---
@@ -181,6 +181,6 @@ Task: "resume_creates_only_without_library_files_and_otherwise_opens in crates/r
 
 ## Phase 8: Verification and documentation
 
-- [X] TV01 Fill the plan's Verification table with each command, result, and evidence (verified: Verification table filled; FR-012 and SC-004 pending)
+- [X] TV01 Fill the plan's Verification table with each command, result, and evidence (verified: Verification table filled; FR-012 and SC-004 recorded after #165 merged)
 - [X] TV02 Update directly related documentation and the changelog's Unreleased section (verified: T030, T031)
-- [X] TV03 Update the release contract or issue checklists only as far as the evidence supports (verified: release contract N-02 note added; no issue exists for this spec yet)
+- [X] TV03 Update the release contract or issue checklists only as far as the evidence supports (verified: release contract N-02 note added; tracking issue #166, roadmap #97 updated)
