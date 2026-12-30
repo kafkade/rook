@@ -144,6 +144,9 @@
   interruption checks now run on rook's storage code. Libraries from earlier
   test builds, including the first one at the top of rook's folder, can't be
   opened: restore a backup to bring their data back.
+- rook now uses kafkade-core 0.3.0: a new library appears on disk only once
+  rook's schema is in it, and opening checks a library before touching it. A
+  library with no rook schema at all is refused and left as it is.
 - rook is now licensed under AGPL-3.0-only (2026-12-26), following
   [kafkade's licensing decision](https://github.com/kafkade/kafkade-core/blob/main/docs/licensing.md)
   of 2026-12-25: anyone who distributes a changed version must offer its source.
@@ -196,6 +199,9 @@
 
 ### Fixed
 
+- A first launch that was cut short (the phone died or iOS ended rook before
+  the library was ready) no longer leaves rook asking for a backup on the next
+  launch: rook finishes setting up the library instead.
 - Recognize interrupted encrypted restores with transactional receipts,
   deliberate retry, and retained encrypted originals during closed-store recovery.
 - Prevent superseded edits and delayed rest-alert scheduling from targeting

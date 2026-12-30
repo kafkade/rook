@@ -291,52 +291,59 @@ struct RecoveryFiles: Sendable {
         }
     }
 
+    /// Removes one library's folder. Its files are told apart by kafkade-store's own names (spec 010):
+    /// the library's files and the exact leftovers of a creation or key check write are removed; any
+    /// other name, or a library file's name that isn't a regular file, keeps the whole folder.
     func removeStore(_ reference: StoreReference) throws {
         let database = try database(reference)
         let directory = database.deletingLastPathComponent()
-        if try exists(directory) {
-            let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-            let known = Set(Self.librarySuffixes.map { "rook.sqlite" + $0 })
-            guard try names.allSatisfy({ name in
-                let file = directory.appendingPathComponent(name)
-                return try (known.contains(name) && isRegularFile(file)) || isSharedWriteFile(file) || !exists(file)
-            }) else {
-                throw StorageFailure.recovery("An obsolete store contains unexpected files and was retained.")
-            }
+        guard try exists(directory) else { return }
+        let contents = try libraryFolderContents(databasePath: database.path)
+        guard contents.unexpected.isEmpty, try (contents.libraryFiles + contents.leftovers).allSatisfy({ name in
+            let file = directory.appendingPathComponent(name)
+            return try isRegularFile(file) || !exists(file)
+        }) else {
+            throw StorageFailure.recovery("An obsolete store contains unexpected files and was retained.")
         }
-        for suffix in Self.librarySuffixes {
-            let file = URL(fileURLWithPath: database.path + suffix)
-            if try exists(file) { try remove(file) }
+        for name in contents.libraryFiles {
+            try remove(directory.appendingPathComponent(name))
         }
         // A database or key check kafkade-store was writing when the app stopped.
-        let folder = database.deletingLastPathComponent()
-        if try exists(folder) {
-            for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
-                let file = folder.appendingPathComponent(name)
-                // unlink, not a recursive removal: a name that became a folder meanwhile stays.
-                if try isSharedWriteFile(file) {
-                    guard unlink(file.path) == 0 || errno == ENOENT else { throw posix("Remove a temporary library file") }
-                }
+        for name in contents.leftovers {
+            // unlink, not a recursive removal: a name that became a folder meanwhile stays.
+            guard unlink(directory.appendingPathComponent(name).path) == 0 || errno == ENOENT else {
+                throw posix("Remove a temporary library file")
             }
         }
-        if try exists(directory) {
-            try checkpoint("cleanup.beforeRemove")
-            // Only an empty generation folder is removed; anything left in it is kept.
-            guard rmdir(directory.path) == 0 else { throw posix("Remove an obsolete store") }
-            try synchronize(directory.deletingLastPathComponent())
-        }
+        try checkpoint("cleanup.beforeRemove")
+        // Only an empty library folder is removed; anything left in it is kept.
+        guard rmdir(directory.path) == 0 else { throw posix("Remove an obsolete store") }
+        try synchronize(directory.deletingLastPathComponent())
     }
 
-    /// The files of one library: the database, its journals and its key check.
-    private static let librarySuffixes = ["", "-journal", "-wal", "-shm", ".kchk"]
-    /// Files kafkade-store writes under a temporary name and renames when complete: a new database
-    /// (with any journal SQLite kept for it) and a replacement key check.
-    private static let sharedWritePrefixes = ["rook.sqlite.creating-", "rook.sqlite.kchk.tmp-"]
+    /// The library an interrupted first launch left (spec 010, D1): storage holds only `stores/`,
+    /// and that holds exactly one folder, named by a valid library id. Nothing is opened or changed.
+    func firstLaunchCandidate() throws -> StoreReference? {
+        guard try FileManager.default.contentsOfDirectory(atPath: root.path) == ["stores"] else { return nil }
+        let stores = root.appendingPathComponent("stores", isDirectory: true)
+        guard try isFolder(stores) else { return nil }
+        let libraries = try FileManager.default.contentsOfDirectory(atPath: stores.path)
+        guard libraries.count == 1, let name = libraries.first else { return nil }
+        let reference = StoreReference(library: name)
+        guard (try? reference.validate()) != nil,
+              try isFolder(stores.appendingPathComponent(name, isDirectory: true)) else { return nil }
+        return reference
+    }
 
-    /// A regular file kafkade-store left while writing; never a folder or a link.
-    private func isSharedWriteFile(_ url: URL) throws -> Bool {
-        guard Self.sharedWritePrefixes.contains(where: { url.lastPathComponent.hasPrefix($0) }) else { return false }
-        return try isRegularFile(url)
+    /// Whether `url` is a folder, not a link to one.
+    private func isFolder(_ url: URL) throws -> Bool {
+        try checkPath(url)
+        var attributes = stat()
+        guard lstat(url.path, &attributes) == 0 else {
+            if errno == ENOENT { return false }
+            throw posix("Inspect protected storage")
+        }
+        return attributes.st_mode & S_IFMT == S_IFDIR
     }
 
     /// Whether `url` is a regular file, not a folder or a link. A name that vanished isn't.

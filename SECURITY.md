@@ -18,7 +18,7 @@ ID, or passcode lock is also planned.
 ## Local storage
 
 rook creates and opens its library only through kafkade-core's shared
-`kafkade-store` (release `v0.2.2`), with bundled SQLCipher on Apple's
+`kafkade-store` (release `v0.3.0`), with bundled SQLCipher on Apple's
 CommonCrypto; no OpenSSL ships in the app. Creating and opening are separate,
 and opening never creates. Both refuse, before touching any file, unless the
 database code is SQLCipher 4.21.0 or later using CommonCrypto and keeps SQLite's
@@ -26,7 +26,10 @@ temporary storage in memory, which SQLCipher doesn't encrypt. kafkade-store sets
 that on every library connection, and rook never changes it. Opening checks
 read-only first, gives SQLCipher the 32-byte raw key through its key call, and
 compares a small key check kept beside the database (`rook.sqlite.kchk`), which
-helps tell a wrong key from a damaged file. Every refusal leaves the database,
+helps tell a wrong key from a damaged file. Opening first inspects the library
+without changing any file and refuses a library rook won't accept (another
+version, another app, or one with no rook schema at all) before anything is
+touched. Every refusal leaves the database,
 its journal, its key check and the Keychain as they were, and rook shows the
 likely cause and points to restoring a backup. It never falls back to
 plaintext SQLite, a new key, or a new library. A journal left by an interrupted
@@ -37,7 +40,21 @@ one is left alone.
 Every library lives in its own folder, `Rook/stores/<library_id>/rook.sqlite`,
 named by a random 16-byte library id from kafkade-core's `kafkade-crypt`, and
 the protected `active-store.json` selector names the one in use. First launch
-saves the key, then creates the library, then writes the selector. A library
+makes the library's folder, saves its key, then creates the library, then
+writes the selector. kafkade-store builds a new library under a temporary name
+and puts it in place only once rook's schema is in it, so a blank library is
+never mistaken for one that lost its data. If a first launch stops before the
+selector is written, the next launch finishes it, following kafkade-core's
+rule: only when nothing is selected, no restore is in progress, and storage
+holds exactly one library folder and nothing else. It reuses that folder's saved
+key to create the library only when none of the library's files is there, and
+otherwise opens what is there with that key; it makes a new key only for a
+folder with neither a key nor any library file. Anything else is refused and
+kept, and a selected library that has gone missing is reported, never
+recreated. Library files and kafkade-store's temporary leftovers are told apart
+only by kafkade-store's own names. rook's storage work runs one call at a time
+on a single actor, and no other process opens the library, as inspecting and
+creating require. A library
 left at the root of `Rook/` by an earlier test build is never opened, moved or
 replaced: rook asks for a backup restore instead.
 
@@ -212,7 +229,8 @@ versions or another app. kafkade-core's four shared checks
 journey and a restore, no made-up content, key or passphrase is readable in
 any file or message, and first launch, opening, a save and a restore into a
 new library, each stopped at every step, leave a whole step and nothing
-readable. A Release build check fails if kafkade-core's test code ships. Native
+readable; after a first launch stopped at any step, the next launch finishes
+it. A Release build check fails if kafkade-core's test code ships. Native
 tests cover the workout loop, valid unfinished edit persistence, empty states,
 editor errors, and the recovery protocol. Controlled Rust process termination
 and native app termination exercise commit/preparation/key/selector/reopen

@@ -369,12 +369,19 @@ final class RecoveryTests: XCTestCase {
         let files = RecoveryFiles(root: root)
         let folder = try files.database(reference).deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for name in ["rook.sqlite.creating-a1b2", "rook.sqlite.creating-a1b2-journal", "rook.sqlite.kchk.tmp-c3"] {
+        let suffix = "0123456789abcdef"
+        for name in ["rook.sqlite.creating-\(suffix)", "rook.sqlite.creating-\(suffix)-journal", "rook.sqlite.kchk.tmp-\(suffix)"] {
             try Data("synthetic".utf8).write(to: folder.appendingPathComponent(name))
         }
         try files.removeStore(reference)
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        // Only kafkade-store's exact names are leftovers (spec 010): a short look-alike is kept.
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let lookalikeFile = folder.appendingPathComponent("rook.sqlite.creating-a1b2")
+        try Data("synthetic".utf8).write(to: lookalikeFile)
+        XCTAssertThrowsError(try files.removeStore(reference), "a name like a leftover is kept")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: lookalikeFile.path))
+        try FileManager.default.removeItem(at: lookalikeFile)
         try Data("synthetic".utf8).write(to: folder.appendingPathComponent("unexpected"))
         XCTAssertThrowsError(try files.removeStore(reference), "unexpected files are kept")
         try FileManager.default.removeItem(at: folder.appendingPathComponent("unexpected"))
@@ -391,6 +398,135 @@ final class RecoveryTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: keyCheckFolder.appendingPathComponent("kept").path))
         XCTAssertThrowsError(try files.remove(keyCheckFolder), "remove never removes a folder")
         XCTAssertTrue(FileManager.default.fileExists(atPath: keyCheckFolder.appendingPathComponent("kept").path))
+    }
+
+    /// The folder an interrupted first launch leaves, as data-model.md "First-launch candidate" lists.
+    private func firstLaunchFolder(
+        _ fixture: Fixture, key: Data? = nil, leftovers: Bool = false, library: Bool = false, routine: Bool = false
+    ) throws -> StoreReference {
+        let reference = try StoreReference.new()
+        let path = try database(fixture, reference)
+        try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let key { try DeviceKey.save(key, for: reference, service: fixture.service) }
+        if leftovers {
+            for name in ["rook.sqlite.creating-0123456789abcdef", "rook.sqlite.kchk.tmp-0123456789abcdef"] {
+                try Data("synthetic".utf8).write(to: path.deletingLastPathComponent().appendingPathComponent(name))
+            }
+        }
+        if library, let key {
+            let engine = try RookEngine.create(path: path.path, key: key)
+            if routine {
+                _ = try engine.saveRoutine(id: nil, name: "Synthetic kept", exercises: [
+                    ExerciseDraft(id: nil, exerciseId: nil, name: "Synthetic squat", sets: 1, reps: 5, weightKg: 60, restSeconds: 90)
+                ])
+            }
+            try engine.close()
+        }
+        return reference
+    }
+
+    func testAnInterruptedFirstLaunchFinishesOnTheNextLaunch() async throws {
+        let cases: [(String, Bool, Bool, Bool)] = [
+            ("folder only", false, false, false),
+            ("folder and key", true, false, false),
+            ("folder, key and leftovers", true, true, false),
+            ("folder, key and a library", true, false, true),
+        ]
+        for (name, hasKey, leftovers, library) in cases {
+            let fixture = try await fixture()
+            let reference = try firstLaunchFolder(
+                fixture, key: hasKey ? DeviceKey.generate() : nil, leftovers: leftovers, library: library, routine: library
+            )
+            let update = try await fixture.repository.open()
+            XCTAssertEqual(update.snapshot.routines.count, library ? 1 : 0, "\(name): the library that was there is opened")
+            XCTAssertEqual(try selected(fixture), reference, name)
+            XCTAssertEqual(try keys(fixture), ["database.\(reference.library)"], "\(name): one key, for that library")
+            let stores = fixture.root.appendingPathComponent("stores")
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: stores.path), [reference.library], name)
+            let contents = try libraryFolderContents(databasePath: database(fixture, reference).path)
+            XCTAssertEqual(contents.leftovers + contents.unexpected, [], "\(name): leftovers are gone")
+            try await fixture.repository.close()
+        }
+    }
+
+    func testAFirstLaunchFolderRookCantUseIsRefusedUnchanged() async throws {
+        let cases: [(String, (Fixture) throws -> Void)] = [
+            ("library files without a key", { fixture in
+                let key = try DeviceKey.generate()
+                let reference = try self.firstLaunchFolder(fixture, key: key, library: true)
+                try DeviceKey.remove(reference, service: fixture.service)
+            }),
+            ("two library folders", { fixture in
+                _ = try self.firstLaunchFolder(fixture, key: DeviceKey.generate())
+                _ = try self.firstLaunchFolder(fixture, key: DeviceKey.generate())
+            }),
+            ("an unexpected file", { fixture in
+                let reference = try self.firstLaunchFolder(fixture, key: DeviceKey.generate())
+                try Data("synthetic".utf8).write(
+                    to: self.database(fixture, reference).deletingLastPathComponent().appendingPathComponent("notes.txt")
+                )
+            }),
+            ("a library under another key", { fixture in
+                let reference = try self.firstLaunchFolder(fixture, key: DeviceKey.generate(), library: true)
+                try DeviceKey.remove(reference, service: fixture.service)
+                try DeviceKey.save(DeviceKey.generate(), for: reference, service: fixture.service)
+            }),
+        ]
+        for (name, prepare) in cases {
+            let fixture = try await fixture()
+            try prepare(fixture)
+            let before = try snapshotTree(fixture.root)
+            let keysBefore = try keys(fixture)
+            do {
+                _ = try await fixture.repository.open()
+                XCTFail("\(name): opened")
+            } catch StorageFailure.recovery {}
+            XCTAssertEqual(try snapshotTree(fixture.root), before, "\(name): files changed")
+            XCTAssertEqual(try keys(fixture), keysBefore, "\(name): Keychain changed")
+            XCTAssertNil(try RecoveryFiles(root: fixture.root).readSelector(), name)
+        }
+
+        // A locked Keychain is never a missing key: nothing is made.
+        let fixture = try await fixture()
+        _ = try firstLaunchFolder(fixture, key: DeviceKey.generate())
+        let before = try snapshotTree(fixture.root)
+        DeviceKey.useStore(ScriptedKeychain(read: .notAvailableNow))
+        defer { DeviceKey.useStore(SystemKeychain()) }
+        do {
+            _ = try await fixture.repository.open()
+            XCTFail("A locked Keychain resumed the first launch")
+        } catch StorageFailure.unavailable {}
+        XCTAssertEqual(try snapshotTree(fixture.root), before)
+    }
+
+    func testAMissingSelectedLibraryIsNeverRecreated() async throws {
+        let fixture = try await fixture()
+        _ = try await seedOriginal(fixture)
+        try await fixture.repository.close()
+        let library = try selected(fixture)
+        let folder = try database(fixture, library).deletingLastPathComponent()
+        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
+            try FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+        do {
+            _ = try await fixture.repository.open()
+            XCTFail("A blank library replaced the missing one")
+        } catch StorageFailure.recovery {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [], "nothing was created")
+        XCTAssertEqual(try keys(fixture), ["database.\(library.library)"], "the key item is untouched")
+        XCTAssertEqual(try selected(fixture), library)
+    }
+
+    /// Every file under `root`, by relative path, with its contents; folders by name.
+    private func snapshotTree(_ root: URL) throws -> [String: Data] {
+        var tree: [String: Data] = [:]
+        let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey])
+        while let url = enumerator?.nextObject() as? URL {
+            let relative = String(url.path.dropFirst(root.path.count))
+            let isFolder = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory ?? false
+            tree[relative] = isFolder ? Data() : try Data(contentsOf: url)
+        }
+        return tree
     }
 
     func testStoreReferencesNameALibraryByItsSixteenByteID() throws {
@@ -470,9 +606,12 @@ final class RecoveryTests: XCTestCase {
             _ = try await fixture.repository.open()
             XCTFail("First launch replaced or ignored an existing key item")
         } catch StorageFailure.recovery {}
+        // The library's folder is made before its key (spec 010, research R6); it holds no library file.
         let files = RecoveryFiles(root: fixture.root)
         XCTAssertNil(try files.readSelector())
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("stores").path))
+        let candidate = try XCTUnwrap(try files.firstLaunchCandidate())
+        let contents = try libraryFolderContents(databasePath: files.database(candidate).path)
+        XCTAssertEqual(contents.libraryFiles + contents.leftovers + contents.unexpected, [])
     }
 
     func testALockedKeychainIsNeverAMissingKey() async throws {

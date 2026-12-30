@@ -23,7 +23,10 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 pub use kafkade_crypt::DatabaseKey;
-pub use library::{LibraryRefusal, OpenNotice, device_key, new_device_key, new_library_id};
+pub use library::{
+    LibraryFolderContents, LibraryRefusal, OpenNotice, device_key, library_folder_contents,
+    new_device_key, new_library_id,
+};
 
 pub const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
 /// Wall-clock milliseconds since the Unix epoch, negative for pre-epoch clocks.
@@ -72,12 +75,20 @@ pub struct Database {
 }
 
 impl Database {
-    /// Creates a new library at `path` through kafkade-store and applies rook's schema. Refuses,
-    /// changing nothing, if any library file is already there.
+    /// Creates a new library at `path` through kafkade-store, which migrates it to rook's last step
+    /// under a temporary name before it appears (spec 010). Refuses, changing nothing, if any
+    /// library file is already there.
     pub fn create(path: &Path, key: &DatabaseKey) -> Result<Self, DataError> {
         let app = library::app_id()?;
-        let mut library = kafkade_store::create(path, key, &app, library::PROVIDER)
-            .map_err(LibraryRefusal::from)?;
+        let mut library = kafkade_store::create(
+            path,
+            key,
+            &app,
+            library::PROVIDER,
+            &library::MIGRATIONS,
+            library::MIGRATIONS.last_step(),
+        )
+        .map_err(LibraryRefusal::from)?;
         Self::prepare(&mut library)?;
         Ok(Self {
             connection: Box::new(library.into_connection()),
@@ -85,11 +96,20 @@ impl Database {
     }
 
     /// Opens an existing library through kafkade-store's safe opening. Opening never creates: every
-    /// refusal leaves the files as they were. A journal is repaired only when the key check matches
-    /// the key (spec D2), and a missing or mismatched key check is replaced only after rook's
-    /// migration set accepts the library.
+    /// refusal leaves the files as they were. It inspects first, so a readable library rook won't
+    /// accept is refused before anything is touched (spec 010). A journal is repaired only when the
+    /// key check matches the key (spec 008, D2), and a missing or mismatched key check is replaced
+    /// only after rook's migration set accepts the library.
     pub fn open(path: &Path, key: &DatabaseKey) -> Result<(Self, OpenNotice), DataError> {
         let app = library::app_id()?;
+        let inspection = kafkade_store::inspect(path, key, &app, library::PROVIDER)
+            .map_err(LibraryRefusal::from)?;
+        if let kafkade_store::Database::Readable(header) = inspection.database {
+            let standing = header
+                .standing(&library::MIGRATIONS)
+                .map_err(LibraryRefusal::from)?;
+            library::accept(standing)?;
+        }
         let opened = kafkade_store::open(
             path,
             key,
@@ -107,13 +127,16 @@ impl Database {
             .library
             .busy_timeout(Duration::from_secs(3))
             .map_err(|_| LibraryRefusal::Failed)?;
-        // A library the runner refuses keeps its files unchanged, so it is checked before anything
-        // else is written. A new, empty library is one whose first launch stopped before its
-        // schema; it continues. A journal the shared code repaired above can't be checked first:
-        // kafkade-store v0.2.0 reads a library only after repairing it (pilot report).
-        library::MIGRATIONS
+        // Checked again before anything else is written, for a library whose journal the shared code
+        // repaired above: inspecting can't read its header until then. kafkade-store creates a
+        // library only once it is migrated, so one with no rook migrations was never finished
+        // (spec 010, D2).
+        let progress = library::MIGRATIONS
             .progress(&opened.library)
             .map_err(LibraryRefusal::from)?;
+        if progress == kafkade_store::Progress::Empty {
+            return Err(LibraryRefusal::Unfinished.into());
+        }
         let repair_key_check = opened.key_check == KeyCheckState::NeedsRepair;
         let mut library = opened.library;
         Self::prepare(&mut library)?;
@@ -126,6 +149,20 @@ impl Database {
             connection: Box::new(library.into_connection()),
         };
         Ok((database, notice))
+    }
+
+    /// Finishes a first launch that stopped before its library was selected (spec 010, D1): creates
+    /// the library, reusing the key saved for it, only when none of its files is there, and opens it
+    /// otherwise. A creation's leftovers don't count; creating removes them.
+    pub fn resume(path: &Path, key: &DatabaseKey) -> Result<(Self, OpenNotice), DataError> {
+        let app = library::app_id()?;
+        let inspection = kafkade_store::inspect(path, key, &app, library::PROVIDER)
+            .map_err(LibraryRefusal::from)?;
+        if inspection.present.any_library_file() {
+            Self::open(path, key)
+        } else {
+            Ok((Self::create(path, key)?, OpenNotice::default()))
+        }
     }
 
     /// rook's connection settings, then its migrations, before any temporary table exists.

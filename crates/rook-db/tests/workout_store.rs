@@ -2129,27 +2129,100 @@ fn a_newer_key_check_is_left_alone() {
     assert_eq!(fs::read(&key_check).expect("key check"), newer);
 }
 
-/// A first launch stopped after the shared create and before rook's schema: the library has
-/// page 1 and a key check but no tables, and the next open continues it.
+fn inspect(path: &Path) -> kafkade_store::Inspection {
+    let app = kafkade_crypt::AppId::new("rook").expect("app id");
+    let provider = if cfg!(target_vendor = "apple") {
+        kafkade_store::Provider::CommonCrypto
+    } else {
+        kafkade_store::Provider::OpenSsl
+    };
+    kafkade_store::inspect(path, &key(17), &app, provider).expect("inspected")
+}
+
+/// A new library, first or restored, appears already migrated with a matching key check (spec 010,
+/// US1).
 #[test]
-fn a_first_launch_stopped_before_the_schema_continues_on_the_next_open() {
+fn a_new_library_is_migrated_with_a_matching_key_check() {
+    let directory = TempDir::new().expect("fixture");
+    let first = directory.path().join("first").join("rook.sqlite");
+    let restored = directory.path().join("restored").join("rook.sqlite");
+    fs::create_dir_all(first.parent().expect("folder")).expect("folder");
+    fs::create_dir_all(restored.parent().expect("folder")).expect("folder");
+    drop(database(&first));
+    let mut source = database(&directory.path().join("source.sqlite"));
+    routine(&mut source);
+    let backup = source.export_backup(PASSPHRASE.into()).expect("backup");
+    drop(
+        Database::create_restored(&restored, &key(17), backup, PASSPHRASE.into())
+            .expect("restored"),
+    );
+    for path in [first, restored] {
+        let inspection = inspect(&path);
+        assert_eq!(
+            inspection.key_check,
+            Some(kafkade_store::KeyCheckState::Matches)
+        );
+        let kafkade_store::Database::Readable(header) = inspection.database else {
+            panic!("{:?}", inspection.database);
+        };
+        // rook's last step is checked against the set in `fresh_stores_start_at_the_migration_sets_last_step`.
+        assert!(header.user_version >= 1 && header.has_objects, "{header:?}");
+    }
+}
+
+/// Resuming a first launch creates only where none of the library's files is there, and
+/// otherwise opens what is there (spec 010, D1).
+#[test]
+fn resume_creates_only_without_library_files_and_otherwise_opens() {
+    let directory = TempDir::new().expect("fixture");
+    let empty = directory.path().join("empty").join("rook.sqlite");
+    fs::create_dir_all(empty.parent().expect("folder")).expect("folder");
+    let (store, _) = Database::resume(&empty, &key(17)).expect("created");
+    drop(store);
+    assert!(empty.exists());
+
+    let leftovers = directory.path().join("leftovers").join("rook.sqlite");
+    let folder = leftovers.parent().expect("folder");
+    fs::create_dir_all(folder).expect("folder");
+    let leftover = folder.join("rook.sqlite.creating-0123456789abcdef");
+    fs::write(&leftover, b"made up").expect("leftover");
+    drop(Database::resume(&leftovers, &key(17)).expect("created"));
+    assert!(!leftover.exists(), "creating removes its leftovers");
+
+    let made = TempDir::new().expect("library");
+    let path = library(&made);
+    let (store, _) = Database::resume(&path, &key(17)).expect("opened");
+    assert_eq!(store.archive().expect("archive").routines.len(), 1);
+    drop(store);
+    let before = snapshot(made.path());
+    assert_eq!(
+        refusal(Database::resume(&path, &key(18))),
+        LibraryRefusal::ProbablyWrongKey
+    );
+    assert_eq!(snapshot(made.path()), before);
+}
+
+/// A library with no rook migrations: kafkade-store publishes a library only once it is migrated,
+/// so this was never a rook library that finished being created, and it is refused (spec 010, D2).
+#[test]
+fn a_library_with_no_rook_migrations_is_refused_unchanged() {
     for keep_key_check in [true, false] {
         let directory = TempDir::new().expect("fixture");
         let path = directory.path().join("rook.sqlite");
-        let app = kafkade_crypt::AppId::new("rook").expect("app id");
-        let provider = if cfg!(target_vendor = "apple") {
-            kafkade_store::Provider::CommonCrypto
-        } else {
-            kafkade_store::Provider::OpenSsl
-        };
-        drop(kafkade_store::create(&path, &key(17), &app, provider).expect("shared create"));
-        if !keep_key_check {
-            fs::remove_file(path.with_extension("sqlite.kchk")).expect("remove key check");
+        // Page 1 under the device key, and no schema, mark or step.
+        raw(&path).execute_batch("VACUUM;").expect("empty library");
+        if keep_key_check {
+            // A key check depends only on the key and the app, so another library's matches.
+            let other = TempDir::new().expect("other");
+            let made = library(&other);
+            fs::copy(
+                made.with_extension("sqlite.kchk"),
+                path.with_extension("sqlite.kchk"),
+            )
+            .expect("key check");
+            assert!(key_check_matches(&path, 17));
         }
-        let (mut store, notice) = Database::open(&path, &key(17)).expect("continues");
-        assert_eq!(notice.key_check_repaired, !keep_key_check);
-        routine(&mut store);
-        assert!(key_check_matches(&path, 17));
+        assert_refused_unchanged(&path, 17, LibraryRefusal::Unfinished);
     }
 }
 

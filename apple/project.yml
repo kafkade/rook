@@ -9,7 +9,7 @@ packages:
   # kafkade-core's shared Swift code, the same release as the Rust crates (specs/009-kafkade-core-v021).
   KafkadeKit:
     url: https://github.com/kafkade/kafkade-core
-    exactVersion: 0.2.2
+    exactVersion: 0.3.0
 settings:
   base:
     # Permanent identifier (ADR 0012). scripts/build-apple.sh sets ROOK_BUNDLE_ID;

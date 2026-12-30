@@ -352,6 +352,27 @@ actor RookRepository {
         return opened
     }
 
+    /// Finishes the first launch that left `reference`'s folder (spec 010, D1, data-model.md
+    /// "First-launch candidate"). Its saved key is reused; with none, a key is made only when none of
+    /// the library's files is there. Anything rook doesn't recognise is refused and kept.
+    private func resumeFirstLaunch(_ reference: StoreReference, files: RecoveryFiles) throws -> RookEngine {
+        let path = try files.database(reference)
+        let contents = try libraryFolderContents(databasePath: path.path)
+        guard contents.unexpected.isEmpty else {
+            throw StorageFailure.recovery("No library is selected, and rook found files it doesn’t recognise. Restore an encrypted backup; existing files were retained.")
+        }
+        let key: Data
+        if let saved = try DeviceKey.read(reference, service: service()) {
+            key = saved
+        } else if contents.libraryFiles.isEmpty {
+            key = try DeviceKey.generate()
+            try DeviceKey.save(key, for: reference, service: service())
+        } else {
+            throw StorageFailure.recovery("This encrypted database has no device key. Restore a passphrase-encrypted backup.")
+        }
+        return try library { try RookEngine.resume(path: path.path, key: key) }
+    }
+
     /// Turns a refusal from the shared library code into the message the person sees. A busy library
     /// is tried once more after a short wait; no refusal creates, deletes or replaces anything.
     private func library(_ body: () throws -> RookEngine) throws -> RookEngine {
@@ -378,15 +399,21 @@ actor RookRepository {
         if let selected = selector?.store {
             reference = selected
             opened = try openSelected(selected)
+        } else if operation == nil, allowInitialization, let candidate = try files.firstLaunchCandidate() {
+            // A first launch that stopped before its selector: finish it (spec 010, D1).
+            reference = candidate
+            opened = try resumeFirstLaunch(candidate, files: files)
+            try files.protectLibraries()
+            try files.write(StoreSelector(store: reference), to: files.selector)
         } else if operation == nil, !(try files.hasArtifacts()), allowInitialization {
-            // First launch: a library id and key from kafkade-core, the key saved first, then the
-            // library in its own folder, and only then the selector (spec 009, research R2). Stopping
-            // anywhere leaves nothing selected, so the next launch reports what it finds.
+            // First launch: a library id from kafkade-core and its folder, then its key, saved before
+            // the library is created, and only then the selector (spec 010, research R6). A stop
+            // anywhere leaves at most that one folder, which the next launch finishes.
             reference = try StoreReference.new()
-            let key = try DeviceKey.generate()
-            try DeviceKey.save(key, for: reference, service: service())
             let path = try files.database(reference)
             try files.directory(path.deletingLastPathComponent())
+            let key = try DeviceKey.generate()
+            try DeviceKey.save(key, for: reference, service: service())
             var created: RookEngine?
             #if DEBUG
             let fixture = testID == nil ? nil : ProcessInfo.processInfo.environment["ROOK_FIXTURE"]
