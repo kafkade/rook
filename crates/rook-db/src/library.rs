@@ -3,9 +3,15 @@
 //! reports. Creating, safe opening, the key check and migrations are kafkade-core's; rook adds no
 //! option or compatibility path of its own (FR-015).
 
+use std::path::Path;
+
 use kafkade_crypt::{AppId, DatabaseKey, LibraryId};
-use kafkade_store::{Migration, MigrationSet, OpenError, Provider, StoreError};
+use kafkade_store::{
+    CreateError, LibraryPaths, Migration, MigrationSet, OpenError, Provider, Standing, StoreError,
+};
 use zeroize::Zeroizing;
+
+use crate::DataError;
 
 /// The id that binds rook's key check to rook. Never changes once released.
 pub(crate) const APP_ID: &str = "rook";
@@ -110,6 +116,12 @@ pub enum LibraryRefusal {
     NewerBuild,
     /// Marked by another migration set: not a rook library.
     NotRook,
+    /// Has no rook migrations at all. kafkade-store creates a library only once it is migrated, so
+    /// this was never a rook library that finished being created (spec 010, D2).
+    Unfinished,
+    /// Creating put the library at its path but didn't return it. The library stays, and a later
+    /// launch opens it (spec 010, research R3).
+    CreatedNotOpened,
     /// Anything else, such as a file error.
     Failed,
 }
@@ -132,6 +144,8 @@ impl LibraryRefusal {
             Self::EarlierBuild => "The library was made by an earlier build.",
             Self::NewerBuild => "The library was made by a newer version.",
             Self::NotRook => "The file isn't a rook library.",
+            Self::Unfinished => "The library was never finished.",
+            Self::CreatedNotOpened => "The library was created but didn't open.",
             Self::Failed => "The library couldn't be created or opened.",
         }
     }
@@ -152,6 +166,85 @@ impl From<OpenError> for LibraryRefusal {
             OpenError::AlreadyExists => Self::AlreadyExists,
             _ => Self::Failed,
         }
+    }
+}
+
+impl From<CreateError> for LibraryRefusal {
+    fn from(error: CreateError) -> Self {
+        match error {
+            CreateError::NotCreated(error) => error.into(),
+            CreateError::Migration(error) => error.into(),
+            CreateError::PublishedWithoutKeyCheck(_) | CreateError::Published(_) => {
+                Self::CreatedNotOpened
+            }
+            _ => Self::Failed,
+        }
+    }
+}
+
+/// The names in a library's folder, sorted by kafkade-store's own names (spec 010, research R7).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LibraryFolderContents {
+    /// The database, its journal, its log, the log's index and the key check.
+    pub library_files: Vec<String>,
+    /// Exactly the temporary names kafkade-store makes while creating or writing a key check.
+    pub leftovers: Vec<String>,
+    /// Every other name, including names that only look like a leftover.
+    pub unexpected: Vec<String>,
+}
+
+/// Lists the folder of the library at `database` and sorts each name. Opens no file and changes
+/// nothing; a missing folder has nothing in it.
+pub fn library_folder_contents(database: &Path) -> Result<LibraryFolderContents, DataError> {
+    let unreadable = || DataError::State("The library's folder couldn't be read.".to_owned());
+    let paths = LibraryPaths::new(database).ok_or_else(unreadable)?;
+    let library_files = [
+        paths.database(),
+        paths.journal(),
+        paths.log(),
+        paths.log_index(),
+        paths.key_check(),
+    ]
+    .map(Path::file_name);
+    let mut contents = LibraryFolderContents::default();
+    let entries = match std::fs::read_dir(paths.folder()) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(contents),
+        Err(_) => return Err(unreadable()),
+    };
+    for entry in entries {
+        let name = entry.map_err(|_| unreadable())?.file_name();
+        let shown = name.to_string_lossy().into_owned();
+        if library_files.contains(&Some(name.as_os_str())) {
+            contents.library_files.push(shown);
+        } else if paths.leftover(&name).is_some() {
+            contents.leftovers.push(shown);
+        } else {
+            contents.unexpected.push(shown);
+        }
+    }
+    for list in [
+        &mut contents.library_files,
+        &mut contents.leftovers,
+        &mut contents.unexpected,
+    ] {
+        list.sort();
+    }
+    Ok(contents)
+}
+
+/// Whether rook opens a readable library, from where it stands against rook's migrations
+/// (spec 010, research R4). A refusal here comes before anything is touched.
+pub(crate) fn accept(standing: Standing) -> Result<(), LibraryRefusal> {
+    match standing {
+        Standing::PartWay { .. } | Standing::Complete { .. } => Ok(()),
+        Standing::NotStarted => Err(LibraryRefusal::Unfinished),
+        Standing::Newer { .. } => Err(LibraryRefusal::NewerBuild),
+        Standing::AnotherSet => Err(LibraryRefusal::NotRook),
+        Standing::UnmarkedNotEmpty | Standing::UnmarkedNumbered { .. } => {
+            Err(LibraryRefusal::EarlierBuild)
+        }
+        _ => Err(LibraryRefusal::Failed),
     }
 }
 
@@ -219,6 +312,8 @@ mod tests {
             EarlierBuild,
             NewerBuild,
             NotRook,
+            Unfinished,
+            CreatedNotOpened,
             Failed,
         ];
         for refusal in all {
@@ -242,5 +337,77 @@ mod tests {
         let (first, second) = (new_library_id().expect("id"), new_library_id().expect("id"));
         assert_ne!(first, second);
         assert_eq!(device_key(&[7; 33]).err(), Some(LibraryRefusal::InvalidKey));
+    }
+
+    #[test]
+    fn creation_failures_say_whether_the_library_is_there() {
+        use kafkade_store::CreateError::*;
+        let cases = [
+            (
+                NotCreated(OpenError::AlreadyExists),
+                LibraryRefusal::AlreadyExists,
+            ),
+            (NotCreated(OpenError::Busy), LibraryRefusal::Busy),
+            (
+                Migration(StoreError::InvalidSet { reason: "made up" }),
+                LibraryRefusal::Failed,
+            ),
+            (
+                PublishedWithoutKeyCheck(OpenError::Busy),
+                LibraryRefusal::CreatedNotOpened,
+            ),
+            (Published(OpenError::Busy), LibraryRefusal::CreatedNotOpened),
+        ];
+        for (error, refusal) in cases {
+            assert_eq!(LibraryRefusal::from(error), refusal);
+        }
+    }
+
+    #[test]
+    fn folder_contents_use_kafkade_stores_exact_names() {
+        let directory = tempfile::TempDir::new().expect("folder");
+        let database = directory.path().join("rook.sqlite");
+        let hex = "0123456789abcdef";
+        let library = [
+            "rook.sqlite",
+            "rook.sqlite-journal",
+            "rook.sqlite-wal",
+            "rook.sqlite-shm",
+            "rook.sqlite.kchk",
+        ];
+        let leftovers = [
+            format!("rook.sqlite.creating-{hex}"),
+            format!("rook.sqlite.creating-{hex}-journal"),
+            format!("rook.sqlite.kchk.tmp-{hex}"),
+        ];
+        let unexpected = [
+            "rook.sqlite.creating-a1b2".to_owned(),
+            "rook.sqlite.creating-0123456789abcdeg".to_owned(),
+            "rook.sqlite.creating-0123456789abcde".to_owned(),
+            "notes.txt".to_owned(),
+        ];
+        let names = library
+            .iter()
+            .map(|name| (*name).to_owned())
+            .chain(leftovers.iter().cloned())
+            .chain(unexpected.iter().cloned());
+        for name in names {
+            std::fs::write(directory.path().join(name), b"made up").expect("file");
+        }
+        let contents = library_folder_contents(&database).expect("listed");
+        let sorted = |names: &[String]| {
+            let mut names = names.to_vec();
+            names.sort();
+            names
+        };
+        let library: Vec<String> = library.iter().map(|name| (*name).to_owned()).collect();
+        assert_eq!(contents.library_files, sorted(&library));
+        assert_eq!(contents.leftovers, sorted(&leftovers));
+        assert_eq!(contents.unexpected, sorted(&unexpected));
+        let missing = directory.path().join("missing").join("rook.sqlite");
+        assert_eq!(
+            library_folder_contents(&missing).expect("a missing folder"),
+            LibraryFolderContents::default()
+        );
     }
 }

@@ -162,6 +162,8 @@ fn c2_no_key_in_error_text() {
         LibraryRefusal::EarlierBuild,
         LibraryRefusal::NewerBuild,
         LibraryRefusal::NotRook,
+        LibraryRefusal::Unfinished,
+        LibraryRefusal::CreatedNotOpened,
         LibraryRefusal::Failed,
     ];
     errors.extend(refusals.into_iter().map(DataError::Library));
@@ -177,7 +179,8 @@ fn c2_no_key_in_error_text() {
     );
 }
 
-/// C3 and C4: rook's first launch, interrupted, leaves no library or one that opens.
+/// C3 and C4: rook's first launch, interrupted, leaves no library or one that opens. kafkade-store
+/// links a library into place only once it is migrated, so "not found" holds until then (spec 010).
 #[test]
 fn c3_c4_an_interrupted_first_launch() {
     Interruption::new()
@@ -195,6 +198,38 @@ fn c3_c4_an_interrupted_first_launch() {
                 Err(_) => Err("no-library-after-create"),
                 Ok(_) if before => Err("a-library-before-create"),
                 Ok(_) => Ok(()),
+            }
+        })
+        .marker(MARKER)
+        .secret(&KEY)
+        .may_be_empty()
+        .expect_points(&["before the first launch", "created"])
+        .expect_ticks()
+        .run(&this_test!());
+}
+
+/// C3 and C4: after a first launch stopped anywhere, the next launch finishes it: it creates the
+/// library when none of its files is there and opens it otherwise, at rook's last step and empty
+/// (spec 010, D1).
+#[test]
+fn c3_c4_an_interrupted_first_launch_resumes() {
+    Interruption::new()
+        .operation(|dir| {
+            TICKS.store(true, Ordering::Relaxed);
+            interrupt::point("before the first launch");
+            let database = first_launch(dir, LIBRARY);
+            interrupt::point("created");
+            drop(database);
+        })
+        .check(|dir, _| {
+            let library = path(dir, LIBRARY);
+            // The app makes the library's folder before anything else, as a fresh first launch does.
+            fs::create_dir_all(library.parent().ok_or("no-folder")?).map_err(|_| "no-folder")?;
+            let (database, _) = Database::resume(&library, &key()).map_err(|_| "didnt-resume")?;
+            let archive = database.archive().map_err(|_| "cant-read")?;
+            match archive.workouts.is_empty() && archive.routines.is_empty() {
+                true => Ok(()),
+                false => Err("not-a-new-library"),
             }
         })
         .marker(MARKER)

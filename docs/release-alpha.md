@@ -68,6 +68,11 @@ key, folder protection and app-switcher cover use kafkade-core's shared Swift co
 and kafkade-core's four shared checks run on rook's storage code. File protection
 classes still need hardware evidence (#36).
 
+Built 2026-12-29 by [spec 010](../specs/010-kafkade-core-v030/spec.md): on
+kafkade-core `v0.3.0`, a new library appears only once rook's schema is in it,
+opening inspects the library before touching it, and a first launch that stopped
+before selecting its library is finished on the next launch instead of refused.
+
 | ID | Requirement | Acceptance criteria | Source |
 | --- | --- | --- | --- |
 | R-01 | Routines (J1) | Create and edit routines; the first run is empty with an optional example routine; routine edits never alter historical workouts. | `PRODUCT.md` |

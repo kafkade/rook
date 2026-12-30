@@ -31,6 +31,10 @@ extension LibraryRefusal {
             String(localized: "This library was made by a newer version of rook. Update rook to open it.")
         case .notRook:
             String(localized: "This file isn’t a rook library. It was left as it is. Restore an encrypted backup.")
+        case .unfinished:
+            String(localized: "This library was never finished, so rook didn’t open it. It was left as it is. Restore an encrypted backup.")
+        case .createdNotOpened:
+            String(localized: "rook set up your library but couldn’t open it. Nothing was lost. Try again.")
         case .alreadyExists, .failed:
             String(localized: "rook couldn’t set up your library. Nothing was changed. Try again, or restore an encrypted backup.")
         }

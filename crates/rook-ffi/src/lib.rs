@@ -64,6 +64,8 @@ pub enum LibraryRefusal {
     EarlierBuild,
     NewerBuild,
     NotRook,
+    Unfinished,
+    CreatedNotOpened,
     Failed,
 }
 
@@ -84,6 +86,8 @@ impl From<rook_db::LibraryRefusal> for LibraryRefusal {
             Db::EarlierBuild => Self::EarlierBuild,
             Db::NewerBuild => Self::NewerBuild,
             Db::NotRook => Self::NotRook,
+            Db::Unfinished => Self::Unfinished,
+            Db::CreatedNotOpened => Self::CreatedNotOpened,
             Db::InvalidKey | Db::Failed => Self::Failed,
         }
     }
@@ -101,6 +105,26 @@ pub fn new_device_key() -> Result<Vec<u8>, RookError> {
 #[uniffi::export]
 pub fn new_library_id() -> Result<Vec<u8>, RookError> {
     Ok(rook_db::new_library_id().map_err(DataError::from)?.to_vec())
+}
+
+/// The names in a library's folder, sorted by kafkade-store's own names (spec 010).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LibraryFolderContents {
+    pub library_files: Vec<String>,
+    pub leftovers: Vec<String>,
+    pub unexpected: Vec<String>,
+}
+
+/// Lists the folder of the library at `database_path` and sorts its names into the library's files,
+/// kafkade-store's leftovers and everything else. Opens no file and changes nothing.
+#[uniffi::export]
+pub fn library_folder_contents(database_path: String) -> Result<LibraryFolderContents, RookError> {
+    let contents = rook_db::library_folder_contents(Path::new(&database_path))?;
+    Ok(LibraryFolderContents {
+        library_files: contents.library_files,
+        leftovers: contents.leftovers,
+        unexpected: contents.unexpected,
+    })
 }
 
 /// The key bytes Swift passed, checked before any file is touched and copied into memory that is
@@ -1395,6 +1419,18 @@ impl RookEngine {
     pub fn open(path: String, key: Vec<u8>) -> Result<Arc<Self>, RookError> {
         let key = device_key(key)?;
         let (database, notice) = Database::open(Path::new(&path), &key)?;
+        Ok(Arc::new(Self {
+            database: Mutex::new(Some(database)),
+            journal_repaired: notice.journal_repaired,
+        }))
+    }
+
+    /// Finishes a first launch that stopped before its library was selected: creates the library
+    /// with the saved key only when none of its files is there, and opens it otherwise (spec 010).
+    #[uniffi::constructor]
+    pub fn resume(path: String, key: Vec<u8>) -> Result<Arc<Self>, RookError> {
+        let key = device_key(key)?;
+        let (database, notice) = Database::resume(Path::new(&path), &key)?;
         Ok(Arc::new(Self {
             database: Mutex::new(Some(database)),
             journal_repaired: notice.journal_repaired,
