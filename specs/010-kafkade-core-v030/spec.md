@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-29
 
-**Status**: Accepted 2026-12-29
+**Status**: Accepted 2026-12-29; implemented 2026-12-29 (#165); pilot report posted 2026-12-29
 
 **Input**: User description: "adopt the new version of kafkade-core". kafkade-core
 [`v0.3.0`](https://github.com/kafkade/kafkade-core/releases/tag/v0.3.0) (its spec 010) lets an app
@@ -248,7 +248,7 @@ rook passes the shared checks with that release's expectations.
 
 - **Release requirements**: N-02 (encrypted storage, no reset or blank replacement), N-05 (shared
   core boundary), N-07 (permanent identity, unchanged); R-04 (restore) must keep passing.
-- **Issue**: None yet; to be opened with the `spec` label (`v0.2.2` was #161).
+- **Issue**: #166 (`v0.2.2` was #161).
   kafkade/kafkade-core#26 (Phase 1 roadmap), kafkade/kafkade-core#25 (stop and check).
 - **Related ADRs**: [ADR 0017](../../docs/adr/0017-adopt-shared-kafkade-vault-format.md); specs 001,
   008 and 009.
