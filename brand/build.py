@@ -8,14 +8,18 @@ Run from the repository root (see brand/brand-guidelines.md, "Regenerating"):
 
 The shared tile, wordmark, lockups, app icons, banner, and preview come from the
 kafkade_brand package (kafkade/brand); this file holds only rook's mark, colours, and copy.
-Writes SVGs to brand/assets/ and brand/social/, brand/preview.html, and brand/fonts/.
+Writes SVGs to brand/assets/ and brand/social/, brand/preview.html, and brand/fonts/, and
+the Icon Composer document brand/assets/app-icon/rook.icon that scripts/app-icon.sh copies
+into the app.
 """
+import json
 import pathlib
 
 from kafkade_brand import App, C, TILE, build, circle_path
 
 C = {**C, "blue": "#205EA6", "blueLight": "#92BFDB",
-     "tint": "#90ADCB"}   # paper at TINT over blue, drawn opaque for the Icon Composer layer
+     "tint": "#90ADCB",       # paper at TINT over blue, drawn opaque for the Icon Composer layer
+     "tintDark": "#576D7A"}   # light blue at TINT over night, the same layer in dark
 
 # Start-repeat geometry on the 1024 grid (see brand-guidelines.md, "The mark").
 SW = 96          # the bar: the family stroke
@@ -121,3 +125,56 @@ build(App(
     rules=RULES,
     palette_lead="Taken from kafkade's Flexoki colours. Blue (Flexoki blue-600) belongs to rook, signal yellow to brega, deep teal to toku, deep olive to fond, navy (blue-800) to ldgr, and ember to kafkade; everything else stays neutral. Paper on blue reads at 6.4 : 1; ember on blue is only 1.0 : 1, which is why the dot is held inside a paper ring. The earlier ring's tint reads at 2.8 : 1 on blue and 3.2 : 1 on night. The dark glyph is blue-200, lighter than ldgr's, so the two stay apart in dark mode.",
 ))
+
+# --- Icon Composer document (#148) ----------------------------------------------
+# The layers above, with fills per appearance matching rook-appicon-{light,dark,tinted}.
+# The earlier ring is its own layer, drawn opaque at the tint (the glyph colour at TINT over
+# the tile) so Liquid Glass can't show the bar or the tile through it. The system adds the
+# highlights; group translucency stays off so the glyph keeps its contrast on the tile.
+# Tinted matches the tinted master: the glyph at 0.82 on black, the dot brightest.
+TINTED_INK, TINTED_DOT, TINTED_OPACITY = "#D6D4CC", "#F4F2EA", 0.82
+TINTED_EARLIER = "#" + "".join(f"{round(int(TINTED_INK[i:i + 2], 16) * TINT):02X}" for i in (1, 3, 5))
+LAYERS = pathlib.Path(__file__).parent / "assets/app-icon/layers"
+ICON = LAYERS.parent / "rook.icon"
+
+
+def solid(hex_colour):
+    r, g, b = (int(hex_colour[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    return {"solid": f"srgb:{r:.5f},{g:.5f},{b:.5f},1.00000"}
+
+
+def layer(name, dark, tinted):
+    return {
+        "name": name,
+        "image-name": f"{name}.svg",
+        "fill-specializations": [
+            {"appearance": "dark", "value": solid(dark)},
+            {"appearance": "tinted", "value": solid(tinted)},
+        ],
+        "opacity-specializations": [{"appearance": "tinted", "value": TINTED_OPACITY}],
+    }
+
+
+dot = layer("dot", C["emberDark"], TINTED_DOT)
+del dot["opacity-specializations"]   # the dot stays the brightest element when tinted
+(ICON / "Assets").mkdir(parents=True, exist_ok=True)
+for name in ("dot", "ring-latest", "bar", "ring-earlier"):
+    (ICON / "Assets" / f"{name}.svg").write_bytes((LAYERS / f"{name}.svg").read_bytes())
+(ICON / "icon.json").write_text(json.dumps({
+    "fill-specializations": [
+        {"value": solid(C["blue"])},
+        {"appearance": "dark", "value": solid(C["night2"])},
+    ],
+    "groups": [{
+        "name": "mark",
+        "layers": [   # topmost first
+            dot,
+            layer("ring-latest", C["blueLight"], TINTED_INK),
+            layer("bar", C["blueLight"], TINTED_INK),
+            layer("ring-earlier", C["tintDark"], TINTED_EARLIER),
+        ],
+        "shadow": {"kind": "neutral", "opacity": 0.5},
+        "translucency": {"enabled": False, "value": 0.5},
+    }],
+    "supported-platforms": {"squares": "shared"},
+}, indent=2) + "\n")

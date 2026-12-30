@@ -144,7 +144,7 @@ export PATH="$PWD/target/ci-tools/bin:$PATH"
 bash scripts/build-apple.sh simulator
 ```
 
-`check-apple.sh` copies the brand app icons, regenerates bindings/project, runs the host Swift
+`check-apple.sh` copies the brand app icon, regenerates bindings/project, runs the host Swift
 transport test, compiles the unsigned iPhone (Release) and macOS (`RookMac`) targets, and runs the entire native
 UI and app-hosted recovery suite. It fails if the Release iPhone binary contains
 the debug-only `ROOK_TEST`, `ROOK_FIXTURE`, or `ROOK_RESTORE_TEST` controls or
