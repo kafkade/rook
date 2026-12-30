@@ -99,8 +99,8 @@ open apple/Rook.xcodeproj
 ```
 
 Choose the **Rook** scheme and an iPhone simulator, then Run. No signing team
-is required for simulator use. The build script copies the app icons from
-`brand/assets/app-icon` and generates typed bindings, static Rust archives,
+is required for simulator use. The build script copies the app icon from
+`brand/assets/app-icon/rook.icon` and generates typed bindings, static Rust archives,
 and the Xcode project from `apple/project.yml`.
 Do not edit generated bindings or the generated Xcode project.
 

@@ -167,6 +167,9 @@
 - The rest controls are −15 and +15 seconds beside the countdown with Skip
   rest below, replacing +30 sec and Skip.
 
+- The app icon shows the new rook mark: the earlier attempt's open ring is a
+  50 % tint, so the latest attempt, with the ember dot, leads. It is an Icon
+  Composer icon with Liquid Glass on iOS 26, in light, dark, and tinted.
 - Buttons, links, progress, and completed sets use rook's brand blue instead
   of amber, matching the app icon in light and dark mode.
 - The iPhone app uses the rook brand: light, dark, and tinted app icons from

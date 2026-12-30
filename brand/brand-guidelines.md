@@ -102,6 +102,11 @@ iOS applies the mask:
   (`#90ADCB`); for the dark appearance, recolour it `#576D7A` and the other paper layers
   `#92BFDB`. Let the system add the Liquid Glass highlights; don't bake shadows or
   gradients into the layers.
+- `rook.icon`: the Icon Composer document the app ships, built from those layers with
+  the colours above. Dark uses the night tile, the dark tint and light blue, and the
+  bright ember dot; tinted draws the glyph `#D6D4CC` at 82 % with the earlier ring at
+  half that (`#6B6A66`) and the dot `#F4F2EA`, so the dot stays brightest. Group
+  translucency is off, so the glyph keeps its contrast on the tile.
 
 ## Clear space and minimum size
 
@@ -126,9 +131,18 @@ iOS applies the mask:
 
 ## Rollout
 
-In the app: the light, dark, and tinted app icons and the lowercase display name and
-copy are applied; `bash scripts/app-icon.sh` copies the icons into the asset catalog
-and `--check` verifies they match. The interaction tint is the brand blue (blue-600 in
+In the app: the Icon Composer app icon (light, dark, and tinted, with the earlier ring
+as its own layer) and the lowercase display name and copy are applied;
+`bash scripts/app-icon.sh` copies `rook.icon` to `apple/Rook/AppIcon.icon` and
+`--check` verifies they match. Preview an appearance without building:
+
+```sh
+"$(xcode-select -p)/../Applications/Icon Composer.app/Contents/Executables/ictool" \
+  apple/Rook/AppIcon.icon --export-image --output-file /tmp/icon.png \
+  --platform iOS --rendition Dark --width 1024 --height 1024 --scale 1
+```
+
+The interaction tint is the brand blue (blue-600 in
 light, blue-200 in dark; ADR 0014), and the README opens with the horizontal lockup,
 paper or night to match the reader's theme. Still to do elsewhere: the website in
 [kafkade/app-sites](https://github.com/kafkade/app-sites). Rules shared by every kafkade app live in
