@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-29
 
-**Status**: Draft
+**Status**: Accepted 2026-12-29
 
 **Input**: User description: "adopt the new version of kafkade-core". kafkade-core
 [`v0.3.0`](https://github.com/kafkade/kafkade-core/releases/tag/v0.3.0) (its spec 010) lets an app
@@ -312,7 +312,7 @@ first launch leaves an unselected folder that rook refuses today.
   know the library is its own new one, needs no new rook file, and fixes the stranded first launch.
   C leaves the "published, not selected" stop stranded for no safety gain, since that library
   opens only with this install's key.
-- **Status**: Open
+- **Status**: Decided 2026-12-29: B (the recommendation)
 
 ### D2: A library with no rook migrations
 
@@ -325,9 +325,10 @@ migrations can no longer come from a rook first launch. rook's open accepts one 
   - B: Keep migrating it on open, as today.
 - **Recommendation**: A. It matches the format's promise that a library at the path has reached its
   creation step, and no real data exists to carry over (guiding rule).
-- **Status**: Open
+- **Status**: Decided 2026-12-29: A (the recommendation)
 
 ## Approval
 
 | Date | Gate | Decision |
 | --- | --- | --- |
+| 2026-12-29 | Spec | Accepted by the maintainer with the recommendations (D1 B, D2 A): "accept spec with your recommendations" |
