@@ -46,9 +46,6 @@ extension View {
             .tint(RookColor.accent).foregroundStyle(RookColor.onAccent)
     }
 
-    /// Covers a sheet or full-screen cover while the scene isn't active, as the root is (spec 009, FR-006).
-    func rookPrivacyCover() -> some View { coverWhenInactive { RookCoverView() } }
-
     func rookIssueHost(active: Bool = true) -> some View {
         modifier(RookIssueHost(active: active))
     }
@@ -68,7 +65,8 @@ private struct RookIssueLayer: ViewModifier {
     }
 }
 
-/// What the app switcher shows instead of rook's content, drawn by kafkade-core's `coverWhenInactive`.
+/// What the app switcher shows instead of rook's content, drawn by kafkade-core's
+/// `coverScenesWhenInactive` above the whole scene, sheets and alerts included (spec 013, FR-007).
 struct RookCoverView: View {
     var body: some View {
         ZStack {

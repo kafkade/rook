@@ -41,7 +41,9 @@ items through `list`, and the Release scan clean.
 ## 4. By hand, on the simulator
 
 1. Open each sheet (workout, restore, routine editor, save routine, exercise picker, notes, plates,
-   import), swipe up to the app switcher: only the cover shows (SC-005).
+   import), and also an alert and a confirmation dialog, then swipe up to the app switcher: only the
+   cover shows (SC-005). With the share sheet or the file picker up, rook's content behind them is
+   covered; those two are drawn by the system.
 2. Launch to the start screen and compare with spec 010's timing on the same simulator (SC-007).
 
 ## 5. Pilot report

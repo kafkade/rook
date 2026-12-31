@@ -38,8 +38,8 @@ and `scripts/check-apple.sh`
 
 **Performance Goals**: Launch within 10% of spec 010's timing (SC-007); a lease take is one file lock
 
-**Constraints**: Never create, reset or blank a library; refusals change no file (rollback aside,
-L29); one lease per path per process; messages without paths, keys, ids or content
+**Constraints**: Never create, reset or blank a library; refusals change no file (rollback and
+kafkade-store's lease file aside, L29, L35, L36); one lease per path per process; messages without paths, keys, ids or content
 
 **Scale/Scope**: One library per phone, plus a candidate during a restore
 
@@ -55,7 +55,7 @@ L29); one lease per path per process; messages without paths, keys, ids or conte
 | Implementation and Quality | Typed refusals; no schema or archive change; every existing recovery test kept | Pass |
 | Git Policy | Agents stage and propose commits | Pass |
 | CI and Release Policies | Bindings checked from Rust and Swift; shared checks in CI; any new app-hosted test registered in `REQUIRED_NATIVE_TESTS`; `Unreleased` entry, no release | Pass |
-| Shared code (spec 008's guiding rule) | rook uses kafkade-core's lease, folder sort, categories, Keychain calls, cover and child helper and removes its own; one departure, removing an obsolete library's lease file, is proposed for approval and reported (R3) | Needs approval (G1) |
+| Shared code (spec 008's guiding rule) | rook uses kafkade-core's lease, folder sort, categories, Keychain calls, cover and child helper and removes its own; one departure, removing an obsolete library's lease file, was approved with the plan and is reported (R3) | Pass (approved 2026-12-31) |
 
 Re-checked after Phase 1 design: unchanged.
 
@@ -126,25 +126,25 @@ SECURITY.md, docs/dependencies.md, CHANGELOG.md
 
 | Criterion | Command or procedure | Result | Evidence |
 | --- | --- | --- | --- |
-| FR-001 | `cargo tree -i kafkade-store`, `cargo tree -e dev -i kafkade-testkit`; committed `Package.resolved`; `cargo deny check` | Pending | |
-| FR-002 | Every existing storage, recovery, restore and UI test unchanged in meaning | Pending | |
-| FR-003 | `cargo test -p rook-db shared_checks`; C2 over new messages | Pending | |
-| FR-004 | App-hosted test: `verifyProtection(.unreadable(…))` refuses; launch with an unreadable report opens nothing | Pending | |
-| FR-005 | `workout_store` tests: hot rollback journal at five standings; refused libraries differ only by the rollback | Pending | |
-| FR-006 | Two-process tests through `kafkade_testkit::child`; busy past the wait; killed holder; lease file never removed for a selected library | Pending | |
-| FR-007 | Review: one `coverScenesWhenInactive`, no per-screen cover; quickstart 4.1 | Pending | |
-| FR-008 | Review: no own folder sort, Keychain query or `Command` spawning; tests pass on the shared replacements | Pending | |
-| FR-009 | Unit tests mapping busy and each `SqliteFailure` category; `testEveryLibraryRefusalHasAMessageWithoutAPath` with `.outOfSpace` | Pending | |
-| FR-010 | `ScriptedKeychain` and any other conformer compile with `exists` and `list` | Pending | |
-| FR-011 | Pilot report comment on kafkade/kafkade-core#25 | Pending | |
-| FR-012 | Review of `SECURITY.md`, `docs/dependencies.md`, `CHANGELOG.md`; `bash scripts/check-repository.sh` | Pending | |
-| SC-001 | `bash scripts/check-rust.sh`; `SIMULATOR_UDID=<id> bash scripts/check-apple.sh`; the PR's CI run | Pending | |
-| SC-002 | FR-004's tests | Pending | |
-| SC-003 | FR-005's tests | Pending | |
-| SC-004 | FR-006's tests | Pending | |
-| SC-005 | Quickstart 4.1 (manual: the app switcher can't be captured by XCUITest) | Pending | |
-| SC-006 | Review; `check-apple.sh` Release scan | Pending | |
-| SC-007 | Same-simulator timing of `testEmptyFirstRunHasNoFabricatedHistory` and `testExampleWorkoutPersistsAndFinishesIntoHistory` against spec 010 | Pending | |
+| FR-001 | `cargo tree -i kafkade-store`, `cargo tree -e dev -i kafkade-testkit`; committed `Package.resolved`; `cargo deny check` | Pass | `cargo tree -i kafkade-store` and `-e dev -i kafkade-testkit`: 0.4.0; `Package.resolved`: 0.4.0 at cc5f892; `cargo deny check` ok |
+| FR-002 | Every existing storage, recovery, restore and UI test unchanged in meaning | Pass | `bash scripts/check-rust.sh`; `check-apple.sh`: 81 native tests; changed expectations listed in Revisions |
+| FR-003 | `cargo test -p rook-db shared_checks`; C2 over new messages | Pass | Shared checks C1–C4 in `cargo test -p rook-db`; C2 covers `OutOfSpace` |
+| FR-004 | App-hosted test: `verifyProtection(.unreadable(…))` refuses; review that every launch, restore and selection path verifies protection before opening anything (no test hook in the app) | Pass | `testAnUnreadableProtectionReportIsRefused`; review: all five `protectLibraries` calls in `Storage.swift` go through `verifyProtection`: one when storage is first located, before anything opens; four right after a library opens or is made, before its snapshot is read or the selector is written, so a refusal shows nothing and selects nothing |
+| FR-005 | `workout_store` tests: hot rollback journal at five standings; refused libraries differ only by the rollback | Pass | `libraries_rook_accepts_open_after_a_rollback`, `libraries_rook_refuses_after_a_rollback_keep_their_last_commit` |
+| FR-006 | Two-process tests through `kafkade_testkit::child`; busy past the wait; killed holder; lease file never removed for a selected library | Pass | `a_library_another_process_holds_is_busy_after_the_wait`, `open_libraries_share_the_lease_and_a_killed_holder_frees_it`, `a_lease_on_a_missing_folder_is_not_found_and_creates_nothing`, rook-ffi lease test, `testCleanupRemovesFilesSharedCreateLeftInACandidate`, `testEveryRestoreMakesANewLibraryWithANewKey` |
+| FR-007 | Review: one `coverScenesWhenInactive`, no per-screen cover; quickstart 4.1 | Pass (automated); manual pending | One `coverScenesWhenInactive` in `RookApp.swift`, no other cover in `apple/Rook`; `testTheAppSwitcherShowsRooksCover` passed; quickstart 4.1 by hand is the maintainer's |
+| FR-008 | Review: no own folder sort, Keychain query or `Command` spawning; tests pass on the shared replacements | Pass | Review: no own folder sort, Keychain query or `Command` spawning left |
+| FR-009 | Unit tests mapping busy and each `SqliteFailure` category; `testEveryLibraryRefusalHasAMessageWithoutAPath` with `.outOfSpace` | Pass | `busy_and_failure_categories_map_to_refusals`; `testEveryLibraryRefusalHasAMessageWithoutAPath` with `.outOfSpace` |
+| FR-010 | `ScriptedKeychain` and any other conformer compile with `exists` and `list` | Pass | `ScriptedKeychain` provides `exists` and `list`; app and tests build |
+| FR-011 | Pilot report comment on kafkade/kafkade-core#25 | Pending | Draft in [pilot-report.md](pilot-report.md); the maintainer posts it |
+| FR-012 | Review of `SECURITY.md`, `docs/dependencies.md`, `CHANGELOG.md`; `bash scripts/check-repository.sh` | Pass | `SECURITY.md`, `docs/dependencies.md`, `CHANGELOG.md` updated; `bash scripts/check-repository.sh` passed |
+| SC-001 | `bash scripts/check-rust.sh`; `SIMULATOR_UDID=<id> bash scripts/check-apple.sh`; the PR's CI run | Pass (local) | `bash scripts/check-rust.sh`; `SIMULATOR_UDID=5CC1ECE4-93D4-4E75-8DAE-BD7DB9A81EC9 bash scripts/check-apple.sh`: 81 native tests without skips; the PR's CI run pending |
+| SC-002 | FR-004's tests | Pass | FR-004's test and review |
+| SC-003 | FR-005's tests | Pass | FR-005's tests |
+| SC-004 | FR-006's tests | Pass | FR-006's two-process tests |
+| SC-005 | Quickstart 4.1 (manual: the app switcher can't be captured by XCUITest) | Pending | Quickstart 4.1 by hand (maintainer); the presented-workout case passes in `testTheAppSwitcherShowsRooksCover` |
+| SC-006 | Review; `check-apple.sh` Release scan | Pass | Review; `check-apple.sh` Release scan passed |
+| SC-007 | Same-simulator timing of `testEmptyFirstRunHasNoFabricatedHistory` and `testExampleWorkoutPersistsAndFinishesIntoHistory` against spec 010 | Pass | Same simulator (5CC1ECE4): 6.996 s (spec 010: 7.00 s), 12.86 s (12.56 s, +2.4%) |
 
 ### Maintainer gates
 
@@ -153,7 +153,43 @@ SECURITY.md, docs/dependencies.md, CHANGELOG.md
 
 ## Revisions
 
+- 2026-12-31, after `/speckit-analyze` (approved by the maintainer): the spec now matches R3 (rook
+  removes an obsolete library's lease file) and allows the lease file where it says "changes
+  nothing"; new task T017 makes the refusal tests' folder comparisons ignore the lease file; T016
+  audits opening one library twice in a process; T011 names how its libraries are built; a lease file
+  that can't be made for lack of space or permission maps to `OutOfSpace` or `CantWrite`; the pilot
+  report is posted by the maintainer.
+- 2026-12-31, after a second `/speckit-analyze` (approved by the maintainer): FR-004's launch check is
+  the function test plus a review of every call site, with no test hook in the app; T004 also updates
+  the recovery tests' `FileProtector.inspect` helpers; T026 no longer runs parallel to T025, which
+  edits the same file; T018 cites `LibraryLease`'s wait; FR-002 and SC-001 allow the lease's file.
+- 2026-12-31, implementation notes (no design change):
+  - One process holds a library once, so every second open of the same path was audited (T016).
+    Two `workout_store` tests now close before reopening. The recovery tests' `assertMatches`
+    checks a restored library through the repository that has it open, by a Debug-only
+    `RookRepository.testMatches`, instead of opening it a second time; three tests that open a
+    second repository, standing in for a relaunch, close the first one before. The app itself never
+    opened a library twice.
+  - Opening takes the lease exclusively, so a second process can't open a library another has open;
+    a shared holder can join. The L33 test uses a plain shared holder for the second process.
+  - A killed writer leaves a hot journal only when its uncommitted change spills to the database, so
+    T011's child adds an uncommitted table to its header change. SQLCipher encrypts each page it
+    writes afresh, so a refused library is compared with its last commit by header, schema and row
+    counts, and every other file byte for byte (SC-003).
+  - rook's busy helper went entirely: busy arrives as `StoreError::Busy` from the migration runner
+    or the lease, and the existing test that holds a write lock outside the lease still sees `Busy`.
+    `OpenError::Database` maps by category as `StoreError` does.
+  - `LibraryLease` also has `release()`, so removal releases the lease at a known point; the
+    contract lists it.
+  - FR-007 changes one UI test's expectation: `testTheAppSwitcherShowsRooksCover` now finds one
+    cover above the presented workout instead of two (SC-001 exception, as for FR-004, FR-005,
+    FR-009).
+  - rusqlite without default features drops foldhash, so the `Zlib` licence allowance in
+    `deny.toml` and its row in `docs/dependencies.md` went.
+
 ## Approval
 
 | Date | Gate | Decision |
 | --- | --- | --- |
+| 2026-12-31 | Plan (G1) | Maintainer approved the plan, including research R3. Implementation not yet authorized. |
+| 2026-12-31 | Implementation (G2) | Maintainer authorized implementation with `/speckit-implement`. |

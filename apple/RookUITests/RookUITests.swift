@@ -107,12 +107,13 @@ final class RookUITests: XCTestCase {
         let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.001))
         top.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.7)))
         let cover = app.staticTexts["Your data is yours."]
-        // Hiding the content behind the cover is kafkade-core's `coverWhenInactive` (its CoverTests);
-        // here, rook's cover must show over the open workout. XCUITest still lists a hidden List's rows.
+        // Hiding the content behind the cover is kafkade-core's `coverScenesWhenInactive` (its
+        // CoverWindowTests); here, rook's cover must show over the open workout. XCUITest still lists a
+        // hidden List's rows.
         XCTAssertTrue(cover.appears(within: 5), "the cover is shown")
         XCTAssertEqual(
-            app.staticTexts.matching(NSPredicate(format: "label == %@", "Your data is yours.")).count, 2,
-            "the root and the presented workout are each covered"
+            app.staticTexts.matching(NSPredicate(format: "label == %@", "Your data is yours.")).count, 1,
+            "one cover above the whole scene, the presented workout included (spec 013, FR-007)"
         )
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.999))

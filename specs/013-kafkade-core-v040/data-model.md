@@ -29,6 +29,8 @@ Gains `OutOfSpace`: opening, creating or migrating failed because the device is 
 | --- | --- |
 | `OpenError::Busy`, `StoreError::Busy`, `LeaseError::Busy` | `Busy` |
 | `LeaseError::File(NotFound)` | `NotFound` |
+| `LeaseError::File(ReadOnlyFilesystem or PermissionDenied)` | `CantWrite` |
+| `LeaseError::File(StorageFull)` | `OutOfSpace` |
 | `LeaseError::File(_)` other | `Failed` |
 | `SqliteFailure` category `ReadOnly` | `CantWrite` |
 | category `OutOfSpace` | `OutOfSpace` (new) |

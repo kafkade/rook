@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use age::secrecy::SecretString;
-use kafkade_store::{KeyCheckState, Repair};
+use kafkade_store::{KeyCheckState, Lease, Repair};
 use rook_core::export::{CsvUnit, ExportError, ZoneSpan, strong_csv};
 use rook_core::import::{
     ImportBatchSummary, ImportChoices, ImportError, ImportPreview, ImportSummary, batch_summaries,
@@ -29,8 +29,8 @@ use zeroize::Zeroizing;
 
 pub use kafkade_crypt::DatabaseKey;
 pub use library::{
-    LibraryFolderContents, LibraryRefusal, OpenNotice, device_key, library_folder_contents,
-    new_device_key, new_library_id,
+    LibraryFolderContents, LibraryLease, LibraryRefusal, OpenNotice, device_key,
+    library_folder_contents, new_device_key, new_library_id,
 };
 
 pub const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
@@ -113,9 +113,11 @@ impl From<LibraryRefusal> for DataError {
     }
 }
 
+/// An open library. It holds the library's lease shared while open, released after the
+/// connection closes (spec 013, research R2).
 pub struct Database {
-    // Boxed: kafkade-store turns on rusqlite's statement cache, which makes `Connection` large.
-    connection: Box<Connection>,
+    connection: Connection,
+    lease: Lease,
 }
 
 impl Database {
@@ -123,6 +125,49 @@ impl Database {
     /// under a temporary name before it appears (spec 010). Refuses, changing nothing, if any
     /// library file is already there.
     pub fn create(path: &Path, key: &DatabaseKey) -> Result<Self, DataError> {
+        let exclusive = library::exclusive_lease(path)?;
+        let connection = Self::create_held(path, key)?;
+        Self::share(connection, exclusive, path)
+    }
+
+    /// Opens an existing library through kafkade-store's safe opening. Opening never creates: every
+    /// refusal leaves the files as they were. It inspects first, so a readable library rook won't
+    /// accept is refused before anything is touched (spec 010). A journal is repaired only when the
+    /// key check matches the key (spec 008, D2), and a missing or mismatched key check is replaced
+    /// only after rook's migration set accepts the library.
+    pub fn open(path: &Path, key: &DatabaseKey) -> Result<(Self, OpenNotice), DataError> {
+        let exclusive = library::exclusive_lease(path)?;
+        let (connection, notice) = Self::open_held(path, key)?;
+        Ok((Self::share(connection, exclusive, path)?, notice))
+    }
+
+    /// Finishes a first launch that stopped before its library was selected (spec 010, D1): creates
+    /// the library, reusing the key saved for it, only when none of its files is there, and opens it
+    /// otherwise. A creation's leftovers don't count; creating removes them.
+    pub fn resume(path: &Path, key: &DatabaseKey) -> Result<(Self, OpenNotice), DataError> {
+        let exclusive = library::exclusive_lease(path)?;
+        let app = library::app_id()?;
+        let inspection = kafkade_store::inspect(path, key, &app, library::PROVIDER)
+            .map_err(LibraryRefusal::from)?;
+        let (connection, notice) = if inspection.present.any_library_file() {
+            Self::open_held(path, key)?
+        } else {
+            (Self::create_held(path, key)?, OpenNotice::default())
+        };
+        Ok((Self::share(connection, exclusive, path)?, notice))
+    }
+
+    /// Trades the exclusive lease the decision was made under for the shared lease an open library
+    /// holds. The lease has no downgrade, so another process could take it in between; rook is one
+    /// process (research R2).
+    fn share(connection: Connection, exclusive: Lease, path: &Path) -> Result<Self, DataError> {
+        drop(exclusive);
+        let lease = library::shared_lease(path)?;
+        Ok(Self { connection, lease })
+    }
+
+    /// `create`, under the exclusive lease the caller holds.
+    fn create_held(path: &Path, key: &DatabaseKey) -> Result<Connection, DataError> {
         let app = library::app_id()?;
         let mut library = kafkade_store::create(
             path,
@@ -134,17 +179,11 @@ impl Database {
         )
         .map_err(LibraryRefusal::from)?;
         Self::prepare(&mut library)?;
-        Ok(Self {
-            connection: Box::new(library.into_connection()),
-        })
+        Ok(library.into_connection())
     }
 
-    /// Opens an existing library through kafkade-store's safe opening. Opening never creates: every
-    /// refusal leaves the files as they were. It inspects first, so a readable library rook won't
-    /// accept is refused before anything is touched (spec 010). A journal is repaired only when the
-    /// key check matches the key (spec 008, D2), and a missing or mismatched key check is replaced
-    /// only after rook's migration set accepts the library.
-    pub fn open(path: &Path, key: &DatabaseKey) -> Result<(Self, OpenNotice), DataError> {
+    /// `open`, under the exclusive lease the caller holds.
+    fn open_held(path: &Path, key: &DatabaseKey) -> Result<(Connection, OpenNotice), DataError> {
         let app = library::app_id()?;
         let inspection = kafkade_store::inspect(path, key, &app, library::PROVIDER)
             .map_err(LibraryRefusal::from)?;
@@ -162,25 +201,19 @@ impl Database {
             Repair::AllowIfKeyCheckMatches,
         )
         .map_err(LibraryRefusal::from)?;
+        // Classified again from the header opening read after any rollback, before anything else is
+        // written: inspecting can't read a header behind a hot journal (vault format L29, L30).
+        // kafkade-store creates a library only once it is migrated, so one with no rook migrations
+        // was never finished (spec 010, D2).
+        let standing = opened
+            .header
+            .standing(&library::MIGRATIONS)
+            .map_err(LibraryRefusal::from)?;
+        library::accept(standing)?;
         let mut notice = OpenNotice {
             journal_repaired: opened.repaired,
             key_check_repaired: false,
         };
-        // Waits briefly for another connection, as rook's own settings do (`prepare`).
-        opened
-            .library
-            .busy_timeout(Duration::from_secs(3))
-            .map_err(|_| LibraryRefusal::Failed)?;
-        // Checked again before anything else is written, for a library whose journal the shared code
-        // repaired above: inspecting can't read its header until then. kafkade-store creates a
-        // library only once it is migrated, so one with no rook migrations was never finished
-        // (spec 010, D2).
-        let progress = library::MIGRATIONS
-            .progress(&opened.library)
-            .map_err(LibraryRefusal::from)?;
-        if progress == kafkade_store::Progress::Empty {
-            return Err(LibraryRefusal::Unfinished.into());
-        }
         let repair_key_check = opened.key_check == KeyCheckState::NeedsRepair;
         let mut library = opened.library;
         Self::prepare(&mut library)?;
@@ -189,24 +222,7 @@ impl Database {
         if repair_key_check {
             notice.key_check_repaired = library.repair_key_check(key, &app).is_ok();
         }
-        let database = Self {
-            connection: Box::new(library.into_connection()),
-        };
-        Ok((database, notice))
-    }
-
-    /// Finishes a first launch that stopped before its library was selected (spec 010, D1): creates
-    /// the library, reusing the key saved for it, only when none of its files is there, and opens it
-    /// otherwise. A creation's leftovers don't count; creating removes them.
-    pub fn resume(path: &Path, key: &DatabaseKey) -> Result<(Self, OpenNotice), DataError> {
-        let app = library::app_id()?;
-        let inspection = kafkade_store::inspect(path, key, &app, library::PROVIDER)
-            .map_err(LibraryRefusal::from)?;
-        if inspection.present.any_library_file() {
-            Self::open(path, key)
-        } else {
-            Ok((Self::create(path, key)?, OpenNotice::default()))
-        }
+        Ok((library.into_connection(), notice))
     }
 
     /// rook's connection settings, then its migrations, before any temporary table exists.
@@ -222,31 +238,17 @@ impl Database {
                 }),
             )?;
         }
-        let busy = |error: rusqlite::Error| {
-            if library::busy(&error) {
-                DataError::Library(LibraryRefusal::Busy)
-            } else {
-                DataError::Sql(error)
-            }
-        };
-        connection
-            .busy_timeout(Duration::from_secs(3))
-            .map_err(busy)?;
+        connection.busy_timeout(Duration::from_secs(3))?;
         // Temporary storage is kafkade-store's: it keeps it in memory, and apps must not change it.
-        connection
-            .execute_batch(
-                "PRAGMA foreign_keys = ON;
-                 PRAGMA journal_mode = DELETE;
-                 PRAGMA synchronous = FULL;",
-            )
-            .map_err(busy)?;
+        connection.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             PRAGMA journal_mode = DELETE;
+             PRAGMA synchronous = FULL;",
+        )?;
         library::MIGRATIONS
             .migrate(connection)
             .map_err(LibraryRefusal::from)?;
-        read_receipt(connection).map_err(|error| match error {
-            DataError::Sql(error) => busy(error),
-            other => other,
-        })?;
+        read_receipt(connection)?;
         Ok(())
     }
 
@@ -254,11 +256,12 @@ impl Database {
         read_receipt(&self.connection)
     }
 
+    /// Closes the connection, then releases the lease.
     pub fn close(self) -> Result<(), (Self, DataError)> {
-        self.connection.close().map_err(|(connection, error)| {
-            let connection = Box::new(connection);
-            (Self { connection }, DataError::Sql(error))
-        })
+        let Self { connection, lease } = self;
+        connection
+            .close()
+            .map_err(|(connection, error)| (Self { connection, lease }, DataError::Sql(error)))
     }
 
     pub fn archive(&self) -> Result<Archive, DataError> {
@@ -1266,9 +1269,15 @@ impl Database {
         receipt: Option<&str>,
     ) -> Result<Self, DataError> {
         let archive = decrypt_backup(&ciphertext, passphrase)?;
-        let mut database = Self::create(path, key)?;
+        let exclusive = library::exclusive_lease(path)?;
+        let connection = Self::create_held(path, key)?;
+        let mut database = Self {
+            connection,
+            lease: exclusive,
+        };
         database.replace_archive(&archive, receipt)?;
-        Ok(database)
+        let Self { connection, lease } = database;
+        Self::share(connection, lease, path)
     }
 
     fn replace_archive(
@@ -2109,9 +2118,8 @@ mod export_tests {
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+    use kafkade_testkit::child::{self, Child};
     use rook_core::{ExerciseInput, new_id};
-    use std::process::{Command, Stdio};
-    use std::time::Instant;
     use tempfile::TempDir;
 
     const KEY: [u8; 32] = [71; 32];
@@ -3204,11 +3212,11 @@ mod recovery_tests {
 
     #[test]
     fn transaction_worker() {
-        let Ok(root) = std::env::var("ROOK_DB_TEST_ROOT") else {
+        let Some((boundary, root)) = child::role() else {
             return;
         };
-        let root = Path::new(&root);
-        let committed = std::env::var("ROOK_DB_TEST_COMMITTED").expect("boundary") == "true";
+        let root = root.as_path();
+        let committed = boundary == "committed";
         let archive = decrypt_backup(
             &std::fs::read(root.join("backup.age")).expect("backup"),
             PHRASE.into(),
@@ -3218,10 +3226,9 @@ mod recovery_tests {
         database
             .replace_archive_observed(&archive, Some(RECEIPT), |after_commit| {
                 if after_commit == committed {
-                    std::fs::write(root.join("boundary"), b"ready").expect("boundary");
-                    loop {
-                        std::thread::sleep(Duration::from_secs(1));
-                    }
+                    // Held at the boundary until the parent kills this process.
+                    child::ready();
+                    child::wait_until_done();
                 }
             })
             .expect("restore");
@@ -3241,28 +3248,13 @@ mod recovery_tests {
             let destination = fixture(&directory.path().join("target.sqlite"), "Synthetic A");
             let original = destination.archive().expect("archive");
             destination.close().map_err(|(_, e)| e).expect("close");
-            let mut child = Command::new(std::env::current_exe().expect("test executable"))
-                .args([
-                    "--exact",
-                    "recovery_tests::transaction_worker",
-                    "--nocapture",
-                ])
-                .env("ROOK_DB_TEST_ROOT", directory.path())
-                .env("ROOK_DB_TEST_COMMITTED", committed.to_string())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("worker");
-            let deadline = Instant::now() + Duration::from_secs(20);
-            while !directory.path().join("boundary").exists() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            child.kill().expect("terminate specific worker");
-            child.wait().expect("reap");
-            assert!(
-                directory.path().join("boundary").exists(),
-                "worker did not reach boundary"
-            );
+            // Starting waits until the worker holds its boundary.
+            Child::start(
+                "recovery_tests::transaction_worker",
+                if committed { "committed" } else { "open" },
+                directory.path(),
+            )
+            .kill();
             let reopened = reopen(&directory.path().join("target.sqlite")).expect("reopen");
             assert_eq!(
                 reopened.archive().expect("archive"),
@@ -3425,11 +3417,11 @@ mod recovery_tests {
 
     #[test]
     fn history_save_worker() {
-        let Ok(root) = std::env::var("ROOK_DB_TEST_SAVE_ROOT") else {
+        let Some((boundary, root)) = child::role() else {
             return;
         };
-        let root = Path::new(&root);
-        let committed = std::env::var("ROOK_DB_TEST_COMMITTED").expect("boundary") == "true";
+        let root = root.as_path();
+        let committed = boundary == "committed";
         let workout = std::fs::read_to_string(root.join("workout")).expect("id");
         let mut database = reopen(&root.join("target.sqlite")).expect("open");
         let mut edit = database.begin_history_edit(&workout).expect("begin");
@@ -3439,10 +3431,9 @@ mod recovery_tests {
         database
             .save_history_edit_observed(&edit, now, |after_commit| {
                 if after_commit == committed {
-                    std::fs::write(root.join("boundary"), b"ready").expect("boundary");
-                    loop {
-                        std::thread::sleep(Duration::from_secs(1));
-                    }
+                    // Held at the boundary until the parent kills this process.
+                    child::ready();
+                    child::wait_until_done();
                 }
             })
             .expect("save");
@@ -3461,28 +3452,13 @@ mod recovery_tests {
             edited.edited_ms = Some(edited.finished_ms.expect("finished") + 1_000);
             store.close().map_err(|(_, e)| e).expect("close");
             std::fs::write(directory.path().join("workout"), &workout).expect("id");
-            let mut child = Command::new(std::env::current_exe().expect("test executable"))
-                .args([
-                    "--exact",
-                    "recovery_tests::history_save_worker",
-                    "--nocapture",
-                ])
-                .env("ROOK_DB_TEST_SAVE_ROOT", directory.path())
-                .env("ROOK_DB_TEST_COMMITTED", committed.to_string())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("worker");
-            let deadline = Instant::now() + Duration::from_secs(20);
-            while !directory.path().join("boundary").exists() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            child.kill().expect("terminate specific worker");
-            child.wait().expect("reap");
-            assert!(
-                directory.path().join("boundary").exists(),
-                "worker did not reach boundary"
-            );
+            // Starting waits until the worker holds its boundary.
+            Child::start(
+                "recovery_tests::history_save_worker",
+                if committed { "committed" } else { "open" },
+                directory.path(),
+            )
+            .kill();
             let reopened = reopen(&path).expect("reopen");
             assert_eq!(
                 reopened.archive().expect("archive"),
@@ -3633,20 +3609,19 @@ mod recovery_tests {
 
     #[test]
     fn folder_deletion_worker() {
-        let Ok(root) = std::env::var("ROOK_DB_TEST_FOLDER_ROOT") else {
+        let Some((boundary, root)) = child::role() else {
             return;
         };
-        let root = Path::new(&root);
-        let committed = std::env::var("ROOK_DB_TEST_COMMITTED").expect("boundary") == "true";
+        let root = root.as_path();
+        let committed = boundary == "committed";
         let folder = std::fs::read_to_string(root.join("folder")).expect("id");
         let mut database = reopen(&root.join("target.sqlite")).expect("open");
         database
             .delete_routine_folder_observed(&folder, true, |after_commit| {
                 if after_commit == committed {
-                    std::fs::write(root.join("boundary"), b"ready").expect("boundary");
-                    loop {
-                        std::thread::sleep(Duration::from_secs(1));
-                    }
+                    // Held at the boundary until the parent kills this process.
+                    child::ready();
+                    child::wait_until_done();
                 }
             })
             .expect("delete");
@@ -3671,28 +3646,13 @@ mod recovery_tests {
             expected.layout.folders.clear();
             store.close().map_err(|(_, e)| e).expect("close");
             std::fs::write(directory.path().join("folder"), &folder).expect("id");
-            let mut child = Command::new(std::env::current_exe().expect("test executable"))
-                .args([
-                    "--exact",
-                    "recovery_tests::folder_deletion_worker",
-                    "--nocapture",
-                ])
-                .env("ROOK_DB_TEST_FOLDER_ROOT", directory.path())
-                .env("ROOK_DB_TEST_COMMITTED", committed.to_string())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("worker");
-            let deadline = Instant::now() + Duration::from_secs(20);
-            while !directory.path().join("boundary").exists() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            child.kill().expect("terminate specific worker");
-            child.wait().expect("reap");
-            assert!(
-                directory.path().join("boundary").exists(),
-                "worker did not reach boundary"
-            );
+            // Starting waits until the worker holds its boundary.
+            Child::start(
+                "recovery_tests::folder_deletion_worker",
+                if committed { "committed" } else { "open" },
+                directory.path(),
+            )
+            .kill();
             let reopened = reopen(&path).expect("reopen");
             assert_eq!(
                 reopened.archive().expect("archive"),

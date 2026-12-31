@@ -37,9 +37,9 @@ splits ownership, and Rust's `Database` would wait on Swift's own lease. Exclusi
 library is open: simpler, but against the conventions and it would shut out a future shared reader
 (the Mac app, ADR 0013).
 
-## R3: Removing an obsolete library and its lease's file (special case, needs approval)
+## R3: Removing an obsolete library and its lease's file (special case, approved 2026-12-31)
 
-**Decision (proposed)**: To remove an obsolete library (a replaced library after a restore, a failed
+**Decision**: To remove an obsolete library (a replaced library after a restore, a failed
 candidate, a discarded first-launch folder), rook takes the exclusive lease through `LibraryLease`,
 removes the library files and leftovers as today, then removes the lease's file and the folder last,
 while still holding the lease, and only when nothing else is left in the folder. It never removes the

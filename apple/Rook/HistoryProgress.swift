@@ -133,13 +133,13 @@ struct WorkoutHistoryDetail: View {
             }
         }
         .sheet(item: $editing) { open in
-            HistoryEditor(open: open).rookPrivacyCover()
+            HistoryEditor(open: open)
         }
         .sheet(item: $saving, onDismiss: {
             if let name = savedRoutine { model.routineSaved(name) }
             savedRoutine = nil
         }) { choice in
-            SaveRoutineSheet(choice: choice) { savedRoutine = $0 }.rookPrivacyCover()
+            SaveRoutineSheet(choice: choice) { savedRoutine = $0 }
         }
     }
 

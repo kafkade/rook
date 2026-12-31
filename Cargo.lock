@@ -645,12 +645,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "foldhash"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
-
-[[package]]
 name = "fs-err"
 version = "3.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -792,18 +786,6 @@ name = "hashbrown"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
-dependencies = [
- "foldhash",
-]
-
-[[package]]
-name = "hashlink"
-version = "0.12.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8fe4badf6aa94b0c8888a01da97c6c5b5757556ca683880f3bc77ff3ca3d2aae"
-dependencies = [
- "hashbrown",
-]
 
 [[package]]
 name = "heck"
@@ -998,8 +980,8 @@ dependencies = [
 
 [[package]]
 name = "kafkade-crypt"
-version = "0.3.0"
-source = "git+https://github.com/kafkade/kafkade-core?tag=v0.3.0#b8be654690188ae69b3edbb2e179dd38abc3cae7"
+version = "0.4.0"
+source = "git+https://github.com/kafkade/kafkade-core?tag=v0.4.0#cc5f8921b82878046205bb22cd342aa72a293e52"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -1014,8 +996,8 @@ dependencies = [
 
 [[package]]
 name = "kafkade-store"
-version = "0.3.0"
-source = "git+https://github.com/kafkade/kafkade-core?tag=v0.3.0#b8be654690188ae69b3edbb2e179dd38abc3cae7"
+version = "0.4.0"
+source = "git+https://github.com/kafkade/kafkade-core?tag=v0.4.0#cc5f8921b82878046205bb22cd342aa72a293e52"
 dependencies = [
  "kafkade-crypt",
  "rusqlite",
@@ -1024,8 +1006,8 @@ dependencies = [
 
 [[package]]
 name = "kafkade-testkit"
-version = "0.3.0"
-source = "git+https://github.com/kafkade/kafkade-core?tag=v0.3.0#b8be654690188ae69b3edbb2e179dd38abc3cae7"
+version = "0.4.0"
+source = "git+https://github.com/kafkade/kafkade-core?tag=v0.4.0#cc5f8921b82878046205bb22cd342aa72a293e52"
 dependencies = [
  "aho-corasick",
  "serde_json",
@@ -1511,7 +1493,6 @@ dependencies = [
  "bitflags",
  "fallible-iterator",
  "fallible-streaming-iterator",
- "hashlink",
  "libsqlite3-sys",
  "smallvec",
 ]

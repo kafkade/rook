@@ -14,6 +14,7 @@ record LibraryFolderContents {
 
 object LibraryLease {
     constructor exclusive(database_path: string) -> Result<LibraryLease, RookError>
+    release()
 }
 ```
 
@@ -21,7 +22,7 @@ object LibraryLease {
 | --- | --- | --- |
 | `LibraryRefusal::OutOfSpace` | Opening, creating or migrating failed for lack of space | — |
 | `LibraryFolderContents.lease` | The lease's file is in the folder | — |
-| `LibraryLease.exclusive` | Holds the library's path exclusively, waiting up to 3 s, until the object is dropped | `Library { refusal: Busy }` when held elsewhere past the wait; `Library { refusal: NotFound }` when the folder is missing |
+| `LibraryLease.exclusive` | Holds the library's path exclusively, waiting up to 3 s, until `release` or the object is dropped | `Library { refusal: Busy }` when held elsewhere past the wait; `Library { refusal: NotFound }` when the folder is missing |
 | `RookEngine` constructors (`open`, `create`, `resume`, `create_restored_with_id`) | Take the exclusive lease for their decision and the shared lease for the open library | As today, plus `Busy` when the lease can't be had |
 | `RookEngine.close` | Releases the shared lease with the connection | As today |
 

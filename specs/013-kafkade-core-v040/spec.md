@@ -83,7 +83,7 @@ changes nothing.
 
 1. **Given** a storage folder whose protection can't be read, **When** rook launches or finishes a
    restore, **Then** it refuses with a message saying its storage couldn't be checked, opens nothing,
-   and changes no file.
+   and changes no file apart from kafkade-store's lease file.
 2. **Given** a readable, correctly protected folder, **When** rook launches, **Then** it opens as
    today.
 
@@ -110,7 +110,7 @@ the rollback.
    launches, **Then** the rollback happens, rook classifies the restored header, and opens it.
 2. **Given** a newer rook's library, another app's, or one with no rook migrations behind a hot
    journal, **When** rook launches, **Then** it refuses with the same message as for that library
-   without a journal, and only the rollback has changed it.
+   without a journal, and only the rollback has changed it, apart from kafkade-store's lease file.
 
 ---
 
@@ -134,9 +134,10 @@ holder releases the lease.
    library, **Then** the second waits up to the limit and then reports the library busy, changing
    nothing.
 2. **Given** the holder is killed, **When** another process asks, **Then** it gets the lease.
-3. **Given** the lease's file beside a library, **When** rook sorts the folder or cleans up a
-   discarded library, **Then** it treats that file as kafkade-store's, never as unexpected, and
-   never deletes it while a process may hold it.
+3. **Given** the lease's file beside a library, **When** rook sorts the folder, **Then** it treats
+   that file as kafkade-store's, never as unexpected. **When** rook cleans up an obsolete library
+   (never a selected or open one), **Then** it removes the lease's file and the folder last, while
+   holding the exclusive lease, and only when nothing else is left (plan research R3).
 
 ---
 
@@ -194,12 +195,12 @@ their own actionable message, with no path or content.
   person is told to update rook, as today.
 - The lease can't be taken within its limit at launch: rook says the library is busy and to try
   again, opening nothing.
-- The lease's file is missing, or left by a process that ended: kafkade-store takes it afresh; rook
-  never deletes it itself.
+- The lease's file is missing, or left by a process that ended: kafkade-store takes it afresh. rook
+  deletes it only with an obsolete library's folder, under the exclusive lease (plan research R3).
 - The protection report is unreadable only for one file in the folder: refused as for the folder.
 - The app becomes inactive while an alert, a confirmation dialog, the share sheet or the system file
-  picker is up: the cover still hides rook's content; system UI drawn by another process is the
-  system's.
+  picker is up: the cover hides rook's own content and its alerts and dialogs; the share sheet and
+  the file picker are drawn by other processes and stay the system's (quickstart 4.1 checks each).
 - A restore's new library is created under the lease and then selected: spec 001 and spec 008
   guarantees hold; the lease never outlives the process.
 - Statement caching: rook gets none from kafkade-store any more and uses none unless it turns it on.
@@ -212,16 +213,20 @@ their own actionable message, with no path or content.
   `v0.4.0` tag and `KafkadeKit` at exactly `0.4.0`, with test-only code in tests only, and MUST
   commit the files that record the resolved versions.
 - **FR-002**: Every launch, create, restore and refusal outcome that rook has today MUST be kept,
-  apart from the improvements FR-004, FR-005 and FR-009 make.
+  apart from the improvements FR-004, FR-005 and FR-009 make and the lease's file FR-006 adds.
 - **FR-003**: rook's shared checks C1–C4 MUST pass on `v0.4.0`, and no new message, log or error MAY
   contain a key, library id, path or workout content.
 - **FR-004**: When the protection check can't read rook's storage folder or any file in it, rook
-  MUST refuse with an actionable message, open nothing and change nothing.
+  MUST refuse with an actionable message, open nothing and change nothing. Here and throughout,
+  "changes nothing" allows kafkade-store's lease file, which taking the lease may create (vault
+  format L35, L36).
 - **FR-005**: After a rollback in opening, rook MUST classify the library from the header that
   opening returns, accept or refuse it in that same open as today's rules say, and MUST remove its
   own path that learned the standing only from failed migrations.
-- **FR-006**: rook MUST hold the library's lease as D1 decides, MUST report a lease it can't take
-  within the limit as busy without changing anything, and MUST never delete the lease's file.
+- **FR-006**: rook MUST hold the library's lease as D1 decides and MUST report a lease it can't take
+  within the limit as busy without changing anything. It MUST never delete the lease's file of a
+  selected or open library; it removes an obsolete library's lease file last, with its folder, while
+  holding the exclusive lease (plan research R3).
 - **FR-007**: rook MUST apply the privacy cover once per scene with kafkade-core's scene cover,
   above every sheet, and MUST remove the cover from individual screens.
 - **FR-008**: rook MUST use kafkade-store's folder sort instead of its own, `KafkadeKeychain`'s
@@ -254,11 +259,11 @@ their own actionable message, with no path or content.
 
 - **SC-001**: Every existing storage, recovery, restore, shared-check and UI test passes on `v0.4.0`
   on every pull request, with no change to what it expects except where FR-004, FR-005 or FR-009
-  improve an outcome.
+  improve an outcome, or where a folder comparison ignores the lease's file FR-006 adds.
 - **SC-002**: An unreadable storage folder produces a refusal and no opened library in 100% of tests.
 - **SC-003**: For a library behind a hot rollback journal at each of five standings, rook opens
   exactly the two it accepts and refuses the other three, and a refused library differs from its
-  original only by the rollback.
+  original only by the rollback and kafkade-store's lease file.
 - **SC-004**: In two-process tests, at most one rook process ever holds a library's lease
   exclusively, and no wait exceeds its limit.
 - **SC-005**: With each sheet rook presents open, the app-switcher state shows only the cover.
@@ -310,7 +315,7 @@ their own actionable message, with no path or content.
 
 - **Persisted data and migrations**: Unchanged. No schema, archive, Keychain or backup change; rook's
   migration set is unchanged. The lease adds kafkade-store's lease file beside each library; it holds
-  nothing and is never backed up or deleted by rook.
+  nothing, is never backed up, and is deleted by rook only with an obsolete library's folder.
 - **Encryption, keys, and secrets**: Unchanged keys and items. The Keychain `exists` check reads no
   bytes and shows no prompt. Storage that can't be checked for protection is now refused (FR-004),
   never assumed protected. No failure falls back to a new key, a blank library or plaintext.
@@ -352,3 +357,5 @@ actor, its Live Activity extension never opens the library, and its library isn'
 | Date | Gate | Decision |
 | --- | --- | --- |
 | 2026-12-31 | Spec | Maintainer accepted the spec and chose D1 = A. |
+| 2026-12-31 | Spec revision | After `/speckit-analyze`, the maintainer approved aligning the spec with the approved plan: rook removes an obsolete library's lease file under the exclusive lease (FR-006, US4, Edge Cases, Data section), "changes nothing" allows kafkade-store's lease file (FR-004, US2, US3, SC-003), and which overlays the cover hides. Scope unchanged. |
+| 2026-12-31 | Spec revision | After a second `/speckit-analyze`, the maintainer approved allowing the lease's file in FR-002 and SC-001. Scope unchanged. |

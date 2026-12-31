@@ -108,33 +108,23 @@ enum DeviceKey {
         }
     }
 
-    /// The item names in one isolated test service. `KafkadeKeychain` can't list items by design, so
-    /// this Debug-only helper queries the Keychain itself (pilot report).
+    /// The item names in one isolated test service, through `KafkadeKeychain`'s list (spec 013,
+    /// research R9).
     static func fixtureItems(service: String) throws -> [String] {
         guard isTestService(service) else { throw StorageFailure.message("Refusing non-fixture Keychain access.") }
-        let request: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecUseDataProtectionKeychain as String: true,
-            kSecMatchLimit as String: kSecMatchLimitAll,
-            kSecReturnAttributes as String: true
-        ]
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(request as CFDictionary, &result)
-        if status == errSecItemNotFound { return [] }
-        guard status == errSecSuccess, let items = result as? [[String: Any]] else { throw StorageFailure.unavailable }
-        return items.compactMap { $0[kSecAttrAccount as String] as? String }.sorted()
+        guard case .listed(let names) = store.list(service: service, accessGroup: try accessGroup()) else {
+            throw StorageFailure.unavailable
+        }
+        return names
     }
 
     static func removeFixtureItems(service: String) throws {
         guard isTestService(service) else { throw StorageFailure.message("Refusing non-fixture Keychain cleanup.") }
-        let request: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecUseDataProtectionKeychain as String: true
-        ]
-        let status = SecItemDelete(request as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw StorageFailure.unavailable }
+        let group = try accessGroup()
+        for name in try fixtureItems(service: service) {
+            let item = KeychainItem(service: service, name: name, accessGroup: group, availability: .whileUnlocked)
+            guard case .deleted = store.delete(item) else { throw StorageFailure.unavailable }
+        }
     }
     #endif
 }
@@ -383,15 +373,11 @@ actor RookRepository {
     }
 
     /// Turns a refusal from the shared library code into the message the person sees. A busy library
-    /// is tried once more after a short wait; no refusal creates, deletes or replaces anything.
+    /// already waited for the lease and SQLite's busy timeout (spec 013, research R5); no refusal
+    /// creates, deletes or replaces anything.
     private func library(_ body: () throws -> RookEngine) throws -> RookEngine {
         do {
             return try body()
-        } catch RookError.Library(refusal: .busy, message: _) {
-            Thread.sleep(forTimeInterval: 0.3)
-            do { return try body() } catch let RookError.Library(refusal, _) {
-                throw StorageFailure.recovery(refusal.message)
-            }
         } catch let RookError.Library(refusal, _) {
             throw StorageFailure.recovery(refusal.message)
         }
@@ -516,6 +502,13 @@ actor RookRepository {
     func testLocation() throws -> (URL, String) {
         let context = try location()
         return (context.directory, context.service)
+    }
+
+    /// Whether the open library holds exactly what `backup` holds. Through the engine already open:
+    /// one process holds a library once (spec 013, research R2).
+    func testMatches(_ backup: Data, passphrase: String) throws -> Bool {
+        guard let engine else { throw StorageFailure.stale }
+        return try engine.matchesBackup(ciphertext: backup, passphrase: passphrase)
     }
     #endif
 

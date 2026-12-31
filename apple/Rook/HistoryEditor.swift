@@ -83,13 +83,11 @@ struct HistoryEditor: View {
             } message: { Text(problem ?? "") }
             .sheet(item: $note) { target in
                 NoteEditor(target: target) { text in await apply(target.historyOperation(text)) }
-                    .rookPrivacyCover()
             }
             .sheet(isPresented: $picking) {
                 ExercisePicker(allowsManagement: false) { exercise in
                     Task { await apply(.addExercise(exercise.id)) }
                 }
-                .rookPrivacyCover()
             }
         }
     }
