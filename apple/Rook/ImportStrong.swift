@@ -66,7 +66,6 @@ struct ImportStrongView: View {
             ) { exercise in
                 choose(.existing(exerciseId: exercise.id), for: picking.name)
             }
-            .rookPrivacyCover()
         }
         .alert(
             "Import complete",

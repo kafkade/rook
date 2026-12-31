@@ -72,7 +72,8 @@ struct RookRoot: View {
             }
         }
         .background(RookColor.canvas)
-        .coverWhenInactive { RookCoverView() }
+        // One cover above the whole scene, every sheet and alert included (spec 013, FR-007).
+        .coverScenesWhenInactive { RookCoverView() }
         #if DEBUG
         .overlay(alignment: .top) {
             if let boundary = model.testBoundary {
@@ -82,13 +83,13 @@ struct RookRoot: View {
         #endif
         .task { await model.open() }
         .fullScreenCover(isPresented: $model.showsWorkout, onDismiss: { model.workoutClosed() }) {
-            NavigationStack { ActiveWorkoutView() }.rookPrivacyCover().rookIssueHost()
+            NavigationStack { ActiveWorkoutView() }.rookIssueHost()
         }
         .sheet(item: $model.routineOffer, onDismiss: {
             if let name = savedRoutine { model.routineSaved(name) }
             savedRoutine = nil
         }) { choice in
-            SaveRoutineSheet(choice: choice) { savedRoutine = $0 }.rookPrivacyCover()
+            SaveRoutineSheet(choice: choice) { savedRoutine = $0 }
         }
         .fileImporter(isPresented: $model.showsImport, allowedContentTypes: [.data]) { result in
             switch result {
@@ -101,7 +102,7 @@ struct RookRoot: View {
         }
         .sheet(isPresented: $model.showsRestore) {
             if let url = model.restoreURL {
-                NavigationStack { RestoreBackupView(url: url) }.rookPrivacyCover().rookIssueHost()
+                NavigationStack { RestoreBackupView(url: url) }.rookIssueHost()
             }
         }
         .rookIssueHost(active: !model.showsWorkout && !model.showsRestore && !model.hasRoutineEditor

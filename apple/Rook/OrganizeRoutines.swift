@@ -125,7 +125,7 @@ struct OrganizeRoutinesSheet: View {
             }
             .onAppear { shown = stored }
             .onChange(of: stored) { _, rows in shown = rows }
-            .sheet(item: $naming) { FolderNameSheet(naming: $0).rookPrivacyCover() }
+            .sheet(item: $naming) { FolderNameSheet(naming: $0) }
             .folderDeletion($deleting)
         }
         .rookIssueLayer()

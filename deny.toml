@@ -23,8 +23,6 @@ allow = [
     "BSD-2-Clause",
     "BSD-3-Clause",
     "Unicode-3.0",
-    # foldhash, through rusqlite's default features that kafkade-store uses; kafkade-core allows it too.
-    "Zlib",
 ]
 
 # UniFFI's existing, unmodified dependencies retain their file-level MPL license.

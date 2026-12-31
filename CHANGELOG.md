@@ -167,6 +167,12 @@
 - rook now uses kafkade-core 0.3.0: a new library appears on disk only once
   rook's schema is in it, and opening checks a library before touching it. A
   library with no rook schema at all is refused and left as it is.
+- rook now uses kafkade-core 0.4.0. Opening, creating and restoring take the
+  library's shared lease, so two processes never change one library at once;
+  a library held elsewhere is reported busy after three seconds. A library
+  behind an interrupted save is checked again after the save is undone, in the
+  same open. A full device now has its own message. One privacy cover now
+  covers the whole app, every sheet and alert included.
 - rook is now licensed under AGPL-3.0-only (2026-12-26), following
   [kafkade's licensing decision](https://github.com/kafkade/kafkade-core/blob/main/docs/licensing.md)
   of 2026-12-25: anyone who distributes a changed version must offer its source.
@@ -226,6 +232,8 @@
 
 ### Fixed
 
+- Storage whose protection couldn't be read back is now refused with a
+  message, instead of being treated as protected.
 - A first launch that was cut short (the phone died or iOS ended rook before
   the library was ready) no longer leaves rook asking for a backup on the next
   launch: rook finishes setting up the library instead.

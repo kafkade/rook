@@ -158,6 +158,7 @@ fn c2_no_key_in_error_text() {
         LibraryRefusal::NeedsRepair,
         LibraryRefusal::Busy,
         LibraryRefusal::CantWrite,
+        LibraryRefusal::OutOfSpace,
         LibraryRefusal::AlreadyExists,
         LibraryRefusal::EarlierBuild,
         LibraryRefusal::NewerBuild,

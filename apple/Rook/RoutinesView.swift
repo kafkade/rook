@@ -91,11 +91,11 @@ struct RoutinesView: View {
         .disabled(model.busy)
         .sheet(item: $editor, onDismiss: { model.hasRoutineEditor = false }) { choice in
             NavigationStack { RoutineEditor(routine: choice.routine, unit: model.unit) }
-                .rookPrivacyCover().rookIssueHost(active: model.issueLayers == 0)
+                .rookIssueHost(active: model.issueLayers == 0)
                 .onAppear { model.hasRoutineEditor = true }
         }
-        .sheet(isPresented: $organizing) { OrganizeRoutinesSheet().rookPrivacyCover() }
-        .sheet(item: $naming) { FolderNameSheet(naming: $0).rookPrivacyCover() }
+        .sheet(isPresented: $organizing) { OrganizeRoutinesSheet() }
+        .sheet(item: $naming) { FolderNameSheet(naming: $0) }
         .onChange(of: model.snapshot?.folders.map(\.id)) { _, ids in
             if let ids { collapsed = CollapsedFolders.keep(collapsed, ids) }
         }

@@ -189,13 +189,12 @@ struct ExercisesView: View {
             }
         }
         .disabled(model.busy)
-        .sheet(item: $editing) { target in ExerciseEditor(exercise: target.exercise).rookPrivacyCover() }
+        .sheet(item: $editing) { target in ExerciseEditor(exercise: target.exercise) }
         .sheet(item: $merging) { target in
             MergeSheet(candidates: target.candidates) {
                 selection.removeAll()
                 editMode = .inactive
             }
-            .rookPrivacyCover()
         }
         .onChange(of: yours.map(\.id)) { _, ids in selection.formIntersection(ids) }
     }
@@ -381,7 +380,7 @@ struct ExerciseEditor: View {
                 get: { error != nil }, set: { if !$0 { error = nil } }
             )) { Button("OK") { error = nil } } message: { Text(error ?? "") }
             .sheet(isPresented: $merging) {
-                if let current { MergeSheet(candidates: [current]) { dismiss() }.rookPrivacyCover() }
+                if let current { MergeSheet(candidates: [current]) { dismiss() } }
             }
         }
         .rookIssueLayer()
@@ -534,7 +533,6 @@ struct MergeSheet: View {
                 ExercisePicker(excluding: Set(candidates.map(\.id)), allowsManagement: false) { chosen in
                     target = chosen
                 }
-                .rookPrivacyCover()
             }
             .task(id: target?.id) { await loadPreview() }
         }

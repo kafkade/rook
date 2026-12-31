@@ -61,6 +61,7 @@ REQUIRED_NATIVE_TESTS = {
     "RecoveryTests/testMissingAndInvalidKeyRecoveryRetainsOriginalUntilReopen()",
     "RecoveryTests/testEveryLibraryRefusalHasAMessageWithoutAPath()",
     "RecoveryTests/testAWrongDeviceKeyIsExplainedAndChangesNothing()",
+    "RecoveryTests/testAnUnreadableProtectionReportIsRefused()",
     "RecoveryTests/testAnInterruptedFirstLaunchFinishesOnTheNextLaunch()",
     "RecoveryTests/testAFirstLaunchFolderRookCantUseIsRefusedUnchanged()",
     "RecoveryTests/testAMissingSelectedLibraryIsNeverRecreated()",

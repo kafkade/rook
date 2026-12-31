@@ -72,6 +72,7 @@ pub enum LibraryRefusal {
     NeedsRepair,
     Busy,
     CantWrite,
+    OutOfSpace,
     AlreadyExists,
     EarlierBuild,
     NewerBuild,
@@ -94,6 +95,7 @@ impl From<rook_db::LibraryRefusal> for LibraryRefusal {
             Db::NeedsRepair => Self::NeedsRepair,
             Db::Busy => Self::Busy,
             Db::CantWrite => Self::CantWrite,
+            Db::OutOfSpace => Self::OutOfSpace,
             Db::AlreadyExists => Self::AlreadyExists,
             Db::EarlierBuild => Self::EarlierBuild,
             Db::NewerBuild => Self::NewerBuild,
@@ -119,24 +121,56 @@ pub fn new_library_id() -> Result<Vec<u8>, RookError> {
     Ok(rook_db::new_library_id().map_err(DataError::from)?.to_vec())
 }
 
-/// The names in a library's folder, sorted by kafkade-store's own names (spec 010).
+/// The names in a library's folder, sorted by kafkade-store (specs 010, 013).
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct LibraryFolderContents {
     pub library_files: Vec<String>,
     pub leftovers: Vec<String>,
+    /// Whether kafkade-store's lease file is there. It is never unexpected.
+    pub lease: bool,
     pub unexpected: Vec<String>,
 }
 
 /// Lists the folder of the library at `database_path` and sorts its names into the library's files,
-/// kafkade-store's leftovers and everything else. Opens no file and changes nothing.
+/// kafkade-store's leftovers, the lease's file and everything else. Opens no file and changes
+/// nothing.
 #[uniffi::export]
 pub fn library_folder_contents(database_path: String) -> Result<LibraryFolderContents, RookError> {
     let contents = rook_db::library_folder_contents(Path::new(&database_path))?;
     Ok(LibraryFolderContents {
         library_files: contents.library_files,
         leftovers: contents.leftovers,
+        lease: contents.lease,
         unexpected: contents.unexpected,
     })
+}
+
+/// The exclusive lease on a library no engine has open, for Swift to hold while it removes an
+/// obsolete library (spec 013, research R3). Released by `release` or when dropped.
+#[derive(uniffi::Object)]
+pub struct LibraryLease {
+    lease: Mutex<Option<rook_db::LibraryLease>>,
+}
+
+#[uniffi::export]
+impl LibraryLease {
+    /// Waits up to three seconds for other holders: `Busy` past that, `NotFound` for a missing
+    /// folder.
+    #[uniffi::constructor]
+    pub fn exclusive(database_path: String) -> Result<Arc<Self>, RookError> {
+        let lease =
+            rook_db::LibraryLease::exclusive(Path::new(&database_path)).map_err(DataError::from)?;
+        Ok(Arc::new(Self {
+            lease: Mutex::new(Some(lease)),
+        }))
+    }
+
+    /// Releases the lease now rather than when Swift drops the object.
+    pub fn release(&self) {
+        if let Ok(mut lease) = self.lease.lock() {
+            lease.take();
+        }
+    }
 }
 
 /// The key bytes Swift passed, checked before any file is touched and copied into memory that is
@@ -2506,6 +2540,36 @@ pub fn canonical_weight(weight: f64, unit: WeightUnit) -> Result<f64, RookError>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_library_lease_keeps_the_engine_out_until_released() {
+        let directory = tempfile::tempdir().expect("directory");
+        let path = directory.path().join("rook.sqlite");
+        let path = path.to_string_lossy().into_owned();
+        let engine = RookEngine::create(path.clone(), vec![7; 32]).expect("engine");
+        engine.close().expect("closed");
+        let contents = library_folder_contents(path.clone()).expect("listed");
+        assert!(contents.lease && contents.unexpected.is_empty());
+        let lease = LibraryLease::exclusive(path.clone()).expect("lease");
+        // One process holds a library's lease once: the engine waits out the lease's three seconds.
+        assert!(matches!(
+            RookEngine::open(path.clone(), vec![7; 32]),
+            Err(RookError::Library {
+                refusal: LibraryRefusal::Busy,
+                ..
+            })
+        ));
+        lease.release();
+        RookEngine::open(path.clone(), vec![7; 32]).expect("free once released");
+        let missing = directory.path().join("missing").join("rook.sqlite");
+        assert!(matches!(
+            LibraryLease::exclusive(missing.to_string_lossy().into_owned()),
+            Err(RookError::Library {
+                refusal: LibraryRefusal::NotFound,
+                ..
+            })
+        ));
+    }
 
     #[test]
     fn exports_cross_the_boundary_with_typed_errors() {

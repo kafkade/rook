@@ -124,9 +124,21 @@ struct RecoveryFiles: Sendable {
                 throw StorageFailure.message("rook’s storage couldn’t be protected (error \(code)). Unlock the device and retry.")
             }
         }
-        for (_, inspection) in protector.inspect(root) {
-            guard inspection.excludedFromBackup, inspection.protection == nil || inspection.protection == .complete else {
-                throw StorageFailure.message("rook’s storage isn’t fully protected. Unlock the device and retry.")
+        try Self.verifyProtection(protector.inspect(root))
+    }
+
+    /// Checks what inspecting rook's storage read back: every file excluded from backups and, where
+    /// the system reports a class, complete protection. Storage that couldn't be read is refused,
+    /// never taken as protected (spec 013, FR-004).
+    static func verifyProtection(_ inspection: FolderInspection) throws {
+        switch inspection {
+        case .unreadable:
+            throw StorageFailure.message("rook’s storage couldn’t be checked. Unlock the device and retry.")
+        case .inspected(let report):
+            for (_, item) in report {
+                guard item.excludedFromBackup, item.protection == nil || item.protection == .complete else {
+                    throw StorageFailure.message("rook’s storage isn’t fully protected. Unlock the device and retry.")
+                }
             }
         }
     }
@@ -298,6 +310,13 @@ struct RecoveryFiles: Sendable {
         let database = try database(reference)
         let directory = database.deletingLastPathComponent()
         guard try exists(directory) else { return }
+        // Held exclusively until the folder is gone, so nothing else holds the library meanwhile.
+        // Callers never pass a selected or open library (spec 013, research R3).
+        let lease: LibraryLease
+        do { lease = try LibraryLease.exclusive(databasePath: database.path) } catch {
+            throw StorageFailure.recovery("An obsolete store is in use and was retained.")
+        }
+        defer { lease.release() }
         let contents = try libraryFolderContents(databasePath: database.path)
         guard contents.unexpected.isEmpty, try (contents.libraryFiles + contents.leftovers).allSatisfy({ name in
             let file = directory.appendingPathComponent(name)
@@ -316,6 +335,11 @@ struct RecoveryFiles: Sendable {
             }
         }
         try checkpoint("cleanup.beforeRemove")
+        // The lease's file goes last, while the lease is held, and only when nothing else is left.
+        let leaseFile = database.path + ".lease"
+        if try FileManager.default.contentsOfDirectory(atPath: directory.path) == [(leaseFile as NSString).lastPathComponent] {
+            guard unlink(leaseFile) == 0 || errno == ENOENT else { throw posix("Remove an obsolete store's lease file") }
+        }
         // Only an empty library folder is removed; anything left in it is kept.
         guard rmdir(directory.path) == 0 else { throw posix("Remove an obsolete store") }
         try synchronize(directory.deletingLastPathComponent())

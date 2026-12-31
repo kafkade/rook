@@ -175,7 +175,6 @@ struct ExercisePicker: View {
                     onSelect(created)
                     dismiss()
                 }
-                .rookPrivacyCover()
             }
         }
         .rookIssueLayer()

@@ -25,6 +25,8 @@ extension LibraryRefusal {
             String(localized: "Your library is busy. Try again.")
         case .cantWrite:
             String(localized: "Your library can be read but not saved to. Free some space or restart the phone, then try again.")
+        case .outOfSpace:
+            String(localized: "Your phone is out of space. Free some space, then open rook again.")
         case .earlierBuild:
             String(localized: "This library was made by an earlier test build of rook, which this version can’t open. It was left as it is. Restore an encrypted backup.")
         case .newerBuild:

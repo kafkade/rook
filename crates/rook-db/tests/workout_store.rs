@@ -700,6 +700,8 @@ fn a_saved_history_edit_persists_marks_the_workout_and_leaves_routines_alone() {
     edit.update_set(&set, kg(100.0, 5)).expect("correct");
     store.save_history_edit(&edit).expect("save");
 
+    // One process holds a library once: close before reopening (spec 013, research R2).
+    store.close().map_err(|(_, error)| error).expect("close");
     let store = Database::open(&path, &key(17))
         .map(|(database, _)| database)
         .expect("reopen");
@@ -929,6 +931,7 @@ fn deleting_removes_only_finished_workouts_and_keeps_routines() {
         store.delete_workout(&id).is_err(),
         "a missing workout can't be deleted twice"
     );
+    store.close().map_err(|(_, error)| error).expect("close");
     let store = Database::open(&path, &key(17))
         .map(|(database, _)| database)
         .expect("reopen");
@@ -1787,7 +1790,17 @@ fn creating_writes_a_matching_key_check() {
         })
         .collect();
     names.sort();
-    assert_eq!(names, ["rook.sqlite", "rook.sqlite.kchk"]);
+    // The lease's file is kafkade-store's and holds nothing (vault format L35).
+    assert_eq!(
+        names,
+        ["rook.sqlite", "rook.sqlite.kchk", "rook.sqlite.lease"]
+    );
+    assert_eq!(
+        fs::metadata(directory.path().join("rook.sqlite.lease"))
+            .expect("lease")
+            .len(),
+        0
+    );
     assert!(key_check_matches(&path, 17));
     assert!(!key_check_matches(&path, 18));
     assert!(
@@ -1834,7 +1847,10 @@ fn no_workout_text_in_any_library_file() {
             );
         }
     }
-    assert_eq!(files, 3, "database, journal and key check");
+    assert_eq!(
+        files, 4,
+        "database, journal, key check and the empty lease file"
+    );
     writer.execute_batch("ROLLBACK").expect("rollback");
 }
 
@@ -1842,13 +1858,20 @@ fn no_workout_text_in_any_library_file() {
 
 type Folder = std::collections::BTreeMap<String, Vec<u8>>;
 
+/// Every file in the folder but kafkade-store's lease file, which taking the lease may create and
+/// which always stays empty (spec 013, FR-004; vault format L35, L36).
 fn snapshot(directory: &Path) -> Folder {
     fs::read_dir(directory)
         .expect("folder")
-        .map(|entry| {
+        .filter_map(|entry| {
             let entry = entry.expect("entry");
             let name = entry.file_name().into_string().expect("name");
-            (name, fs::read(entry.path()).expect("file"))
+            let bytes = fs::read(entry.path()).expect("file");
+            if name.ends_with(".lease") {
+                assert!(bytes.is_empty(), "the lease file holds nothing");
+                return None;
+            }
+            Some((name, bytes))
         })
         .collect()
 }
@@ -2249,4 +2272,285 @@ fn a_library_held_after_the_first_read_is_reported_busy() {
     );
     assert_eq!(snapshot(directory.path()), before);
     holder.execute_batch("ROLLBACK;").expect("release");
+}
+
+// Spec 013 US3: a library behind a rollback is classified from the header opening read after the
+// rollback, and accepted or refused in the same open (vault format L29, L30).
+
+/// A child that writes `role`'s header values (`name=value` pairs) to the library in `dir` without
+/// committing, spills them to the database file, and holds there until it is killed, leaving a hot
+/// journal as a crash does.
+#[test]
+fn child_writing_an_uncommitted_header() {
+    let Some((role, dir)) = kafkade_testkit::child::role() else {
+        return;
+    };
+    let writer = raw(&dir.join("rook.sqlite"));
+    writer
+        .execute_batch("PRAGMA cache_size = 0; BEGIN IMMEDIATE;")
+        .expect("open write");
+    for pair in role.split(',') {
+        let (name, value) = pair.split_once('=').expect("name=value");
+        let value: i64 = value.parse().expect("number");
+        writer.pragma_update(None, name, value).expect("header");
+    }
+    // A header change alone isn't spilled before the commit; a new table is, with the header.
+    writer
+        .execute_batch(
+            "CREATE TABLE uncommitted (x); INSERT INTO uncommitted VALUES (zeroblob(9000));",
+        )
+        .expect("uncommitted table");
+    writer
+        .cache_flush()
+        .expect("spill the change to the database file");
+    kafkade_testkit::child::ready();
+    kafkade_testkit::child::wait_until_done();
+}
+
+/// rook's mark, as a library it made records it.
+fn rook_mark() -> i64 {
+    let directory = TempDir::new().expect("fixture");
+    let path = library(&directory);
+    raw(&path)
+        .query_row("PRAGMA application_id", [], |row| row.get(0))
+        .expect("mark")
+}
+
+/// What a library holds, read through a plain keyed connection: its header, and each table with
+/// its row count.
+fn contents(path: &Path) -> (i64, i64, Vec<(String, i64)>) {
+    let connection = raw(path);
+    let header = |name: &str| -> i64 {
+        connection
+            .query_row(&format!("PRAGMA {name}"), [], |row| row.get(0))
+            .expect("header")
+    };
+    let (mark, step) = (header("application_id"), header("user_version"));
+    let mut tables = connection
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .expect("schema")
+        .query_map([], |row| row.get::<_, String>(0))
+        .expect("tables")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("names")
+        .into_iter()
+        .map(|table| {
+            let rows = connection
+                .query_row(&format!("SELECT count(*) FROM \"{table}\""), [], |row| {
+                    row.get(0)
+                })
+                .expect("rows");
+            (table, rows)
+        })
+        .collect::<Vec<_>>();
+    tables.sort();
+    (mark, step, tables)
+}
+
+/// Leaves `uncommitted` behind a hot journal in the library's folder: a writer killed mid-write.
+fn behind_a_hot_journal(path: &Path, uncommitted: &str) {
+    let folder = path.parent().expect("folder");
+    kafkade_testkit::child::Child::start(
+        "child_writing_an_uncommitted_header",
+        uncommitted,
+        folder,
+    )
+    .kill();
+    assert!(
+        path.with_extension("sqlite-journal").exists(),
+        "the killed writer left its journal"
+    );
+}
+
+#[test]
+fn libraries_rook_accepts_open_after_a_rollback() {
+    let newer = "user_version=1000";
+    // Part way: a step behind, as an earlier rook left it; the uncommitted header looks newer.
+    let directory = TempDir::new().expect("fixture");
+    let path = library(&directory);
+    raw(&path)
+        .execute_batch("DROP TABLE imports; PRAGMA user_version = 1;")
+        .expect("one step behind");
+    behind_a_hot_journal(&path, newer);
+    let (store, notice) = Database::open(&path, &key(17)).expect("part way opens");
+    assert!(notice.journal_repaired);
+    assert_eq!(store.archive().expect("archive").routines.len(), 1);
+    drop(store);
+
+    // Complete, with an uncommitted header that looks like another set's.
+    let directory = TempDir::new().expect("fixture");
+    let path = library(&directory);
+    behind_a_hot_journal(&path, "application_id=7");
+    let (store, notice) = Database::open(&path, &key(17)).expect("complete opens");
+    assert!(notice.journal_repaired);
+    assert_eq!(store.archive().expect("archive").routines.len(), 1);
+}
+
+/// A standing's name, how to make it, and the refusal it gets.
+type Standing = (&'static str, fn(&Path), LibraryRefusal);
+
+#[test]
+fn libraries_rook_refuses_after_a_rollback_keep_their_last_commit() {
+    let mark = rook_mark();
+    let looks_complete = format!("application_id={mark},user_version=2");
+    let cases: [Standing; 3] = [
+        (
+            "newer",
+            |path| {
+                raw(path)
+                    .pragma_update(None, "user_version", 1_000)
+                    .expect("newer");
+            },
+            LibraryRefusal::NewerBuild,
+        ),
+        (
+            "another set's",
+            |path| {
+                raw(path)
+                    .pragma_update(None, "application_id", 7)
+                    .expect("another set");
+            },
+            LibraryRefusal::NotRook,
+        ),
+        (
+            "never migrated",
+            |path| {
+                let folder = path.parent().expect("folder");
+                for name in ["rook.sqlite", "rook.sqlite.kchk"] {
+                    fs::rename(folder.join(name), folder.join(format!("{name}.made")))
+                        .expect("set aside");
+                }
+                raw(path).execute_batch("VACUUM;").expect("empty library");
+                // A key check depends only on the key and the app, so the made library's matches.
+                fs::rename(
+                    folder.join("rook.sqlite.kchk.made"),
+                    folder.join("rook.sqlite.kchk"),
+                )
+                .expect("key check");
+                fs::remove_file(folder.join("rook.sqlite.made")).expect("remove");
+            },
+            LibraryRefusal::Unfinished,
+        ),
+    ];
+    for (standing, make, expected) in cases {
+        let directory = TempDir::new().expect("fixture");
+        let path = library(&directory);
+        make(&path);
+        assert!(key_check_matches(&path, 17), "{standing}");
+        let committed = contents(&path);
+        let mut others = snapshot(directory.path());
+        others.remove("rook.sqlite");
+        behind_a_hot_journal(&path, &looks_complete);
+        assert_eq!(
+            refusal(Database::open(&path, &key(17))),
+            expected,
+            "{standing}"
+        );
+        // Only the rollback changed the library: it holds its last commit again, and every other
+        // file is as it was. SQLCipher encrypts each page it writes afresh, so the restored page's
+        // bytes differ while what it holds doesn't.
+        assert_eq!(contents(&path), committed, "{standing}");
+        let mut files = snapshot(directory.path());
+        files.remove("rook.sqlite");
+        assert_eq!(files, others, "{standing}");
+    }
+}
+
+// Spec 013 US4: the library's lease between processes (vault format L32–L36).
+
+/// A child that holds the library in `dir` the way `role` says: `open` through rook, or
+/// `exclusive` or `shared` through the lease alone.
+#[test]
+fn child_holding_a_library() {
+    let Some((role, dir)) = kafkade_testkit::child::role() else {
+        return;
+    };
+    let path = dir.join("rook.sqlite");
+    let _held: Box<dyn std::any::Any> = match role.as_str() {
+        "open" => Box::new(Database::open(&path, &key(17)).expect("open")),
+        "exclusive" => Box::new(rook_db::LibraryLease::exclusive(&path).expect("exclusive")),
+        "shared" => Box::new(
+            kafkade_store::Lease::shared(&path, std::time::Duration::from_secs(3)).expect("shared"),
+        ),
+        other => panic!("unknown role {other}"),
+    };
+    kafkade_testkit::child::ready();
+    kafkade_testkit::child::wait_until_done();
+}
+
+fn hold(path: &Path, role: &str) -> kafkade_testkit::child::Child {
+    kafkade_testkit::child::Child::start(
+        "child_holding_a_library",
+        role,
+        path.parent().expect("folder"),
+    )
+}
+
+/// Asserts `attempt` waits about the lease's three seconds, then reports busy.
+fn assert_busy_after_the_wait<T>(attempt: impl FnOnce() -> Result<T, rook_db::DataError>) {
+    let started = std::time::Instant::now();
+    let result = attempt();
+    let waited = started.elapsed();
+    assert!(
+        matches!(
+            result,
+            Err(rook_db::DataError::Library(LibraryRefusal::Busy))
+        ),
+        "{:?}",
+        result.err()
+    );
+    assert!(
+        waited >= std::time::Duration::from_millis(2_500)
+            && waited < std::time::Duration::from_secs(10),
+        "{waited:?}"
+    );
+}
+
+#[test]
+fn a_library_another_process_holds_is_busy_after_the_wait() {
+    let directory = TempDir::new().expect("fixture");
+    let path = library(&directory);
+    let held = hold(&path, "open");
+    let before = snapshot(directory.path());
+    assert_busy_after_the_wait(|| Database::open(&path, &key(17)));
+    assert_busy_after_the_wait(|| Database::resume(&path, &key(17)));
+    assert_busy_after_the_wait(|| Database::create(&path, &key(17)));
+    assert_busy_after_the_wait(|| rook_db::LibraryLease::exclusive(&path).map_err(Into::into));
+    assert_eq!(
+        snapshot(directory.path()),
+        before,
+        "waiting changed nothing"
+    );
+    drop(held);
+    // An exclusive holder in another process keeps rook out the same way.
+    let held = hold(&path, "exclusive");
+    assert_busy_after_the_wait(|| Database::open(&path, &key(17)));
+    drop(held);
+    drop(Database::open(&path, &key(17)).expect("free again"));
+}
+
+#[test]
+fn open_libraries_share_the_lease_and_a_killed_holder_frees_it() {
+    let directory = TempDir::new().expect("fixture");
+    let path = library(&directory);
+    // Another shared holder, such as a reader, holds it while rook has it open (L33): the second
+    // child got ready while the first held it. Opening itself takes the lease exclusively, so a
+    // second process can't open the library until the first closes it.
+    let first = hold(&path, "open");
+    let second = hold(&path, "shared");
+    drop(second);
+    // A holder that ends any way, killed here, releases its lease (L34).
+    first.kill();
+    let held = hold(&path, "exclusive");
+    held.kill();
+    drop(Database::open(&path, &key(17)).expect("opens once the holder is gone"));
+}
+
+#[test]
+fn a_lease_on_a_missing_folder_is_not_found_and_creates_nothing() {
+    let directory = TempDir::new().expect("fixture");
+    let missing = directory.path().join("missing");
+    let result = rook_db::LibraryLease::exclusive(&missing.join("rook.sqlite"));
+    assert_eq!(result.err(), Some(LibraryRefusal::NotFound));
+    assert!(!missing.exists());
 }
