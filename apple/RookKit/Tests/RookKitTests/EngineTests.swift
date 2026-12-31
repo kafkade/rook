@@ -509,4 +509,43 @@ final class EngineTests: XCTestCase {
         XCTAssertTrue(snapshot.folders.isEmpty)
         try engine.close()
     }
+
+    /// Unencrypted exports through the bindings, with their typed error (spec 011, T014, T025).
+    func testUnencryptedExportsCrossTheBindings() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rook-export-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let engine = try RookEngine.create(
+            path: directory.appendingPathComponent("export.sqlite").path,
+            key: Data(repeating: 7, count: 32)
+        )
+        let utc = [ZoneSpan(fromMs: 0, offsetSeconds: 0)]
+        XCTAssertThrowsError(try engine.exportStrongCsv(unit: .kilograms, zone: utc)) { error in
+            guard case RookError.NothingToExport = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+        let plan = ExerciseDraft(
+            id: nil, exerciseId: nil, name: "Synthetic press", sets: 1, reps: 8,
+            weightKg: 40, restSeconds: 90, measure: .weightReps, targetSeconds: nil, targetDistance: nil, distanceUnit: nil
+        )
+        let routine = try XCTUnwrap(engine.saveRoutine(id: nil, name: "Synthetic export", exercises: [plan]).routines.first)
+        let set = try XCTUnwrap(engine.startWorkout(routineId: routine.id).active?.exercises.first?.sets.first)
+        _ = try engine.updateSet(
+            setId: set.id,
+            patch: SetPatch(reps: 8, seconds: nil, load: .set(value: 135, unit: .lb), distance: nil),
+            completed: true
+        )
+        _ = try engine.finishWorkout()
+
+        let csv = String(decoding: try engine.exportStrongCsv(unit: .pounds, zone: utc), as: UTF8.self)
+        XCTAssertTrue(csv.hasPrefix("Date,Workout Name,Duration,Exercise Name,Set Order,Weight,Reps,Distance,Seconds,Notes,Workout Notes,RPE\n"))
+        XCTAssertTrue(csv.contains(",Synthetic export,1m,Synthetic press,1,135.0,8,0,0,,,\n"), csv)
+        XCTAssertThrowsError(try engine.exportStrongCsv(unit: .kilograms, zone: []))
+
+        let json = try engine.exportArchiveJson()
+        let archive = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
+        XCTAssertEqual(archive["version"] as? Int, 11)
+        XCTAssertEqual((archive["workouts"] as? [Any])?.count, 1)
+        try engine.close()
+    }
 }

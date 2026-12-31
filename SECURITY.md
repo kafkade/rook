@@ -138,7 +138,8 @@ The decrypted UTF-8 JSON document has these top-level fields:
 | `workouts` | Active and completed workout snapshots, sets (with kind, optional effort, and notes), workout and exercise notes, pause intervals, rest start/deadline and trigger set, and timestamps |
 
 The complete record schema is defined by the serde models in
-`crates/rook-core/src/lib.rs`. Times are UTC milliseconds and weights are
+`crates/rook-core/src/lib.rs` and documented, with its version history, in
+[docs/archive-format.md](docs/archive-format.md). Times are UTC milliseconds and weights are
 canonical kilograms. Unknown fields and unsupported versions are rejected.
 Archives are validated for record IDs, duplicates, counts, finite values,
 timestamps, exercise references, at most one active workout, and an arrangement
@@ -161,6 +162,26 @@ Prototype limits: 64 MiB decrypted archive, 65 MiB encrypted input, and scrypt
 restore work factor at most 20. Non-passphrase age files are unsupported.
 Limits bound resource use; very large archives or age files using a higher work
 factor require a later explicit format/resource-policy change.
+
+## Unencrypted exports
+
+**Settings › Your data › Export unencrypted copy** writes the JSON archive or a
+Strong-compatible CSV ([docs/csv-export.md](docs/csv-export.md)) in plain text
+([spec 011](specs/011-open-data-export/spec.md)). Anyone who has the file can read the
+workouts in it, so:
+
+- rook warns every time, before any file exists, and writes nothing if you cancel;
+- it never exports automatically, on a schedule, or as a default;
+- neither file contains the database key, a backup passphrase, or other key material;
+- the file is written with complete file protection to a folder in the app's temporary
+  directory, handed to the share sheet, and deleted when the share sheet closes;
+  leftovers from a crash or termination are deleted at the next launch;
+- nothing about an export or its contents is logged or sent anywhere.
+
+Once you save or share the file, it is outside rook's protections. The encrypted backup
+remains the way to keep and restore data. These rules follow kafkade-core's design for
+unencrypted copies; rook implements them itself until it adopts kafkade-core's shared
+backup code (ADR 0017).
 
 ## Restore and loss scenarios
 
@@ -214,7 +235,7 @@ presence can reveal metadata.
 A compromised or unlocked device, user screenshots, and memory access are
 outside the at-rest guarantee. Rust uses zeroizing buffers where practical;
 guaranteed wiping of Swift strings/Data and all runtime copies is not claimed.
-The user controls where encrypted exports are saved or shared.
+The user controls where encrypted backups and unencrypted exports are saved or shared.
 
 Rust and Swift transport tests cover encrypted persistence, wrong keys,
 workflow/relaunch, backup restore under a different key, wrong passphrases,

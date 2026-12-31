@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use age::secrecy::SecretString;
 use kafkade_store::{KeyCheckState, Repair};
+use rook_core::export::{CsvUnit, ExportError, ZoneSpan, strong_csv};
 use rook_core::{
     ARCHIVE_VERSION, Archive, Effort, Exercise, ExerciseDraft, ExerciseInput, HistoryEdit,
     MAX_EXERCISE_NOTE_CHARS, MAX_SET_NOTE_CHARS, MAX_SETS, MAX_WORKOUT_NOTE_CHARS, MergePreview,
@@ -61,6 +62,18 @@ pub enum DataError {
     /// No usable library: creating or opening was refused, changing nothing (spec 008).
     #[error("{}", .0.describe())]
     Library(LibraryRefusal),
+    /// An unencrypted export had nothing to include (spec 011, FR-014).
+    #[error("{0}")]
+    NothingToExport(String),
+}
+
+impl From<ExportError> for DataError {
+    fn from(error: ExportError) -> Self {
+        match error {
+            ExportError::NothingToExport => Self::NothingToExport(error.to_string()),
+            ExportError::InvalidZone(message) => Self::State(message.into()),
+        }
+    }
 }
 
 impl From<LibraryRefusal> for DataError {
@@ -1061,6 +1074,23 @@ impl Database {
         Ok(ciphertext)
     }
 
+    /// The archive as pretty-printed JSON for an unencrypted export (spec 011, R6),
+    /// with the backup's size limit. The caller has shown the warning.
+    pub fn export_archive_json(&self) -> Result<Vec<u8>, DataError> {
+        let json = serde_json::to_vec_pretty(&self.archive()?)?;
+        if json.len() > MAX_BACKUP_BYTES {
+            return Err(DataError::State(
+                "The export exceeds the prototype's 64 MiB limit.".into(),
+            ));
+        }
+        Ok(json)
+    }
+
+    /// Completed sets as Strong-compatible CSV for an unencrypted export (spec 011).
+    pub fn export_strong_csv(&self, unit: CsvUnit, zone: &[ZoneSpan]) -> Result<String, DataError> {
+        Ok(strong_csv(&self.archive()?, unit, zone)?)
+    }
+
     pub fn create_restored(
         path: &Path,
         key: &DatabaseKey,
@@ -1332,6 +1362,114 @@ pub fn decrypt_backup(ciphertext: &[u8], passphrase: String) -> Result<Archive, 
         ));
     }
     parse_archive(&plaintext)
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    const UTC: [ZoneSpan; 1] = [ZoneSpan {
+        from_ms: 0,
+        offset_seconds: 0,
+    }];
+
+    /// A library with one finished workout of one completed set, and one active workout.
+    fn library(directory: &TempDir) -> Database {
+        let mut database = Database::create(
+            &directory.path().join("rook.sqlite"),
+            &DatabaseKey::from_bytes(&[23; 32]),
+        )
+        .expect("synthetic database");
+        database
+            .save_routine(
+                None,
+                "Synthetic day".into(),
+                vec![ExerciseDraft {
+                    id: None,
+                    exercise_id: None,
+                    name: "Synthetic press".into(),
+                    sets: 2,
+                    reps: 8,
+                    weight_kg: 42.5,
+                    rest_seconds: 90,
+                    measure: Some(rook_core::MeasureType::WeightReps),
+                    target_seconds: None,
+                    target_distance: None,
+                    distance_unit: None,
+                }],
+            )
+            .expect("routine");
+        let routine = database.archive().expect("archive").routines[0].id.clone();
+        database.start_workout(&routine).expect("start");
+        let set = database.archive().expect("archive").workouts[0].exercises[0].sets[0]
+            .id
+            .clone();
+        database
+            .update_set(&set, SetPatch::default(), Some(true))
+            .expect("complete");
+        database.finish_workout().expect("finish");
+        database.start_workout(&routine).expect("active");
+        database
+    }
+
+    #[test]
+    fn json_export_is_the_backups_archive() {
+        let directory = TempDir::new().expect("directory");
+        let database = library(&directory);
+        let json = database.export_archive_json().expect("json");
+        let text = String::from_utf8(json.clone()).expect("utf-8");
+        assert!(
+            text.contains("\n  \"version\": 11,"),
+            "pretty-printed, version stated"
+        );
+        let exported: Archive = serde_json::from_slice(&json).expect("parses");
+        let backup = database
+            .export_backup("synthetic export phrase".into())
+            .expect("backup");
+        let restored = decrypt_backup(&backup, "synthetic export phrase".into()).expect("decrypt");
+        assert_eq!(exported, restored, "the same records as a backup made now");
+        assert_eq!(exported.workouts.len(), 2, "includes the active workout");
+        for secret in ["key", "passphrase", "secret"] {
+            assert!(
+                !text.to_lowercase().contains(secret),
+                "no {secret} in the export"
+            );
+        }
+    }
+
+    #[test]
+    fn csv_export_reads_the_library() {
+        let directory = TempDir::new().expect("directory");
+        let database = library(&directory);
+        let csv = database
+            .export_strong_csv(CsvUnit::Kilograms, &UTC)
+            .expect("csv");
+        assert_eq!(csv.lines().count(), 2, "header and the one completed set");
+        assert!(csv.contains(",Synthetic day,1m,Synthetic press,1,42.5,8,0,0,,,\n"));
+        assert!(matches!(
+            database.export_strong_csv(CsvUnit::Kilograms, &[]),
+            Err(DataError::State(_))
+        ));
+    }
+
+    #[test]
+    fn csv_export_with_nothing_finished() {
+        let directory = TempDir::new().expect("directory");
+        let database = Database::create(
+            &directory.path().join("rook.sqlite"),
+            &DatabaseKey::from_bytes(&[29; 32]),
+        )
+        .expect("synthetic database");
+        assert!(matches!(
+            database.export_strong_csv(CsvUnit::Pounds, &UTC),
+            Err(DataError::NothingToExport(_))
+        ));
+        assert!(
+            database.export_archive_json().is_ok(),
+            "JSON is always available"
+        );
+    }
 }
 
 #[cfg(test)]

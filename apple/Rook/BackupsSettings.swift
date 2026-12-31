@@ -82,6 +82,8 @@ struct SettingsView: View {
             Section {
                 NavigationLink("Create encrypted backup") { ExportBackupView() }
                 Button("Restore encrypted backup") { model.showsImport = true }
+                NavigationLink("Export unencrypted copy") { ExportDataView() }
+                    .accessibilityIdentifier("export-data")
             } header: {
                 Text("Your data")
             } footer: {

@@ -617,6 +617,17 @@ actor RookRepository {
         return try engine.exportBackup(passphrase: passphrase)
     }
 
+    /// An unencrypted export's bytes (spec 011); the caller has shown the warning.
+    func exportUnencrypted(_ request: UnencryptedExport, zone: [ZoneSpan], expectedEpoch: UInt64) throws -> Data {
+        try checkEpoch(expectedEpoch)
+        guard !restoring, !mutationBlocked else { throw StorageFailure.stale }
+        guard let engine else { throw StorageFailure.message("Unlock rook before exporting.") }
+        switch request {
+        case .archive: return try engine.exportArchiveJson()
+        case .strongCSV(let unit): return try engine.exportStrongCsv(unit: unit, zone: zone)
+        }
+    }
+
     func readBackup(at url: URL) throws -> Data {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }

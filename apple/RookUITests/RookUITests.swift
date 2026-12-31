@@ -1255,6 +1255,52 @@ final class RookUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)).firstMatch
     }
 
+    /// Unencrypted exports warn before any file and hand it to the share sheet (spec 011). Temporary
+    /// files are checked by the app-hosted ExportFilesTests, which can see the app's tmp folder.
+    @MainActor
+    func testUnencryptedExportWarnsBeforeAnyFileAndShares() throws {
+        let app = launch(fixture: "history-correction", animations: false)
+        XCTAssertTrue(app.tabBars.buttons["Settings"].appears(within: 20))
+        app.tabBars.buttons["Settings"].tap()
+        let entry = app.buttons["export-data"]
+        reveal(entry, in: app)
+        XCTAssertTrue(entry.appears(within: 10), "Your data offers an unencrypted copy")
+        XCTAssertLessThan(
+            app.buttons["Create encrypted backup"].frame.minY, entry.frame.minY,
+            "The encrypted backup stays first"
+        )
+        entry.tap()
+        let start = app.buttons["export-start"]
+        XCTAssertTrue(start.appears(within: 10))
+        XCTAssertTrue(text("Kilograms and km", in: app).exists, "The units start from the lifter's")
+        XCTAssertTrue(text("Hevy reads only kilograms.", in: app).exists)
+
+        let warning = app.alerts["This file isn't encrypted"]
+        start.tap()
+        XCTAssertTrue(warning.appears(within: 10), "The warning comes before any file")
+        tapHittable(warning.buttons.matching(NSPredicate(format: "label == %@", "Cancel")), "The warning can be cancelled")
+        XCTAssertTrue(warning.disappears(within: 10))
+        XCTAssertFalse(shareSheet(in: app).exists, "Cancel shares nothing")
+
+        for format in ["Strong CSV", "JSON archive"] {
+            tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", format)), "The screen offers \(format)")
+            start.tap()
+            XCTAssertTrue(warning.appears(within: 10), "The warning comes before \(format)")
+            tapHittable(warning.buttons.matching(NSPredicate(format: "label == %@", "Export")), "The warning confirms \(format)")
+            let sheet = shareSheet(in: app)
+            XCTAssertTrue(sheet.appears(within: 20), "Confirming shares the \(format) file")
+            let close = app.buttons["header.closeButton"]
+            XCTAssertTrue(close.appears(within: 10), "The share sheet can be closed")
+            close.tap()
+            XCTAssertTrue(sheet.disappears(within: 10), "The share sheet closes")
+            XCTAssertTrue(start.appears(within: 10), "Closing returns to the export screen")
+        }
+    }
+
+    private func shareSheet(in app: XCUIApplication) -> XCUIElement {
+        app.otherElements["ActivityListView"]
+    }
+
     /// Launches an isolated store seeded with a named synthetic fixture (see TestFixtures.swift).
     @MainActor
     /// `animations: false` skips UIKit animations to keep long flows fast (#122).
