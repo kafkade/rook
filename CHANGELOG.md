@@ -167,6 +167,10 @@
 - The rest controls are −15 and +15 seconds beside the countdown with Skip
   rest below, replacing +30 sec and Skip.
 
+- rook has a new mark: a stone tipping up off the ember dot, something big on
+  its way up and something small doing it. It replaces the start-repeat sign
+  on the app icon (light, dark, tinted, and clear), the README, and the social
+  preview.
 - The app icon shows the new rook mark: the earlier attempt's open ring is a
   50 % tint, so the latest attempt, with the ember dot, leads. It is an Icon
   Composer icon with Liquid Glass on iOS 26, in light, dark, and tinted.

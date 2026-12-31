@@ -4,7 +4,7 @@ The code is open source. The names and logos aren't part of the licence, because
 they tell people which apps keep the kafkade privacy promise.
 
 This policy covers **rook** (always written in lowercase), its mark (the
-start-repeat sign with the ember dot), its wordmark, lockups and app icon in
+stone tipping up off the ember dot), its wordmark, lockups and app icon in
 [`brand/assets/`](brand/assets/), and the bundle identifier `com.kafkade.rook`.
 They aren't registered trademarks. The kafkade name and the other apps' names are
 covered by

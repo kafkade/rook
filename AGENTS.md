@@ -35,6 +35,10 @@ choices that materially affect scope, architecture, security, or recovery.
   The inline workout chart is deferred; separate basic Progress is implemented.
   Read `DESIGN.md` for the built tokens and `.impeccable/surfaces/active-workout.md`
   for the active-workout contract; sidecar previews are illustrative only.
+- Brand (logo, app icon, lockups): `brand/brand-guidelines.md`. Every other file in
+  `brand/` is generated in kafkade's private brand repository and copied in; never
+  edit, regenerate, or add them here. CI checks them against `brand/SHA256SUMS`.
+  Ask the maintainer for any change to the mark.
 - Historical name proposals are preserved in ignored local history, not an
   active task. rook is the working name.
 - Ease of typing and finding the app on a phone is a primary naming constraint.
