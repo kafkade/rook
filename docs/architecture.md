@@ -236,10 +236,18 @@ command, or none; it holds no rule beyond mapping positions. Which folders are
 collapsed is a display preference in `UserDefaults`, by folder identifier only,
 and isn't backed up. Schema 12 adds the
 single-row `routine_layout` table, and archive version 11 the top-level
-`layout`. Older stores and backups start with no folders and routines by
+`layout`. Every archive field and version is described in
+[archive-format.md](archive-format.md). Older stores and backups start with no folders and routines by
 lowercased name, then ID, the order shown before. Migration steps before
 schema 12 read records without the table, and each targets its own version
 constant rather than `SCHEMA_VERSION`, so a later step is never skipped.
+
+Unencrypted exports (spec 011) read the archive and change nothing.
+`rook-core::export` builds the Strong-compatible CSV ([csv-export.md](csv-export.md))
+from it, taking the units and the device's time-zone spans from Swift so dates are
+local, and `Database::export_archive_json` pretty-prints the archive. Swift shows the
+warning, writes the bytes to a protected temporary file for the share sheet
+(`ExportSession`), and deletes it when sharing ends.
 
 Schema 4 adds no tables: it marks stores whose routines and workouts may
 reference bundled `rook:` IDs, so older binaries refuse them as newer instead

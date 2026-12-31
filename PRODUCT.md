@@ -46,6 +46,10 @@ must remain independent of later routine edits.
 - Require an unlocked device for database key access.
 - Back up without an account using a user-chosen passphrase.
 - Require explicit confirmation before replacing data on restore.
+- Take data out without rook: an unencrypted copy as the documented JSON
+  archive (everything) or a Strong-compatible CSV (completed sets, in kg or lb),
+  shared from Settings after a warning every time. The encrypted backup stays
+  the default.
 - Recognize interrupted restores without a blank-store fallback or automatic
   candidate promotion. Retry deliberately; retain an encrypted original during
   closed-store recovery until the replacement reopens.

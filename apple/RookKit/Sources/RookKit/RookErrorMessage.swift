@@ -7,7 +7,8 @@ extension RookError: CustomStringConvertible {
     public var description: String {
         switch self {
         case .Operation(let message), .Backup(let message), .Storage(let message),
-             .ExistingStore(let message), .Conflict(let message), .Library(_, let message):
+             .ExistingStore(let message), .Conflict(let message), .Library(_, let message),
+             .NothingToExport(let message):
             message
         }
     }

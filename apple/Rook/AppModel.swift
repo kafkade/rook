@@ -779,6 +779,23 @@ final class RookModel: ObservableObject {
         } catch { report(error); return nil }
     }
 
+    /// Bytes for an unencrypted export, after the warning (spec 011). Reports failures,
+    /// including a CSV with nothing to export, and returns nil.
+    func exportUnencrypted(_ request: UnencryptedExport) async -> Data? {
+        guard !busy, !restoring, !recoveryUncertain, !privacyCover else { return nil }
+        busy = true
+        defer { busy = false }
+        do {
+            try await flushEdits()
+            return try await repository.exportUnencrypted(
+                request, zone: ExportZone.spans(), expectedEpoch: sessionEpoch
+            )
+        } catch RookError.NothingToExport {
+            issue = RookIssue(title: "Nothing to export", message: "No completed workouts to export.")
+            return nil
+        } catch { report(error); return nil }
+    }
+
     func restore(url: URL, passphrase: String) async -> RestoreOutcome? {
         guard !busy, !restoring, !privacyCover else { return nil }
         busy = true

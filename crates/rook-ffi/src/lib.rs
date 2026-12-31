@@ -28,6 +28,9 @@ pub enum RookError {
         refusal: LibraryRefusal,
         message: String,
     },
+    /// An unencrypted CSV export had no completed set to include (spec 011).
+    #[error("{message}")]
+    NothingToExport { message: String },
 }
 
 impl From<DataError> for RookError {
@@ -38,6 +41,7 @@ impl From<DataError> for RookError {
             DataError::Sql(_) | DataError::Io(_) => Self::Storage { message },
             DataError::ExistingStore(_) => Self::ExistingStore { message },
             DataError::Conflict(_) => Self::Conflict { message },
+            DataError::NothingToExport(_) => Self::NothingToExport { message },
             DataError::Library(rook_db::LibraryRefusal::InvalidKey) => Self::Operation { message },
             DataError::Library(refusal) => Self::Library {
                 refusal: refusal.into(),
@@ -132,6 +136,38 @@ pub fn library_folder_contents(database_path: String) -> Result<LibraryFolderCon
 fn device_key(key: Vec<u8>) -> Result<rook_db::DatabaseKey, RookError> {
     let key = Zeroizing::new(key);
     Ok(rook_db::device_key(&key).map_err(DataError::from)?)
+}
+
+/// The CSV's units: kilograms and kilometres, or pounds and miles (spec 011, D2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum CsvUnit {
+    Kilograms,
+    Pounds,
+}
+
+impl From<CsvUnit> for core::export::CsvUnit {
+    fn from(value: CsvUnit) -> Self {
+        match value {
+            CsvUnit::Kilograms => Self::Kilograms,
+            CsvUnit::Pounds => Self::Pounds,
+        }
+    }
+}
+
+/// One span of the device's time zone, so Rust writes local dates (spec 011, R5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ZoneSpan {
+    pub from_ms: i64,
+    pub offset_seconds: i32,
+}
+
+impl From<ZoneSpan> for core::export::ZoneSpan {
+    fn from(value: ZoneSpan) -> Self {
+        Self {
+            from_ms: value.from_ms,
+            offset_seconds: value.offset_seconds,
+        }
+    }
 }
 
 #[derive(Clone, Copy, uniffi::Enum)]
@@ -1937,6 +1973,24 @@ impl RookEngine {
     pub fn export_backup(&self, passphrase: String) -> Result<Vec<u8>, RookError> {
         self.with_database(|database| Ok(database.export_backup(passphrase)?))
     }
+
+    /// The archive as unencrypted JSON. Call only after the lifter confirms the warning.
+    pub fn export_archive_json(&self) -> Result<Vec<u8>, RookError> {
+        self.with_database(|database| Ok(database.export_archive_json()?))
+    }
+
+    /// Completed sets as unencrypted Strong-compatible CSV. Call only after the lifter
+    /// confirms the warning.
+    pub fn export_strong_csv(
+        &self,
+        unit: CsvUnit,
+        zone: Vec<ZoneSpan>,
+    ) -> Result<Vec<u8>, RookError> {
+        let zone: Vec<core::export::ZoneSpan> = zone.into_iter().map(Into::into).collect();
+        self.with_database(|database| {
+            Ok(database.export_strong_csv(unit.into(), &zone)?.into_bytes())
+        })
+    }
 }
 
 #[uniffi::export]
@@ -2138,6 +2192,29 @@ pub fn canonical_weight(weight: f64, unit: WeightUnit) -> Result<f64, RookError>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exports_cross_the_boundary_with_typed_errors() {
+        let directory = tempfile::tempdir().expect("directory");
+        let path = directory.path().join("synthetic.sqlite");
+        let engine =
+            RookEngine::create(path.to_string_lossy().into_owned(), vec![7; 32]).expect("engine");
+        let utc = vec![ZoneSpan {
+            from_ms: 0,
+            offset_seconds: 0,
+        }];
+        assert!(matches!(
+            engine.export_strong_csv(CsvUnit::Kilograms, utc),
+            Err(RookError::NothingToExport { .. })
+        ));
+        assert!(matches!(
+            engine.export_strong_csv(CsvUnit::Pounds, Vec::new()),
+            Err(RookError::Operation { .. })
+        ));
+        let json = String::from_utf8(engine.export_archive_json().expect("json")).expect("utf-8");
+        assert!(json.starts_with("{\n  \"version\": 11,"));
+        assert!(json.contains("\"workouts\": []"));
+    }
 
     fn plan(exercise_id: &str, name: &str, sets: u32) -> ExerciseDraft {
         ExerciseDraft {

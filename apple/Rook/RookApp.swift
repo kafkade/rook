@@ -7,6 +7,8 @@ struct RookApp: App {
     @Environment(\.scenePhase) private var phase
 
     init() {
+        // Unencrypted export copies left by a crash or termination (spec 011, FR-005).
+        ExportFiles.sweep()
         #if DEBUG
         // UI tests may skip UIKit animations so waits for idle stay short (#122).
         let environment = ProcessInfo.processInfo.environment

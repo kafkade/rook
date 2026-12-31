@@ -44,6 +44,7 @@ REQUIRED_NATIVE_TESTS = {
     "RookUITests/testCompletedWorkoutIsCorrectedFromHistory()",
     "RookUITests/testDeletingAWorkoutAsksForConfirmation()",
     "RookUITests/testEditedTimingChangesDuration()",
+    "RookUITests/testUnencryptedExportWarnsBeforeAnyFileAndShares()",
     "RookUITests/testPlateCalculatorLoadsTheBarFromTheSetRow()",
     "RookUITests/testCapturePlateCalculatorLightDarkAndLargeText()",
     "RookUITests/testInterruptedRestoreAfterMetadataWriteRequiresRetry()",
@@ -94,6 +95,10 @@ REQUIRED_NATIVE_TESTS = {
     "OrganizeTests/testEveryDragMapsToTheArrangementTheDroppedListShows()",
     "OrganizeTests/testNamedDrops()",
     "OrganizeTests/testWithoutFoldersRoutinesMoveInOneList()",
+    "ExportFilesTests/testWritesAProtectedFileThenRemovesAndSweeps()",
+    "ExportFilesTests/testAFailedWriteLeavesNoFolder()",
+    "ExportFilesTests/testASessionKeepsItsFileOnlyWhileSharing()",
+    "ExportFilesTests/testZoneSpansFollowDaylightSavingChanges()",
     "RecoveryTests/testARestoredBackupBringsBackTheRoutineFoldersAndOrder()",
 }
 

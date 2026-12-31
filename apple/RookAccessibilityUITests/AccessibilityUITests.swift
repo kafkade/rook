@@ -6,7 +6,8 @@ import XCTest
 /// confirmations) and spec 003 added (barbell rows' plate lines, the plate calculator, and
 /// Plates and bars), spec 004 added (generated warm-up rows and Settings → Warm-ups), and spec
 /// 005 added (record lines and records), and spec 006 added (the Progress list and the exercise
-/// page), and spec 007 added (folders on Routines, Organize, and the folder name sheet), at the default
+/// page), and spec 007 added (folders on Routines, Organize, and the folder name sheet), and spec 011
+/// added (the unencrypted export screen and its warning), at the default
 /// and the largest accessibility text size. Modeled on toku's
 /// `AccessibilityUITests`. Issues that come from system controls are allowed one by one in
 /// `isSystemIssue`, each with its reason; anything else fails with the element and the issue.
@@ -78,7 +79,41 @@ final class AccessibilityUITests: XCTestCase {
         try auditRoutineOrganization(largestText: true)
     }
 
+    @MainActor
+    func testUnencryptedExportScreensPassTheAccessibilityAudit() throws {
+        try auditUnencryptedExport(largestText: false)
+    }
+
+    @MainActor
+    func testUnencryptedExportScreensAtAccessibilityTextSize() throws {
+        try auditUnencryptedExport(largestText: true)
+    }
+
     // MARK: - Screens
+
+    @MainActor
+    private func auditUnencryptedExport(largestText: Bool) throws {
+        self.largestText = largestText
+        launch(fixture: "history-correction", largestText: largestText)
+        let settings = app.tabBars.buttons["Settings"]
+        try waitFor(settings, timeout: 30)
+        settings.tap()
+        let entry = app.buttons["export-data"]
+        try scrollTo(entry)
+        try raiseAboveTabBar(entry)
+        entry.tap()
+        // Audited from the top, as it opens: scrolled, the long footers pass under the bars.
+        let json = app.buttons.matching(NSPredicate(format: "label == %@", "JSON archive")).firstMatch
+        try waitFor(json)
+        try audit("unencrypted export, CSV")
+        json.tap()
+        try audit("unencrypted export, JSON")
+        let start = app.buttons["export-start"]
+        try scrollTo(start)
+        start.tap()
+        try waitFor(app.alerts["This file isn't encrypted"])
+        try audit("unencrypted export warning")
+    }
 
     /// Routines with folders, a collapsed one included, then Organize and the folder name sheet.
     @MainActor

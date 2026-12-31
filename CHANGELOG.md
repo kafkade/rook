@@ -125,6 +125,15 @@
   backups will use the shared age backup file with a fixed work factor, still
   restored beside the current library. Backups made before that change won't
   restore. An optional Face ID, Touch ID, or passcode lock is planned.
+- Take your data out without rook: Settings › Your data › Export unencrypted
+  copy shares a Strong-compatible CSV of your completed sets, in kilograms or
+  pounds, for other apps and spreadsheets, or the JSON archive with everything
+  rook holds. rook warns every time that the file isn't encrypted, and deletes
+  its own copy once you've saved or shared it. The encrypted backup stays the
+  default.
+- The archive and the CSV are documented in
+  [docs/archive-format.md](docs/archive-format.md), with every archive
+  version, and [docs/csv-export.md](docs/csv-export.md).
 
 ### Changed
 
