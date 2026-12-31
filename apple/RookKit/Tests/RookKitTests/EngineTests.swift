@@ -544,8 +544,44 @@ final class EngineTests: XCTestCase {
 
         let json = try engine.exportArchiveJson()
         let archive = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
-        XCTAssertEqual(archive["version"] as? Int, 11)
+        XCTAssertEqual(archive["version"] as? Int, 12)
         XCTAssertEqual((archive["workouts"] as? [Any])?.count, 1)
+        try engine.close()
+    }
+
+    func testStrongImportsCrossTheBindings() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let engine = try RookEngine.create(
+            path: directory.appendingPathComponent("import.sqlite").path,
+            key: Data(repeating: 13, count: 32)
+        )
+        let utc = [ZoneSpan(fromMs: 0, offsetSeconds: 0)]
+        let file = Data("""
+        Date,Workout Name,Duration,Exercise Name,Set Order,Weight,Reps,Distance,Seconds,Notes,Workout Notes,RPE
+        2025-03-03 07:30:00,Synthetic import,45m,Mystery Lift,1,135.0,8,0,0,,,8
+
+        """.utf8)
+        let choices = ImportChoices(unit: .pounds, targets: [])
+        let preview = try engine.previewStrongImport(file: file, choices: choices, zone: utc)
+        XCTAssertEqual(preview.newWorkouts, 1)
+        guard case .unstated = preview.units else { return XCTFail("units") }
+        XCTAssertEqual(preview.matches.first?.created, true)
+        let result = try engine.importStrong(
+            file: file, choices: choices, zone: utc, fingerprint: preview.fingerprint
+        )
+        XCTAssertEqual(result.sets, 1)
+        let workout = try XCTUnwrap(result.snapshot.history.first)
+        XCTAssertEqual(workout.routineName, "Synthetic import")
+        XCTAssertThrowsError(try engine.previewStrongImport(file: Data(), choices: choices, zone: utc)) { error in
+            guard case RookError.ImportRefused = error else { return XCTFail("\(error)") }
+        }
+        let batch = try XCTUnwrap(engine.importBatches().first)
+        XCTAssertEqual(batch.source, .strong)
+        XCTAssertEqual(try engine.previewBatchRemoval(batchId: batch.id).workouts, 1)
+        XCTAssertTrue(try engine.removeImportBatch(batchId: batch.id).history.isEmpty)
+        XCTAssertTrue(try engine.importBatches().isEmpty)
         try engine.close()
     }
 }

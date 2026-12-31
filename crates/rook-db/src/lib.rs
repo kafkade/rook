@@ -10,11 +10,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use age::secrecy::SecretString;
 use kafkade_store::{KeyCheckState, Repair};
 use rook_core::export::{CsvUnit, ExportError, ZoneSpan, strong_csv};
+use rook_core::import::{
+    ImportBatchSummary, ImportChoices, ImportError, ImportPreview, ImportSummary, batch_summaries,
+    plan_batch_removal, plan_strong_import,
+};
 use rook_core::{
     ARCHIVE_VERSION, Archive, Effort, Exercise, ExerciseDraft, ExerciseInput, HistoryEdit,
-    MAX_EXERCISE_NOTE_CHARS, MAX_SET_NOTE_CHARS, MAX_SETS, MAX_WORKOUT_NOTE_CHARS, MergePreview,
-    PlateInventory, PreferencesPatch, Routine, RoutineLayout, SetKind, SetPatch, Settings,
-    ValidationError, WarmupScheme, WeightUnit, Workout, WorkoutSet, apply_patch, catalog,
+    ImportBatch, MAX_EXERCISE_NOTE_CHARS, MAX_SET_NOTE_CHARS, MAX_SETS, MAX_WORKOUT_NOTE_CHARS,
+    MergePreview, PlateInventory, PreferencesPatch, Routine, RoutineLayout, SetKind, SetPatch,
+    Settings, ValidationError, WarmupScheme, WeightUnit, Workout, WorkoutSet, apply_patch, catalog,
     clean_note, copy_values, create_user_exercise, edit_user_exercise, fill_entered_units,
     merge_exercises, merge_preview, migrate_v1, reset_targets_for, set_user_exercise_archived, v1,
     validate_id,
@@ -30,6 +34,15 @@ pub use library::{
 };
 
 pub const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
+
+/// What removing an import would delete and keep (spec 012, research R11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BatchRemovalPreview {
+    pub workouts: u32,
+    pub edited: u32,
+    pub exercises_removed: u32,
+    pub exercises_kept: u32,
+}
 /// Wall-clock milliseconds since the Unix epoch, negative for pre-epoch clocks.
 fn now_ms() -> i64 {
     match SystemTime::now().duration_since(UNIX_EPOCH) {
@@ -65,6 +78,24 @@ pub enum DataError {
     /// An unencrypted export had nothing to include (spec 011, FR-014).
     #[error("{0}")]
     NothingToExport(String),
+    /// A Strong file that can't be imported at all; nothing changed (spec 012, FR-015, FR-016).
+    #[error("{0}")]
+    ImportRefused(String),
+    /// An import with no new workout; nothing changed (spec 012).
+    #[error("{0}")]
+    NothingToImport(String),
+}
+
+impl From<ImportError> for DataError {
+    fn from(error: ImportError) -> Self {
+        let message = error.to_string();
+        match error {
+            ImportError::Refused(_) => Self::ImportRefused(message),
+            ImportError::NothingToImport => Self::NothingToImport(message),
+            ImportError::Changed => Self::Conflict(message),
+            ImportError::Invalid(_) => Self::State(message),
+        }
+    }
 }
 
 impl From<ExportError> for DataError {
@@ -1091,6 +1122,120 @@ impl Database {
         Ok(strong_csv(&self.archive()?, unit, zone)?)
     }
 
+    /// Plans importing a Strong CSV and returns what it would add; writes nothing
+    /// (spec 012, research R10).
+    pub fn preview_strong_import(
+        &self,
+        file: &[u8],
+        choices: &ImportChoices,
+        zone: &[ZoneSpan],
+    ) -> Result<ImportPreview, DataError> {
+        Ok(plan_strong_import(file, choices, &self.archive()?, zone, now_ms())?.preview)
+    }
+
+    /// Rebuilds the import inside one write transaction and commits it only if it matches the
+    /// preview the lifter confirmed (FR-003, FR-014).
+    pub fn import_strong(
+        &mut self,
+        file: &[u8],
+        choices: &ImportChoices,
+        zone: &[ZoneSpan],
+        fingerprint: &str,
+    ) -> Result<ImportSummary, DataError> {
+        self.import_strong_observed(file, choices, zone, fingerprint, || Ok(()))
+    }
+
+    fn import_strong_observed(
+        &mut self,
+        file: &[u8],
+        choices: &ImportChoices,
+        zone: &[ZoneSpan],
+        fingerprint: &str,
+        before_commit: impl FnOnce() -> Result<(), DataError>,
+    ) -> Result<ImportSummary, DataError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut state = read_archive(&transaction)?;
+        let plan = plan_strong_import(file, choices, &state, zone, now_ms())?;
+        let summary = plan.commit(choices, fingerprint)?;
+        state.exercises.extend(plan.exercises.iter().cloned());
+        state.workouts.extend(plan.workouts.iter().cloned());
+        state.imports.extend(plan.batch.iter().cloned());
+        state.validate()?;
+        for exercise in &plan.exercises {
+            transaction.execute(
+                "INSERT INTO exercises (id, body) VALUES (?1, ?2)",
+                params![exercise.id, serde_json::to_string(exercise)?],
+            )?;
+        }
+        for workout in &plan.workouts {
+            write_workout(&transaction, workout)?;
+        }
+        if let Some(batch) = &plan.batch {
+            write_batch(&transaction, batch)?;
+        }
+        before_commit()?;
+        transaction.commit()?;
+        Ok(summary)
+    }
+
+    /// Every import, newest first (spec 012, FR-013).
+    pub fn import_batches(&self) -> Result<Vec<ImportBatchSummary>, DataError> {
+        Ok(batch_summaries(&self.archive()?))
+    }
+
+    /// What removing import `id` would delete and keep; writes nothing (research R11).
+    pub fn preview_batch_removal(&self, id: &str) -> Result<BatchRemovalPreview, DataError> {
+        let removal = plan_batch_removal(&self.archive()?, id)?;
+        Ok(BatchRemovalPreview {
+            workouts: u32::try_from(removal.workouts.len()).unwrap_or(u32::MAX),
+            edited: removal.edited,
+            exercises_removed: u32::try_from(removal.remove_exercises.len()).unwrap_or(u32::MAX),
+            exercises_kept: u32::try_from(removal.keep_exercises.len()).unwrap_or(u32::MAX),
+        })
+    }
+
+    /// Removes import `id` in one transaction (FR-013, FR-014; D2 = A).
+    pub fn remove_import_batch(&mut self, id: &str) -> Result<(), DataError> {
+        self.remove_import_batch_observed(id, || Ok(()))
+    }
+
+    fn remove_import_batch_observed(
+        &mut self,
+        id: &str,
+        before_commit: impl FnOnce() -> Result<(), DataError>,
+    ) -> Result<(), DataError> {
+        validate_id(id)?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut state = read_archive(&transaction)?;
+        let removal = plan_batch_removal(&state, id)?;
+        removal.apply(&mut state, id);
+        state.validate()?;
+        for workout in &removal.workouts {
+            transaction.execute("DELETE FROM workouts WHERE id = ?1", [workout])?;
+        }
+        for exercise in &removal.remove_exercises {
+            transaction.execute("DELETE FROM exercises WHERE id = ?1", [exercise])?;
+        }
+        for exercise in state
+            .exercises
+            .iter()
+            .filter(|exercise| removal.keep_exercises.contains(&exercise.id))
+        {
+            transaction.execute(
+                "UPDATE exercises SET body = ?2 WHERE id = ?1",
+                params![exercise.id, serde_json::to_string(exercise)?],
+            )?;
+        }
+        transaction.execute("DELETE FROM imports WHERE id = ?1", [id])?;
+        before_commit()?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     pub fn create_restored(
         path: &Path,
         key: &DatabaseKey,
@@ -1145,6 +1290,7 @@ impl Database {
         transaction.execute("DELETE FROM exercises", [])?;
         transaction.execute("DELETE FROM routines", [])?;
         transaction.execute("DELETE FROM workouts", [])?;
+        transaction.execute("DELETE FROM imports", [])?;
         write_settings(&transaction, &archive.settings)?;
         write_records(&transaction, archive)?;
         write_layout(&transaction, &archive.layout)?;
@@ -1198,6 +1344,7 @@ fn read_records(connection: &Connection) -> Result<Archive, DataError> {
             "SELECT body FROM workouts ORDER BY started_ms DESC, id",
         )?,
         layout: RoutineLayout::default(),
+        imports: read_bodies(connection, "SELECT body FROM imports ORDER BY id")?,
     })
 }
 
@@ -1243,9 +1390,12 @@ fn write_workout(transaction: &Transaction<'_>, workout: &Workout) -> Result<(),
     Ok(())
 }
 
-/// Upserts every exercise, routine, and workout of a validated archive. The
+/// Upserts every exercise, routine, workout, and import batch of a validated archive. The
 /// arrangement is separate, because migrations before schema 12 have no table for it.
 fn write_records(transaction: &Transaction<'_>, archive: &Archive) -> Result<(), DataError> {
+    for batch in &archive.imports {
+        write_batch(transaction, batch)?;
+    }
     for exercise in &archive.exercises {
         transaction.execute(
             "INSERT INTO exercises (id, body) VALUES (?1, ?2)
@@ -1272,6 +1422,15 @@ fn write_records(transaction: &Transaction<'_>, archive: &Archive) -> Result<(),
             ],
         )?;
     }
+    Ok(())
+}
+
+fn write_batch(transaction: &Transaction<'_>, batch: &ImportBatch) -> Result<(), DataError> {
+    transaction.execute(
+        "INSERT INTO imports (id, body) VALUES (?1, ?2)
+         ON CONFLICT(id) DO UPDATE SET body = excluded.body",
+        params![batch.id, serde_json::to_string(batch)?],
+    )?;
     Ok(())
 }
 
@@ -1309,6 +1468,13 @@ pub fn parse_archive(plaintext: &[u8]) -> Result<Archive, DataError> {
             let mut archive: Archive = serde_json::from_slice(plaintext).map_err(|_| invalid())?;
             archive.version = ARCHIVE_VERSION;
             archive.layout = RoutineLayout::starting(&archive.routines);
+            archive
+        }
+        // Version 12 adds imports (spec 012); a version 11 archive has none.
+        11 => {
+            let mut archive: Archive = serde_json::from_slice(plaintext).map_err(|_| invalid())?;
+            archive.version = ARCHIVE_VERSION;
+            archive.imports.clear();
             archive
         }
         ARCHIVE_VERSION => serde_json::from_slice(plaintext).map_err(|_| invalid())?,
@@ -1362,6 +1528,474 @@ pub fn decrypt_backup(ciphertext: &[u8], passphrase: String) -> Result<Archive, 
         ));
     }
     parse_archive(&plaintext)
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+    use rook_core::import::{ImportChoices, ImportTarget, TargetChoice};
+    use rook_core::{RecordBook, exercise_histories};
+    use tempfile::TempDir;
+
+    const NO_UNIT: &[u8] = include_bytes!("../../rook-core/tests/fixtures/strong/no-unit.csv");
+    const UTC: [ZoneSpan; 1] = [ZoneSpan {
+        from_ms: 0,
+        offset_seconds: 0,
+    }];
+    const PHRASE: &str = "synthetic import fixture passphrase";
+
+    fn kilograms() -> ImportChoices {
+        ImportChoices {
+            unit: Some(CsvUnit::Kilograms),
+            targets: Vec::new(),
+        }
+    }
+
+    /// A library with a routine, a finished workout, and a user exercise.
+    fn library(directory: &TempDir, name: &str) -> Database {
+        let mut database = Database::create(
+            &directory.path().join(name),
+            &DatabaseKey::from_bytes(&[29; 32]),
+        )
+        .expect("synthetic database");
+        database
+            .save_routine(
+                None,
+                "Synthetic day".into(),
+                vec![ExerciseDraft {
+                    id: None,
+                    exercise_id: None,
+                    name: "Synthetic press".into(),
+                    sets: 1,
+                    reps: 8,
+                    weight_kg: 42.5,
+                    rest_seconds: 90,
+                    measure: Some(rook_core::MeasureType::WeightReps),
+                    target_seconds: None,
+                    target_distance: None,
+                    distance_unit: None,
+                }],
+            )
+            .expect("routine");
+        let routine = database.archive().expect("archive").routines[0].id.clone();
+        database.start_workout(&routine).expect("start");
+        let set = database.archive().expect("archive").workouts[0].exercises[0].sets[0]
+            .id
+            .clone();
+        database
+            .update_set(&set, SetPatch::default(), Some(true))
+            .expect("complete");
+        database.finish_workout().expect("finish");
+        database
+    }
+
+    fn sorted(mut archive: Archive) -> Archive {
+        archive.sort_canonical();
+        archive
+    }
+
+    fn import(database: &mut Database) -> rook_core::import::ImportSummary {
+        let preview = database
+            .preview_strong_import(NO_UNIT, &kilograms(), &UTC)
+            .expect("preview");
+        database
+            .import_strong(NO_UNIT, &kilograms(), &UTC, &preview.fingerprint)
+            .expect("import")
+    }
+
+    #[test]
+    fn preview_writes_nothing_and_import_only_adds() {
+        let directory = TempDir::new().expect("directory");
+        let mut database = library(&directory, "rook.sqlite");
+        let before = sorted(database.archive().expect("archive"));
+        let preview = database
+            .preview_strong_import(NO_UNIT, &kilograms(), &UTC)
+            .expect("preview");
+        assert_eq!(
+            sorted(database.archive().expect("archive")),
+            before,
+            "FR-003"
+        );
+        assert_eq!((preview.new_workouts, preview.new_sets), (2, 8));
+
+        let summary = database
+            .import_strong(NO_UNIT, &kilograms(), &UTC, &preview.fingerprint)
+            .expect("import");
+        assert_eq!(
+            (summary.workouts, summary.sets, summary.exercises_created),
+            (2, 8, 1)
+        );
+        let after = sorted(database.archive().expect("archive"));
+        for exercise in &before.exercises {
+            assert!(after.exercises.contains(exercise), "FR-005");
+        }
+        for workout in &before.workouts {
+            assert!(after.workouts.contains(workout), "FR-005");
+        }
+        assert_eq!(
+            (after.routines, after.settings, after.layout),
+            (before.routines, before.settings, before.layout)
+        );
+        assert_eq!(after.imports.len(), 1);
+        let batch = &after.imports[0];
+        assert_eq!(batch.id, summary.batch_id);
+        assert_eq!(batch.workouts.len(), 2);
+        let marked: Vec<_> = after
+            .workouts
+            .iter()
+            .filter(|workout| workout.import_batch.as_deref() == Some(batch.id.as_str()))
+            .collect();
+        assert_eq!(marked.len(), 2);
+        assert_eq!(
+            after
+                .exercises
+                .iter()
+                .filter(|exercise| exercise.import_batch.as_deref() == Some(batch.id.as_str()))
+                .count(),
+            1
+        );
+        let histories = exercise_histories(&after.workouts);
+        let running = histories
+            .iter()
+            .find(|history| history.exercise_id == "rook:running")
+            .expect("FR-018: progress includes imported sets");
+        assert_eq!(running.sessions.len(), 1);
+        let records = RecordBook::build(&after.workouts);
+        let lift = marked
+            .iter()
+            .flat_map(|workout| &workout.exercises)
+            .find(|row| row.name == "Mystery Lift")
+            .expect("imported lift");
+        assert!(
+            records.series.iter().any(|series| {
+                series.exercise_id == lift.exercise_id
+                    && series
+                        .records
+                        .iter()
+                        .any(|record| record.set_id.as_deref() == Some(lift.sets[0].id.as_str()))
+            }),
+            "FR-018: imported sets hold records"
+        );
+    }
+
+    #[test]
+    fn a_changed_library_a_repeat_or_a_failure_changes_nothing() {
+        let directory = TempDir::new().expect("directory");
+        let mut database = library(&directory, "rook.sqlite");
+        let preview = database
+            .preview_strong_import(NO_UNIT, &kilograms(), &UTC)
+            .expect("preview");
+        database
+            .create_exercise(ExerciseInput {
+                name: "Synthetic other".into(),
+                measure: rook_core::MeasureType::WeightReps,
+                equipment: None,
+                primary_muscles: Vec::new(),
+                secondary_muscles: Vec::new(),
+            })
+            .expect("exercise");
+        let before = sorted(database.archive().expect("archive"));
+        assert!(matches!(
+            database.import_strong(NO_UNIT, &kilograms(), &UTC, &preview.fingerprint),
+            Err(DataError::Conflict(_))
+        ));
+        assert_eq!(sorted(database.archive().expect("archive")), before);
+
+        let failed = database.import_strong_observed(
+            NO_UNIT,
+            &kilograms(),
+            &UTC,
+            &database
+                .preview_strong_import(NO_UNIT, &kilograms(), &UTC)
+                .expect("preview")
+                .fingerprint,
+            || Err(DataError::State("interrupted".into())),
+        );
+        assert!(failed.is_err());
+        assert_eq!(
+            sorted(database.archive().expect("archive")),
+            before,
+            "FR-014"
+        );
+
+        database
+            .connection
+            .execute_batch(
+                "CREATE TEMP TRIGGER full BEFORE INSERT ON imports BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )
+            .expect("trigger");
+        let preview = database
+            .preview_strong_import(NO_UNIT, &kilograms(), &UTC)
+            .expect("preview");
+        assert!(matches!(
+            database.import_strong(NO_UNIT, &kilograms(), &UTC, &preview.fingerprint),
+            Err(DataError::Sql(_))
+        ));
+        assert_eq!(
+            sorted(database.archive().expect("archive")),
+            before,
+            "FR-019"
+        );
+        database
+            .connection
+            .execute_batch("DROP TRIGGER full;")
+            .expect("drop");
+
+        import(&mut database);
+        let imported = sorted(database.archive().expect("archive"));
+        let again = database
+            .preview_strong_import(NO_UNIT, &kilograms(), &UTC)
+            .expect("preview");
+        assert_eq!((again.new_workouts, again.already_imported), (0, 2));
+        assert!(matches!(
+            database.import_strong(NO_UNIT, &kilograms(), &UTC, &again.fingerprint),
+            Err(DataError::NothingToImport(_))
+        ));
+        assert_eq!(
+            sorted(database.archive().expect("archive")),
+            imported,
+            "SC-004"
+        );
+    }
+
+    #[test]
+    fn imports_survive_backup_and_restore_and_stay_imported() {
+        let directory = TempDir::new().expect("directory");
+        let mut database = library(&directory, "rook.sqlite");
+        import(&mut database);
+        let backup = database.export_backup(PHRASE.into()).expect("backup");
+        let restored = Database::create_restored(
+            &directory.path().join("restored.sqlite"),
+            &DatabaseKey::from_bytes(&[31; 32]),
+            backup,
+            PHRASE.into(),
+        )
+        .expect("restore");
+        assert_eq!(
+            sorted(restored.archive().expect("archive")),
+            sorted(database.archive().expect("archive")),
+            "FR-020"
+        );
+        let again = restored
+            .preview_strong_import(NO_UNIT, &kilograms(), &UTC)
+            .expect("preview");
+        assert_eq!(again.new_workouts, 0, "FR-011 after restore");
+        let json = String::from_utf8(database.export_archive_json().expect("json")).expect("utf-8");
+        assert!(json.contains("\"imports\"") && json.contains("\"import_batch\""));
+    }
+
+    #[test]
+    fn removing_a_batch_restores_the_library_before_it() {
+        let directory = TempDir::new().expect("directory");
+        let mut database = library(&directory, "rook.sqlite");
+        let before = sorted(database.archive().expect("archive"));
+        let first = import(&mut database).batch_id;
+        let newer: &[u8] = include_bytes!("../../rook-core/tests/fixtures/strong/newer.csv");
+        let preview = database
+            .preview_strong_import(newer, &kilograms(), &UTC)
+            .expect("preview");
+        let second = database
+            .import_strong(newer, &kilograms(), &UTC, &preview.fingerprint)
+            .expect("second import")
+            .batch_id;
+        let batches = database.import_batches().expect("batches");
+        assert_eq!(batches.len(), 2);
+        assert_eq!(batches[0].id, second, "newest first");
+        assert_eq!((batches[1].workouts, batches[1].exercises), (2, 1));
+
+        // Edit one imported workout, and use the created exercise in a routine.
+        let archive = database.archive().expect("archive");
+        let pushed = archive
+            .workouts
+            .iter()
+            .find(|workout| workout.routine_name == "Synthetic Push")
+            .expect("push")
+            .clone();
+        let mut edit = database.begin_history_edit(&pushed.id).expect("edit");
+        edit.set_workout_note(Some("Edited after import".into()))
+            .expect("note");
+        database.save_history_edit(&edit).expect("save");
+        let created = archive
+            .exercises
+            .iter()
+            .find(|exercise| exercise.import_batch.as_deref() == Some(first.as_str()))
+            .expect("created")
+            .clone();
+
+        let removal = database.preview_batch_removal(&first).expect("preview");
+        assert_eq!(
+            (
+                removal.workouts,
+                removal.edited,
+                removal.exercises_removed,
+                removal.exercises_kept
+            ),
+            (2, 1, 0, 1),
+            "the second import's workouts use the created exercise"
+        );
+        let failed = database
+            .remove_import_batch_observed(&first, || Err(DataError::State("interrupted".into())));
+        assert!(failed.is_err());
+        assert_eq!(
+            database.import_batches().expect("batches").len(),
+            2,
+            "FR-014"
+        );
+
+        database.remove_import_batch(&first).expect("remove");
+        let after = sorted(database.archive().expect("archive"));
+        assert_eq!(after.imports.len(), 1);
+        assert!(
+            after
+                .workouts
+                .iter()
+                .all(|workout| workout.import_batch.as_deref() != Some(first.as_str()))
+        );
+        let kept = after
+            .exercises
+            .iter()
+            .find(|exercise| exercise.id == created.id)
+            .expect("kept: the later import uses it");
+        assert_eq!(
+            kept.import_batch, None,
+            "a kept exercise is the lifter's now"
+        );
+        assert!(
+            after
+                .workouts
+                .iter()
+                .any(|workout| workout.routine_name == "Synthetic Pull"),
+            "the later import stays"
+        );
+
+        database
+            .remove_import_batch(&second)
+            .expect("remove second");
+        let mut cleared = sorted(database.archive().expect("archive"));
+        cleared
+            .exercises
+            .retain(|exercise| exercise.id != created.id);
+        assert_eq!(
+            cleared, before,
+            "SC-005: back to the library before both imports, apart from the kept exercise"
+        );
+        assert!(
+            rook_core::RecordBook::build(&cleared.workouts)
+                .series
+                .iter()
+                .all(|series| series.exercise_id != created.id)
+        );
+        assert!(matches!(
+            database.preview_batch_removal(&first),
+            Err(DataError::State(_))
+        ));
+    }
+
+    #[test]
+    fn removal_keeps_exercises_routines_settings_or_an_active_workout_use() {
+        let directory = TempDir::new().expect("directory");
+        let mut database = library(&directory, "rook.sqlite");
+        let batch = import(&mut database).batch_id;
+        let created = database
+            .archive()
+            .expect("archive")
+            .exercises
+            .into_iter()
+            .find(|exercise| exercise.import_batch.as_deref() == Some(batch.as_str()))
+            .expect("created");
+        database
+            .save_routine(
+                None,
+                "Synthetic uses it".into(),
+                vec![ExerciseDraft {
+                    id: None,
+                    exercise_id: Some(created.id.clone()),
+                    name: created.name.clone(),
+                    sets: 1,
+                    reps: 5,
+                    weight_kg: 20.0,
+                    rest_seconds: 90,
+                    measure: Some(created.measure),
+                    target_seconds: None,
+                    target_distance: None,
+                    distance_unit: None,
+                }],
+            )
+            .expect("routine");
+        let removal = database.preview_batch_removal(&batch).expect("preview");
+        assert_eq!((removal.exercises_removed, removal.exercises_kept), (0, 1));
+        database.remove_import_batch(&batch).expect("remove");
+        let archive = database.archive().expect("archive");
+        assert!(archive.imports.is_empty());
+        assert!(
+            archive
+                .exercises
+                .iter()
+                .any(|exercise| exercise.id == created.id)
+        );
+        assert!(
+            archive
+                .workouts
+                .iter()
+                .all(|workout| workout.import_batch.is_none())
+        );
+
+        let directory = TempDir::new().expect("directory");
+        let mut plain = library(&directory, "plain.sqlite");
+        let batch = import(&mut plain).batch_id;
+        let removal = plain.preview_batch_removal(&batch).expect("preview");
+        assert_eq!(
+            (
+                removal.workouts,
+                removal.edited,
+                removal.exercises_removed,
+                removal.exercises_kept
+            ),
+            (2, 0, 1, 0)
+        );
+        plain.remove_import_batch(&batch).expect("remove");
+        let archive = plain.archive().expect("archive");
+        assert!(
+            archive
+                .exercises
+                .iter()
+                .all(|exercise| exercise.import_batch.is_none())
+        );
+        assert_eq!(archive.workouts.len(), 1, "the lifter's own workout stays");
+    }
+
+    #[test]
+    fn choices_and_units_are_required_at_commit() {
+        let directory = TempDir::new().expect("directory");
+        let mut database = library(&directory, "rook.sqlite");
+        let none = ImportChoices::default();
+        let preview = database
+            .preview_strong_import(NO_UNIT, &none, &UTC)
+            .expect("preview");
+        assert!(matches!(
+            database.import_strong(NO_UNIT, &none, &UTC, &preview.fingerprint),
+            Err(DataError::State(_))
+        ));
+        let wrong = ImportChoices {
+            unit: Some(CsvUnit::Kilograms),
+            targets: vec![ImportTarget {
+                name: "Running".into(),
+                choice: TargetChoice::Existing("rook:barbell-back-squat".into()),
+            }],
+        };
+        let preview = database
+            .preview_strong_import(NO_UNIT, &wrong, &UTC)
+            .expect("preview");
+        assert!(preview.matches.iter().any(|found| !found.fits));
+        assert!(matches!(
+            database.import_strong(NO_UNIT, &wrong, &UTC, &preview.fingerprint),
+            Err(DataError::State(_))
+        ));
+        assert!(matches!(
+            database.preview_strong_import(b"not, a, strong, file\n", &kilograms(), &UTC),
+            Err(DataError::ImportRefused(_))
+        ));
+    }
 }
 
 #[cfg(test)]
@@ -1420,7 +2054,7 @@ mod export_tests {
         let json = database.export_archive_json().expect("json");
         let text = String::from_utf8(json.clone()).expect("utf-8");
         assert!(
-            text.contains("\n  \"version\": 11,"),
+            text.contains(&format!("\n  \"version\": {ARCHIVE_VERSION},")),
             "pretty-printed, version stated"
         );
         let exported: Archive = serde_json::from_slice(&json).expect("parses");
@@ -2401,7 +3035,7 @@ mod recovery_tests {
             library::MIGRATIONS
                 .progress(&store.connection)
                 .expect("progress"),
-            kafkade_store::Progress::At { step: 1, last: 1 }
+            kafkade_store::Progress::At { step: 2, last: 2 }
         );
         let archive = store.archive().expect("archive");
         assert!(archive.exercises.is_empty() && archive.routines.is_empty());
@@ -2899,7 +3533,8 @@ mod recovery_tests {
         store.create_routine_folder("Folder", None).expect("folder");
         let current = store.archive().expect("archive");
         let expected = alphabetical(current.clone());
-        for version in 2..ARCHIVE_VERSION {
+        // Version 11 introduced the arrangement, so from 11 on it is read as stored.
+        for version in 2..11 {
             let mut json = serde_json::to_value(&current).expect("json");
             json["version"] = version.into();
             let ignored = serde_json::to_vec(&json).expect("with a layout");
@@ -3064,5 +3699,114 @@ mod recovery_tests {
                 if committed { expected } else { original }
             );
         }
+    }
+
+    /// A finished workout and a user exercise marked as imported by one batch (spec 012).
+    fn with_import(mut archive: Archive) -> Archive {
+        let batch = new_id();
+        let mut exercise = rook_core::Exercise::user("Synthetic imported lift").expect("exercise");
+        exercise.import_batch = Some(batch.clone());
+        archive.exercises.push(exercise);
+        let workout = archive
+            .workouts
+            .iter_mut()
+            .find(|workout| workout.finished_ms.is_some())
+            .expect("finished workout");
+        workout.import_batch = Some(batch.clone());
+        archive.imports.push(rook_core::ImportBatch {
+            id: batch,
+            source: rook_core::ImportSource::Strong,
+            imported_ms: 1_767_225_600_000,
+            workouts: vec![rook_core::ImportedWorkout {
+                key: "2026-01-01 07:30:00\u{1f}synthetic".into(),
+                digest: "a".repeat(64),
+            }],
+        });
+        archive.validate().expect("valid");
+        archive
+    }
+
+    #[test]
+    fn migration_step_two_adds_imports_to_a_step_one_library_keeping_its_records() {
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("step1.sqlite");
+        let app = library::app_id().expect("app");
+        let old = kafkade_store::create(
+            &path,
+            &key(),
+            &app,
+            library::PROVIDER,
+            &library::MIGRATIONS,
+            1,
+        )
+        .expect("step 1 library");
+        let exercise = rook_core::Exercise::user("Synthetic step one").expect("exercise");
+        let connection = old.into_connection();
+        connection
+            .execute(
+                "INSERT INTO exercises (id, body) VALUES (?1, ?2)",
+                params![exercise.id, serde_json::to_string(&exercise).expect("json")],
+            )
+            .expect("insert");
+        assert!(
+            connection.prepare("SELECT 1 FROM imports").is_err(),
+            "step 1 has no imports table"
+        );
+        drop(connection);
+
+        let store = reopen(&path).expect("migrated");
+        assert_eq!(
+            library::MIGRATIONS
+                .progress(&store.connection)
+                .expect("progress"),
+            kafkade_store::Progress::At { step: 2, last: 2 }
+        );
+        let archive = store.archive().expect("archive");
+        assert_eq!(archive.exercises, vec![exercise]);
+        assert!(archive.imports.is_empty());
+    }
+
+    #[test]
+    fn imports_survive_backup_and_restore_and_older_archives_have_none() {
+        let directory = TempDir::new().expect("fixture");
+        let (mut store, _) = finished_fixture(&directory.path().join("source.sqlite"), "Synthetic");
+        let archive = with_import(store.archive().expect("archive"));
+        store.replace_archive(&archive, None).expect("write");
+        let mut stored = store.archive().expect("archive");
+        stored.sort_canonical();
+        let mut expected = archive.clone();
+        expected.sort_canonical();
+        assert_eq!(stored, expected, "the store reads back batches and marks");
+
+        let backup = store.export_backup(PHRASE.into()).expect("backup");
+        let restored = Database::create_restored(
+            &directory.path().join("restored.sqlite"),
+            &key(),
+            backup,
+            PHRASE.into(),
+        )
+        .expect("restore");
+        let mut restored = restored.archive().expect("archive");
+        restored.sort_canonical();
+        assert_eq!(restored, expected, "a version 12 backup keeps its imports");
+
+        let (other, _) = finished_fixture(&directory.path().join("other.sqlite"), "Other");
+        let replacement = other.archive().expect("archive");
+        store.replace_archive(&replacement, None).expect("replace");
+        assert!(
+            store.archive().expect("archive").imports.is_empty(),
+            "a restore replaces batches"
+        );
+
+        let mut json = serde_json::to_value(&replacement).expect("json");
+        json["version"] = 11.into();
+        let older = parse_archive(&serde_json::to_vec(&json).expect("v11")).expect("parse");
+        assert!(older.imports.is_empty());
+        assert_eq!(older.version, ARCHIVE_VERSION);
+        assert_eq!(older.workouts, replacement.workouts);
+        assert_eq!(
+            older.layout, replacement.layout,
+            "version 11 keeps its arrangement"
+        );
     }
 }

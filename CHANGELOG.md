@@ -134,6 +134,17 @@
 - The archive and the CSV are documented in
   [docs/archive-format.md](docs/archive-format.md), with every archive
   version, and [docs/csv-export.md](docs/csv-export.md).
+- Bring your history from Strong: Settings › Your data › Import from Strong
+  reads Strong's CSV export in any of its three layouts, shows what it found
+  before saving anything, asks for the units only when the file doesn't say,
+  and matches Strong's exercise names to rook's library, which you can change
+  on the preview. Importing again adds only new workouts, and Imported history
+  removes an import and everything it added. See
+  [docs/csv-import.md](docs/csv-import.md).
+- Backups and unencrypted JSON copies are now archive version 12, which keeps
+  the list of imports; the library moves to its second storage step. Older
+  builds of rook can't open the library or restore these backups. Older
+  backups still restore.
 
 ### Changed
 

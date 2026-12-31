@@ -1,0 +1,11 @@
+Date,Workout Name,Duration,Exercise Name,Set Order,Weight,Reps,Distance,Seconds,Notes,Workout Notes,RPE
+2025-03-03 07:30:00,Synthetic Push,1h 5m,Bench Press (Barbell),W,40.0,10,0,0,,"Felt good, slept 8h",
+2025-03-03 07:30:00,Synthetic Push,1h 5m,Bench Press (Barbell),1,80.0,5,0,0,"Paused, ""tempo"" reps","Felt good, slept 8h",8
+2025-03-03 07:30:00,Synthetic Push,1h 5m,Bench Press (Barbell),2,80.0,5,0,0,,"Felt good, slept 8h",8.5
+2025-03-03 07:30:00,Synthetic Push,1h 5m,Bench Press (Barbell),Rest Timer,0,0,0,90,,"Felt good, slept 8h",
+2025-03-03 07:30:00,Synthetic Push,1h 5m,Bench Press (Barbell),D,60.0,10,0,0,,"Felt good, slept 8h",
+2025-03-03 07:30:00,Synthetic Push,1h 5m,Plank,1,0,0,0,60,"line one
+line two","Felt good, slept 8h",
+2025-03-05 18:00:00,Synthetic Run,32m,Running,1,0,0,5.0,1800,,,
+2025-03-05 18:00:00,Synthetic Run,32m,Mystery Lift,1,20.0,12,0,0,,,
+2025-03-05 18:00:00,Synthetic Run,32m,Mystery Lift,F,15.0,8,0,0,,,

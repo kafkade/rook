@@ -94,6 +94,7 @@ pub fn create_user_exercise(
 ) -> Result<Exercise, ValidationError> {
     reject_collision(user, &input.name, None)?;
     let mut exercise = Exercise {
+        import_batch: None,
         id: new_id(),
         name: String::new(),
         measure: MeasureType::WeightReps,
@@ -529,6 +530,7 @@ mod tests {
             distance_unit: None,
         };
         let workout = |started_ms, finished_ms, exercises| Workout {
+            import_batch: None,
             id: new_id(),
             routine_id: Some(new_id()),
             routine_name: "Synthetic".into(),
@@ -543,6 +545,7 @@ mod tests {
             note: None,
         };
         let mut archive = Archive {
+            imports: Vec::new(),
             version: ARCHIVE_VERSION,
             settings: Settings::default(),
             exercises: vec![source.clone(), other.clone()],

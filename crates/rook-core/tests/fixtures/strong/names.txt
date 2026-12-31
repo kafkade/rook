@@ -1,0 +1,4 @@
+# Strong exercise names seen in public sources (research R7). One per line: name, a tab, the source.
+# Lines starting with # are comments. Never guess a name: add it only with a source.
+Bench Press (Barbell)	https://github.com/smyrick/sugarwod-to-hevy/blob/main/docs/STRONG_FORMAT.md; https://gymlog.info/analyze/strong-workout-data/
+Squat (Barbell)	https://github.com/smyrick/sugarwod-to-hevy/blob/main/docs/STRONG_FORMAT.md

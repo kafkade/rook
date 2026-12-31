@@ -86,6 +86,34 @@ pub fn offset_at(spans: &[ZoneSpan], instant_ms: i64) -> i32 {
     spans[index.saturating_sub(1)].offset_seconds
 }
 
+/// The instant, in milliseconds, whose local time is `local_seconds` (seconds since
+/// 1970-01-01T00:00 on the local clock), for imports (spec 012, research R4). A local time that
+/// occurs twice takes the earlier instant; one skipped by a change uses the offset in force
+/// before it. `spans` must have passed `validate_zone`.
+pub fn instant_for_local(local_seconds: i64, spans: &[ZoneSpan]) -> i64 {
+    let mut earliest: Option<i64> = None;
+    for span in spans {
+        let instant = (local_seconds - i64::from(span.offset_seconds)) * 1_000;
+        if offset_at(spans, instant) == span.offset_seconds {
+            earliest = Some(earliest.map_or(instant, |found| found.min(instant)));
+        }
+    }
+    if let Some(instant) = earliest {
+        return instant;
+    }
+    for pair in spans.windows(2) {
+        let (before, after) = (
+            i64::from(pair[0].offset_seconds),
+            i64::from(pair[1].offset_seconds),
+        );
+        let change = pair[1].from_ms.div_euclid(1_000);
+        if after > before && (change + before..change + after).contains(&local_seconds) {
+            return (local_seconds - before) * 1_000;
+        }
+    }
+    (local_seconds - i64::from(spans[0].offset_seconds)) * 1_000
+}
+
 /// Every completed set of every finished workout as Strong-compatible CSV.
 pub fn strong_csv(
     archive: &Archive,
@@ -260,7 +288,7 @@ fn duration_text(active_ms: i64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         ARCHIVE_VERSION, MeasureType, Pause, RoutineLayout, Settings, WorkoutExercise, WorkoutSet,
@@ -301,6 +329,7 @@ mod tests {
 
     fn archive(workouts: Vec<Workout>) -> Archive {
         Archive {
+            imports: Vec::new(),
             version: ARCHIVE_VERSION,
             settings: Settings::default(),
             exercises: Vec::new(),
@@ -558,7 +587,19 @@ mod tests {
             percent: Some(50),
             reps: 5,
         }];
+        let batch = crate::new_id();
+        library.imports.push(crate::ImportBatch {
+            id: batch.clone(),
+            source: crate::ImportSource::Strong,
+            imported_ms: START,
+            workouts: vec![crate::ImportedWorkout {
+                key: "synthetic".into(),
+                digest: "0".repeat(64),
+            }],
+        });
+        library.workouts[0].import_batch = Some(batch.clone());
         library.exercises.push(Exercise {
+            import_batch: Some(batch),
             id: crate::new_id(),
             name: "Synthetic".into(),
             measure: MeasureType::Distance,

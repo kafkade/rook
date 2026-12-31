@@ -31,6 +31,22 @@ struct RestNotice: Equatable {
     var label: String?
 }
 
+/// A Strong file and its preview, kept in memory until the lifter imports or leaves (spec 012).
+struct PreviewedImport {
+    let file: Data
+    let choices: ImportChoices
+    let zone: [ZoneSpan]
+    let preview: ImportPreview
+    let epoch: UInt64
+}
+
+enum ImportOutcome {
+    case imported(ImportedCounts)
+    /// The library changed since the preview; preview again.
+    case changed
+    case failed
+}
+
 struct PreviewedMerge: Identifiable {
     let preview: MergePreview
     let epoch: UInt64
@@ -554,6 +570,53 @@ final class RookModel: ObservableObject {
             }
         }
         return update == nil ? result : .saved
+    }
+
+    /// Reads the chosen Strong file into memory (spec 012).
+    func readImportFile(_ url: URL) async throws -> Data {
+        try await repository.readImportFile(at: url)
+    }
+
+    /// Previews importing `file`; writes nothing (spec 012, FR-002, FR-003).
+    func previewStrongImport(_ file: Data, choices: ImportChoices) async throws -> PreviewedImport {
+        let epoch = sessionEpoch
+        try await flushEdits(expectedEpoch: epoch)
+        let zone = ExportZone.spans()
+        let preview = try await repository.previewStrongImport(
+            file: file, choices: choices, zone: zone, expectedEpoch: epoch
+        )
+        return PreviewedImport(file: file, choices: choices, zone: zone, preview: preview, epoch: epoch)
+    }
+
+    /// Imports a previewed file in one transaction, if nothing changed since the preview.
+    func importStrong(_ previewed: PreviewedImport) async -> ImportOutcome {
+        guard previewed.epoch == sessionEpoch else { return .changed }
+        var outcome = ImportOutcome.failed
+        let command = EngineCommand.importStrong(
+            previewed.file, previewed.choices, previewed.zone, previewed.preview.fingerprint
+        )
+        let update = await performUpdate(command) { error in
+            switch error {
+            case RookError.Conflict: outcome = .changed
+            case RookError.NothingToImport(let message):
+                self.issue = RookIssue(title: "Nothing to import", message: message)
+            default: self.report(error)
+            }
+        }
+        if let imported = update?.imported { outcome = .imported(imported) }
+        return outcome
+    }
+
+    /// What removing import `id` would delete and keep (spec 012, D2).
+    func previewBatchRemoval(_ id: String) async throws -> BatchRemovalPreview {
+        let epoch = sessionEpoch
+        try await flushEdits(expectedEpoch: epoch)
+        return try await repository.previewBatchRemoval(id: id, expectedEpoch: epoch)
+    }
+
+    /// Removes an import in one transaction.
+    func removeImport(_ id: String) async -> Bool {
+        await performUpdate(.removeImportBatch(id)) != nil
     }
 
     func mergePreview(sources: [String], target: String) async throws -> PreviewedMerge {

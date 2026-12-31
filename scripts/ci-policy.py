@@ -45,6 +45,8 @@ REQUIRED_NATIVE_TESTS = {
     "RookUITests/testDeletingAWorkoutAsksForConfirmation()",
     "RookUITests/testEditedTimingChangesDuration()",
     "RookUITests/testUnencryptedExportWarnsBeforeAnyFileAndShares()",
+    "RookUITests/testStrongImportPreviewsThenAddsWorkouts()",
+    "RookUITests/testStrongImportCanBeRemoved()",
     "RookUITests/testPlateCalculatorLoadsTheBarFromTheSetRow()",
     "RookUITests/testCapturePlateCalculatorLightDarkAndLargeText()",
     "RookUITests/testInterruptedRestoreAfterMetadataWriteRequiresRetry()",

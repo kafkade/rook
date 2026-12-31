@@ -3,7 +3,7 @@
 rook's archive is one JSON document holding everything in a library. It is what an
 encrypted backup contains, and what **Export unencrypted copy › JSON archive** writes
 in plain text ([spec 011](../specs/011-open-data-export/spec.md)). This page describes
-version 11, the current one, and how earlier versions differ. The Rust models in
+version 12, the current one, and how earlier versions differ. The Rust models in
 `crates/rook-core/src/lib.rs` are the authority; a test fails if a field they write is
 missing here.
 
@@ -28,12 +28,13 @@ is compact. Both hold the same records.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `version` | integer | Archive version, `11` |
+| `version` | integer | Archive version, `12` |
 | `settings` | object | [Settings](#settings) |
 | `exercises` | array | Exercises you created ([Exercise](#exercise)); built-in ones aren't copied |
 | `routines` | array | [Routine](#routine)s |
 | `workouts` | array | Completed workouts and at most one in progress ([Workout](#workout)) |
 | `layout` | object | Routine order and folders ([Layout](#layout)) |
+| `imports` | array | [Import batch](#import-batch)es; left out when there are none |
 
 ## Settings
 
@@ -79,6 +80,7 @@ without `percent` is the empty bar.
 | `equipment` | [equipment](#enumerations) or `null` | |
 | `primary_muscles`, `secondary_muscles` | array of [muscles](#enumerations) | |
 | `archived` | boolean | Hidden from pickers; history keeps it |
+| `import_batch` | UUID | The [import](#import-batch) that created it; left out otherwise, or once a removal keeps it |
 
 ## Routine
 
@@ -118,6 +120,7 @@ Each plan:
 | `exercises` | array | [Workout exercises](#workout-exercise), in order | never |
 | `note` | string | Workout note, up to 2,000 characters | absent |
 | `edited_ms` | time | When a history edit last changed it | never edited |
+| `import_batch` | UUID | The [import](#import-batch) that added it; finished workouts only | not imported |
 
 Active time is `finished_ms − started_ms` minus the paused intervals.
 
@@ -160,6 +163,24 @@ Active time is `finished_ms − started_ms` minus the paused intervals.
 
 Every routine appears exactly once across `folders` and `unfiled`.
 
+## Import batch
+
+One confirmed import ([spec 012](../specs/012-strong-csv-import/spec.md),
+[CSV import](csv-import.md)). Removing it removes the workouts it added and the exercises it
+created that nothing else uses.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `id` | UUID | |
+| `source` | `"strong"` | Where the file came from |
+| `imported_ms` | time | When the import was confirmed |
+| `workouts` | array | Every workout the import added, as it was in the file, including ones deleted since: `key` and `digest` |
+
+`key` is the workout's date and time as written in the file (`YYYY-MM-DD HH:MM:SS`), the
+character U+001F, and its name in lowercase with single spaces. `digest` is the lowercase
+hexadecimal SHA-256 of the workout's rows, so a later import can tell whether it changed.
+A later import of the same source skips every workout whose `key` is here.
+
 ## Enumerations
 
 | Name | Values |
@@ -177,7 +198,7 @@ Every routine appears exactly once across `folders` and `unfiled`.
 rook refuses an archive, changing nothing, when any of these fail; the full list is in
 `Archive::validate`:
 
-- the version is 11 (older versions are converted first, below);
+- the version is 12 (older versions are converted first, below);
 - identifiers are valid and unique, and every `exercise_id` resolves to a built-in or
   user exercise;
 - names have 1–120 characters, and notes stay within their limits;
@@ -187,11 +208,14 @@ rook refuses an archive, changing nothing, when any of these fail; the full list
   workout has a completed set and no rest; only a finished workout carries `edited_ms`;
 - only warm-ups are `generated`; effort values are within their scale;
 - at most one workout is in progress;
-- the layout lists every routine exactly once.
+- the layout lists every routine exactly once;
+- import batch IDs are unique, a `key` appears once across the batches of a source, each
+  `digest` is 64 lowercase hexadecimal characters, and every `import_batch` names a batch;
+  only finished workouts are imported.
 
 ## Version history
 
-Restoring a backup reads every version below and converts it to version 11 in memory.
+Restoring a backup reads every version below and converts it to version 12 in memory.
 
 | Version | Change | Reading it today |
 | --- | --- | --- |
@@ -206,6 +230,7 @@ Restoring a backup reads every version below and converts it to version 11 in me
 | 9 | `plates` settings (#136) | Read as is |
 | 10 | `warmups` settings and `generated` sets (#139) | Read as is |
 | 11 | `layout`: routine order and folders (#144) | Versions 2–10 get the starting layout: no folders, routines by lowercased name, then ID |
+| 12 | `imports`, and `import_batch` on workouts and exercises (#33) | Versions 1–11 have no imports |
 
 A backup from a newer version is refused with a message to update rook. When rook adopts
 kafkade-core's shared backup file (ADR 0017), this JSON becomes one file inside it; its
