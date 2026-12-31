@@ -317,7 +317,7 @@ path to the code job groups it can affect, and runs the union:
 | Cargo manifests and lockfile, `rust-toolchain.toml`, workflows, other `scripts/` files, and any unrecognized path | Run | Run | Run |
 
 Crate sources run Apple validation because the app links the Rust FFI library
-and its generated bindings; app icons are generated from `brand/`.
+and its generated bindings; the app icon is copied from `brand/`.
 Renames are examined as old and new paths so renaming source to Markdown
 cannot hide its removal. Nightly and manual CI runs run everything. Main pushes run
 everything except Apple validation, which takes half an hour: strict up-to-date checks mean

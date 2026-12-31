@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Copy the brand kit's Icon Composer document into the app, or verify it matches.
-# The brand kit (brand/build.py and the rook.icon it writes) is the only source.
+# Copy the shipped Icon Composer document into the app, or verify it matches.
+# brand/assets/app-icon/rook.icon is the only source; see brand/brand-guidelines.md.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

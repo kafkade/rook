@@ -96,7 +96,7 @@ must remain independent of later routine edits.
 
 rook: we remain eternal rookies, always learning and improving.
 The name must work in everyday use without requiring its story to be known.
-The brand kit in `brand/` defines the lowercase name, mark, and app icons.
+The files in `brand/` are rook's lowercase name, mark, and app icons.
 
 Privacy promise, approved 2026-12-04 and shown prominently in the app, README,
 onboarding, and store copy: "Your data is yours. It stays on your device,

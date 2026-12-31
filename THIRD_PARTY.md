@@ -6,14 +6,6 @@ in this repository came from elsewhere. Each item keeps its own terms. Rust
 dependencies are fetched by Cargo, listed in `Cargo.lock`, and checked by
 `deny.toml`; see [docs/dependencies.md](docs/dependencies.md).
 
-## Fonts
-
-- **IBM Plex** and **Space Grotesk**, subset by `brand/build.py` for the
-  wordmark, lockups and `brand/preview.html`. They aren't in the app.
-- **License**: SIL Open Font License 1.1, with the licence files alongside
-  (`brand/fonts/OFL-IBMPlex.txt`, `brand/fonts/OFL-SpaceGrotesk.txt`).
-- **Files**: `brand/fonts/`
-
 ## Spec Kit
 
 - **Source**: [github/spec-kit](https://github.com/github/spec-kit) 1.5.0, a
