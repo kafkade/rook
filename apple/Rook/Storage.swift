@@ -184,6 +184,8 @@ enum EngineCommand: Sendable {
     case chooseExerciseBar(String, WeightUnit, String)
     case addWarmups(String)
     case replaceWarmupScheme(WarmupScheme)
+    case importStrong(Data, ImportChoices, [ZoneSpan], String)
+    case removeImportBatch(String)
 }
 
 /// One change to a completed workout's in-memory edit (ADR 0015). Rust
@@ -232,6 +234,13 @@ struct StoreUpdate: Sendable {
     var restoredOperationId: String?
     var warnings: [String] = []
     var createdExerciseId: String?
+    /// What a Strong import added (spec 012).
+    var imported: ImportedCounts?
+}
+
+struct ImportedCounts: Sendable {
+    let workouts: UInt32
+    let sets: UInt32
 }
 
 enum RestoreOutcome: Sendable {
@@ -519,6 +528,7 @@ actor RookRepository {
         try checkpoint("perform.beforeWrite")
         let snapshot: Snapshot
         var createdExerciseId: String?
+        var imported: ImportedCounts?
         switch command {
         case .saveRoutine(let id, let name, let exercises):
             snapshot = try engine.saveRoutine(id: id, name: name, exercises: exercises)
@@ -579,10 +589,55 @@ actor RookRepository {
             snapshot = try engine.chooseExerciseBar(exerciseId: exercise, unit: unit, barId: bar)
         case .addWarmups(let row): snapshot = try engine.addWarmups(workoutExerciseId: row)
         case .replaceWarmupScheme(let scheme): snapshot = try engine.replaceWarmupScheme(scheme: scheme)
+        case .importStrong(let file, let choices, let zone, let fingerprint):
+            let result = try engine.importStrong(file: file, choices: choices, zone: zone, fingerprint: fingerprint)
+            snapshot = result.snapshot
+            imported = ImportedCounts(workouts: result.workouts, sets: result.sets)
+        case .removeImportBatch(let id): snapshot = try engine.removeImportBatch(batchId: id)
         }
         var result = update(snapshot)
         result.createdExerciseId = createdExerciseId
+        result.imported = imported
         return result
+    }
+
+    /// What importing a Strong file would add; writes nothing (spec 012).
+    func previewStrongImport(
+        file: Data, choices: ImportChoices, zone: [ZoneSpan], expectedEpoch: UInt64
+    ) throws -> ImportPreview {
+        try checkEpoch(expectedEpoch)
+        guard !restoring, !mutationBlocked else { throw StorageFailure.stale }
+        guard let engine else {
+            throw StorageFailure.message("rook is locked. Unlock the device and reopen the app.")
+        }
+        return try engine.previewStrongImport(file: file, choices: choices, zone: zone)
+    }
+
+    /// What removing an import would delete and keep; writes nothing (spec 012).
+    func previewBatchRemoval(id: String, expectedEpoch: UInt64) throws -> BatchRemovalPreview {
+        try checkEpoch(expectedEpoch)
+        guard !restoring, !mutationBlocked else { throw StorageFailure.stale }
+        guard let engine else {
+            throw StorageFailure.message("rook is locked. Unlock the device and reopen the app.")
+        }
+        return try engine.previewBatchRemoval(batchId: id)
+    }
+
+    /// Reads a chosen Strong file into memory, refusing one over 32 MB before reading it all
+    /// (spec 012, research R12). rook keeps no copy.
+    func readImportFile(at url: URL) throws -> Data {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let limit = 32 * 1024 * 1024
+        let tooLarge = StorageFailure.message("Choose a file no larger than 32 MB.")
+        if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > limit {
+            throw tooLarge
+        }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: limit + 1) ?? Data()
+        guard data.count <= limit else { throw tooLarge }
+        return data
     }
 
     func mergePreview(sources: [String], target: String, expectedEpoch: UInt64) throws -> MergePreview {

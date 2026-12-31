@@ -898,6 +898,7 @@ mod tests {
             ..set_for(MeasureType::Distance)
         };
         let workout = |started_ms, sets| Workout {
+            import_batch: None,
             id: crate::new_id(),
             routine_id: Some(crate::new_id()),
             routine_name: "Synthetic".into(),
@@ -958,6 +959,7 @@ mod tests {
 
     fn session(started_ms: i64, exercises: Vec<crate::WorkoutExercise>) -> Workout {
         Workout {
+            import_batch: None,
             id: crate::new_id(),
             routine_id: Some(crate::new_id()),
             routine_name: "Synthetic".into(),

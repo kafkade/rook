@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 pub mod export;
 mod history;
+pub mod import;
 mod library;
 mod live;
 mod manage;
@@ -31,7 +32,7 @@ pub const MAX_EXERCISES: usize = 50;
 pub const MAX_SETS: u32 = 100;
 pub const MAX_REST_SECONDS: u32 = 3_600;
 pub const KG_PER_POUND: f64 = 0.453_592_37;
-pub const ARCHIVE_VERSION: u32 = 11;
+pub const ARCHIVE_VERSION: u32 = 12;
 /// Rest for an exercise added mid-workout that was never performed before.
 pub const DEFAULT_REST_SECONDS: u32 = 90;
 pub const MAX_SET_NOTE_CHARS: usize = 500;
@@ -305,6 +306,9 @@ pub struct Exercise {
     pub primary_muscles: Vec<Muscle>,
     pub secondary_muscles: Vec<Muscle>,
     pub archived: bool,
+    /// The import that created this exercise (spec 012); cleared when a removal keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import_batch: Option<String>,
 }
 
 impl Exercise {
@@ -317,6 +321,7 @@ impl Exercise {
             primary_muscles: Vec::new(),
             secondary_muscles: Vec::new(),
             archived: false,
+            import_batch: None,
         };
         exercise.validate()?;
         Ok(exercise)
@@ -502,6 +507,9 @@ pub struct Workout {
     /// set only by a saved edit and absent when never edited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edited_ms: Option<i64>,
+    /// The import batch that added this finished workout (spec 012); kept by history edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import_batch: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -525,6 +533,61 @@ pub struct Archive {
     /// is valid only when it has no routines.
     #[serde(default)]
     pub layout: RoutineLayout,
+    /// Confirmed imports, with what identifies each workout they added (spec 012).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub imports: Vec<ImportBatch>,
+}
+
+/// Where an import came from. Only Strong exists in archive version 12.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportSource {
+    Strong,
+}
+
+/// One confirmed import (spec 012, data-model.md "Import batch").
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportBatch {
+    pub id: String,
+    pub source: ImportSource,
+    pub imported_ms: i64,
+    /// Every workout the batch imported, as it was in the file, including ones later
+    /// deleted in rook, so a later import doesn't add them again (research R6).
+    pub workouts: Vec<ImportedWorkout>,
+}
+
+/// A file workout's identity (`key`) and the SHA-256 of its rows (`digest`, lowercase hex).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportedWorkout {
+    pub key: String,
+    pub digest: String,
+}
+
+impl ImportBatch {
+    fn validate(&self, keys: &mut HashSet<(ImportSource, String)>) -> Result<(), ValidationError> {
+        validate_id(&self.id)?;
+        for workout in &self.workouts {
+            require(
+                !workout.key.is_empty() && workout.key.len() <= 1_024,
+                "An import's workout key is invalid.",
+            )?;
+            require(
+                workout.digest.len() == 64
+                    && workout
+                        .digest
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+                "An import's workout digest is invalid.",
+            )?;
+            require(
+                keys.insert((self.source, workout.key.clone())),
+                "A workout appears in more than one import.",
+            )?;
+        }
+        Ok(())
+    }
 }
 
 pub fn new_id() -> String {
@@ -783,6 +846,7 @@ impl Workout {
             });
         }
         Ok(Self {
+            import_batch: None,
             id: new_id(),
             routine_id: Some(routine.id.clone()),
             routine_name: routine.name.clone(),
@@ -920,10 +984,30 @@ impl Archive {
             }
         }
         self.layout.validate(&self.routines)?;
+        let mut batch_ids = HashSet::new();
+        let mut import_keys = HashSet::new();
+        for batch in &self.imports {
+            batch.validate(&mut import_keys)?;
+            unique_id(&batch.id, &mut batch_ids)?;
+        }
+        let imported = |batch: &Option<String>| -> Result<(), ValidationError> {
+            require(
+                batch.as_ref().is_none_or(|id| batch_ids.contains(id)),
+                "A record refers to a missing import.",
+            )
+        };
+        for exercise in &self.exercises {
+            imported(&exercise.import_batch)?;
+        }
         let mut ids = HashSet::new();
         let mut active = 0;
         for workout in &self.workouts {
             workout.validate()?;
+            imported(&workout.import_batch)?;
+            require(
+                workout.import_batch.is_none() || workout.finished_ms.is_some(),
+                "Only a finished workout can be imported.",
+            )?;
             unique_id(&workout.id, &mut ids)?;
             active += usize::from(workout.finished_ms.is_none());
             for exercise in &workout.exercises {
@@ -944,6 +1028,7 @@ impl Archive {
     pub fn sort_canonical(&mut self) {
         self.exercises.sort_by(|left, right| left.id.cmp(&right.id));
         self.routines.sort_by(|left, right| left.id.cmp(&right.id));
+        self.imports.sort_by(|left, right| left.id.cmp(&right.id));
         self.workouts.sort_by(|left, right| {
             right
                 .started_ms
@@ -1052,6 +1137,7 @@ pub fn migrate_v1(old: v1::Archive) -> Result<Archive, ValidationError> {
         }
     }
     let mut archive = Archive {
+        imports: Vec::new(),
         version: ARCHIVE_VERSION,
         settings: old.settings,
         exercises: names
@@ -1064,6 +1150,7 @@ pub fn migrate_v1(old: v1::Archive) -> Result<Archive, ValidationError> {
                 primary_muscles: Vec::new(),
                 secondary_muscles: Vec::new(),
                 archived: false,
+                import_batch: None,
             })
             .collect(),
         routines: old
@@ -1093,6 +1180,7 @@ pub fn migrate_v1(old: v1::Archive) -> Result<Archive, ValidationError> {
         workouts: workouts
             .into_iter()
             .map(|workout| Workout {
+                import_batch: None,
                 id: workout.id,
                 routine_id: Some(workout.routine_id),
                 routine_name: workout.routine_name,
@@ -1210,6 +1298,7 @@ mod tests {
 
     fn logged_workout(kinds: &[(SetKind, bool)]) -> Workout {
         Workout {
+            import_batch: None,
             id: new_id(),
             routine_id: Some(new_id()),
             routine_name: "Synthetic".into(),
@@ -1586,6 +1675,7 @@ mod tests {
         )
         .expect("routine");
         let mut archive = Archive {
+            imports: Vec::new(),
             version: ARCHIVE_VERSION,
             settings: Settings::default(),
             exercises: vec![exercise.clone()],
@@ -1650,6 +1740,7 @@ mod tests {
         .expect("routine");
         assert!(created.is_empty());
         let mut archive = Archive {
+            imports: Vec::new(),
             version: ARCHIVE_VERSION,
             settings: Settings::default(),
             exercises: Vec::new(),
@@ -1667,5 +1758,120 @@ mod tests {
         archive.exercises.clear();
         archive.routines[0].exercises[0].exercise_id = "rook:unknown-movement".into();
         assert!(archive.validate().is_err());
+    }
+
+    /// A finished one-set workout imported by `batch` (spec 012).
+    fn imported_workout(batch: &str) -> Workout {
+        let mut workout = Workout::empty("Synthetic import", 1_767_225_600_000).expect("workout");
+        let mut set = WorkoutSet::new(80.0, 5, SetKind::Working);
+        set.completed = true;
+        set.weight_unit = Some(WeightUnit::Kg);
+        workout.exercises.push(WorkoutExercise {
+            id: new_id(),
+            template_id: new_id(),
+            exercise_id: "rook:barbell-bench-press".into(),
+            name: "Barbell bench press".into(),
+            rest_seconds: 90,
+            sets: vec![set],
+            note: None,
+            measure: MeasureType::WeightReps,
+        });
+        workout.finished_ms = Some(workout.started_ms + 3_600_000);
+        workout.import_batch = Some(batch.into());
+        workout
+    }
+
+    fn batch(id: &str, keys: &[&str]) -> ImportBatch {
+        ImportBatch {
+            id: id.into(),
+            source: ImportSource::Strong,
+            imported_ms: 1_767_225_600_000,
+            workouts: keys
+                .iter()
+                .map(|key| ImportedWorkout {
+                    key: (*key).into(),
+                    digest: "0".repeat(64),
+                })
+                .collect(),
+        }
+    }
+
+    fn imported_archive() -> Archive {
+        let id = new_id();
+        let mut exercise = Exercise::user("Synthetic created").expect("exercise");
+        exercise.import_batch = Some(id.clone());
+        Archive {
+            version: ARCHIVE_VERSION,
+            settings: Settings::default(),
+            exercises: vec![exercise],
+            routines: Vec::new(),
+            workouts: vec![imported_workout(&id)],
+            layout: RoutineLayout::default(),
+            imports: vec![batch(&id, &["2026-01-01 00:00:00\u{1f}synthetic import"])],
+        }
+    }
+
+    #[test]
+    fn version_12_archives_with_imports_round_trip() {
+        let archive = imported_archive();
+        archive.validate().expect("valid");
+        let json = serde_json::to_string(&archive).expect("json");
+        assert!(json.contains("\"imports\"") && json.contains("\"import_batch\""));
+        let read: Archive = serde_json::from_str(&json).expect("read");
+        assert_eq!(read, archive);
+        let empty = serde_json::to_string(&Archive {
+            imports: Vec::new(),
+            ..imported_archive_without_marks()
+        })
+        .expect("json");
+        assert!(!empty.contains("imports") && !empty.contains("import_batch"));
+    }
+
+    fn imported_archive_without_marks() -> Archive {
+        let mut archive = imported_archive();
+        archive.imports.clear();
+        archive.exercises[0].import_batch = None;
+        archive.workouts[0].import_batch = None;
+        archive
+    }
+
+    #[test]
+    fn archives_refuse_inconsistent_imports() {
+        let unknown = |archive: &mut Archive| archive.workouts[0].import_batch = Some(new_id());
+        let unknown_exercise =
+            |archive: &mut Archive| archive.exercises[0].import_batch = Some(new_id());
+        let unfinished = |archive: &mut Archive| archive.workouts[0].finished_ms = None;
+        let duplicate_batch = |archive: &mut Archive| {
+            let copy = archive.imports[0].clone();
+            archive.imports.push(copy);
+        };
+        let key_twice_in_batch = |archive: &mut Archive| {
+            let copy = archive.imports[0].workouts[0].clone();
+            archive.imports[0].workouts.push(copy);
+        };
+        let key_in_two_batches = |archive: &mut Archive| {
+            let key = archive.imports[0].workouts[0].key.clone();
+            archive.imports.push(batch(&new_id(), &[&key]));
+        };
+        let bad_digest = |archive: &mut Archive| archive.imports[0].workouts[0].digest = "x".into();
+        type Change<'a> = &'a dyn Fn(&mut Archive);
+        let cases: [(&str, Change); 7] = [
+            ("a workout names a missing batch", &unknown),
+            ("an exercise names a missing batch", &unknown_exercise),
+            ("an unfinished workout is marked", &unfinished),
+            ("a batch ID repeats", &duplicate_batch),
+            ("a key repeats within a batch", &key_twice_in_batch),
+            ("a key repeats across batches", &key_in_two_batches),
+            ("a digest isn't SHA-256 hex", &bad_digest),
+        ];
+        for (case, change) in cases {
+            let mut archive = imported_archive();
+            change(&mut archive);
+            assert!(archive.validate().is_err(), "{case}");
+        }
+        let source: Result<ImportBatch, _> = serde_json::from_str(
+            r#"{"id":"00000000-0000-4000-8000-000000000001","source":"hevy","imported_ms":1,"workouts":[]}"#,
+        );
+        assert!(source.is_err(), "only Strong is a source in this version");
     }
 }

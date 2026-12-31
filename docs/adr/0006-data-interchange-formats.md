@@ -7,6 +7,15 @@ not yet built: the encrypted backup becomes kafkade-core's shared backup file.
 The JSON archive stays rook's canonical format and becomes a file inside its
 tar archive. Backups in today's layout won't restore after that change.
 
+Amended 2026-12-31 with the plan of
+[spec 012](../../specs/012-strong-csv-import/plan.md), accepted by the maintainer: Strong
+writes three CSV layouts (no units, units in the header, a unit on each row); rook reads
+all three and asks for the unit only when the file has none. Duplicates are recognized per
+workout rather than per row: by the file's date and time as written and the workout name,
+with a SHA-256 digest of its rows, kept in the import batch, so a workout deleted in rook
+isn't imported again and one changed in Strong since is listed and skipped
+([docs/csv-import.md](../csv-import.md)).
+
 ## Context
 
 Data ownership is a product constraint. Switching from another tracker is

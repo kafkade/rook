@@ -31,6 +31,12 @@ pub enum RookError {
     /// An unencrypted CSV export had no completed set to include (spec 011).
     #[error("{message}")]
     NothingToExport { message: String },
+    /// A Strong file that can't be imported at all; nothing changed (spec 012).
+    #[error("{message}")]
+    ImportRefused { message: String },
+    /// An import with no new workout; nothing changed (spec 012).
+    #[error("{message}")]
+    NothingToImport { message: String },
 }
 
 impl From<DataError> for RookError {
@@ -42,6 +48,8 @@ impl From<DataError> for RookError {
             DataError::ExistingStore(_) => Self::ExistingStore { message },
             DataError::Conflict(_) => Self::Conflict { message },
             DataError::NothingToExport(_) => Self::NothingToExport { message },
+            DataError::ImportRefused(_) => Self::ImportRefused { message },
+            DataError::NothingToImport(_) => Self::NothingToImport { message },
             DataError::Library(rook_db::LibraryRefusal::InvalidKey) => Self::Operation { message },
             DataError::Library(refusal) => Self::Library {
                 refusal: refusal.into(),
@@ -168,6 +176,230 @@ impl From<ZoneSpan> for core::export::ZoneSpan {
             offset_seconds: value.offset_seconds,
         }
     }
+}
+
+/// What the lifter chose for one Strong exercise name (spec 012, contracts/engine-import.md).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum TargetChoice {
+    Automatic,
+    Existing { exercise_id: String },
+    Create,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ImportTarget {
+    pub name: String,
+    pub choice: TargetChoice,
+}
+
+/// The units for a file that doesn't state them, and the exercise choices.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ImportChoices {
+    pub unit: Option<CsvUnit>,
+    pub targets: Vec<ImportTarget>,
+}
+
+impl From<ImportChoices> for core::import::ImportChoices {
+    fn from(value: ImportChoices) -> Self {
+        Self {
+            unit: value.unit.map(Into::into),
+            targets: value
+                .targets
+                .into_iter()
+                .map(|target| core::import::ImportTarget {
+                    name: target.name,
+                    choice: match target.choice {
+                        TargetChoice::Automatic => core::import::TargetChoice::Automatic,
+                        TargetChoice::Existing { exercise_id } => {
+                            core::import::TargetChoice::Existing(exercise_id)
+                        }
+                        TargetChoice::Create => core::import::TargetChoice::Create,
+                    },
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Which units the file states: none (the lifter chooses), in its header, or on each row.
+#[derive(Clone, Copy, uniffi::Enum)]
+pub enum FileUnits {
+    Unstated,
+    Stated {
+        weight: Option<WeightUnit>,
+        distance: Option<DistanceUnit>,
+    },
+    PerRow,
+}
+
+impl From<core::import::FileUnits> for FileUnits {
+    fn from(value: core::import::FileUnits) -> Self {
+        match value {
+            core::import::FileUnits::Unstated => Self::Unstated,
+            core::import::FileUnits::Stated { weight, distance } => Self::Stated {
+                weight: weight.map(Into::into),
+                distance: distance.map(Into::into),
+            },
+            core::import::FileUnits::PerRow => Self::PerRow,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum IssueKind {
+    Rejected,
+    Repeat,
+    Warning,
+}
+
+/// A problem with the file by line; the reason never quotes the file.
+#[derive(Clone, uniffi::Record)]
+pub struct ImportIssue {
+    pub line: u32,
+    pub kind: IssueKind,
+    pub reason: String,
+}
+
+/// One distinct exercise name and what it becomes.
+#[derive(Clone, uniffi::Record)]
+pub struct ImportMatch {
+    pub name: String,
+    pub rows: u32,
+    pub exercise_id: Option<String>,
+    pub exercise_name: String,
+    pub measure: MeasureType,
+    pub created: bool,
+    pub fits: bool,
+}
+
+#[derive(Clone, uniffi::Record)]
+pub struct ImportedWorkoutRef {
+    pub date_text: String,
+    pub name: String,
+}
+
+/// What an import would add; nothing is written until `import_strong` (spec 012, FR-002).
+#[derive(Clone, uniffi::Record)]
+pub struct ImportPreview {
+    pub layout_name: String,
+    pub units: FileUnits,
+    pub new_workouts: u32,
+    pub new_sets: u32,
+    pub already_imported: u32,
+    pub changed: u32,
+    pub rejected_workouts: u32,
+    pub skipped_rows: u32,
+    pub first_ms: Option<i64>,
+    pub last_ms: Option<i64>,
+    pub matches: Vec<ImportMatch>,
+    pub changed_workouts: Vec<ImportedWorkoutRef>,
+    pub issues: Vec<ImportIssue>,
+    pub issue_total: u32,
+    pub unknown_columns: Vec<String>,
+    pub fingerprint: String,
+}
+
+impl From<core::import::ImportPreview> for ImportPreview {
+    fn from(value: core::import::ImportPreview) -> Self {
+        Self {
+            layout_name: value.layout_name,
+            units: value.units.into(),
+            new_workouts: value.new_workouts,
+            new_sets: value.new_sets,
+            already_imported: value.already_imported,
+            changed: value.changed,
+            rejected_workouts: value.rejected_workouts,
+            skipped_rows: value.skipped_rows,
+            first_ms: value.first_ms,
+            last_ms: value.last_ms,
+            matches: value
+                .matches
+                .into_iter()
+                .map(|found| ImportMatch {
+                    name: found.name,
+                    rows: found.rows,
+                    exercise_id: found.exercise_id,
+                    exercise_name: found.exercise_name,
+                    measure: found.measure.into(),
+                    created: found.created,
+                    fits: found.fits,
+                })
+                .collect(),
+            changed_workouts: value
+                .changed_workouts
+                .into_iter()
+                .map(|workout| ImportedWorkoutRef {
+                    date_text: workout.date_text,
+                    name: workout.name,
+                })
+                .collect(),
+            issues: value
+                .issues
+                .into_iter()
+                .map(|issue| ImportIssue {
+                    line: issue.line,
+                    kind: match issue.kind {
+                        core::import::IssueKind::Rejected => IssueKind::Rejected,
+                        core::import::IssueKind::Repeat => IssueKind::Repeat,
+                        core::import::IssueKind::Warning => IssueKind::Warning,
+                    },
+                    reason: issue.reason,
+                })
+                .collect(),
+            issue_total: value.issue_total,
+            unknown_columns: value.unknown_columns,
+            fingerprint: value.fingerprint,
+        }
+    }
+}
+
+/// Where an import came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ImportSource {
+    Strong,
+}
+
+/// One import in the list of imports (spec 012, FR-013).
+#[derive(Clone, uniffi::Record)]
+pub struct ImportBatchSummary {
+    pub id: String,
+    pub source: ImportSource,
+    pub imported_ms: i64,
+    pub workouts: u32,
+    pub exercises: u32,
+}
+
+impl From<core::import::ImportBatchSummary> for ImportBatchSummary {
+    fn from(batch: core::import::ImportBatchSummary) -> Self {
+        Self {
+            id: batch.id,
+            source: match batch.source {
+                core::ImportSource::Strong => ImportSource::Strong,
+            },
+            imported_ms: batch.imported_ms,
+            workouts: batch.workouts,
+            exercises: batch.exercises,
+        }
+    }
+}
+
+/// What removing an import would delete and keep (research R11).
+#[derive(Clone, Copy, uniffi::Record)]
+pub struct BatchRemovalPreview {
+    pub workouts: u32,
+    pub edited: u32,
+    pub exercises_removed: u32,
+    pub exercises_kept: u32,
+}
+
+/// What a confirmed import added, and the library after it.
+#[derive(uniffi::Record)]
+pub struct ImportResult {
+    pub batch_id: String,
+    pub workouts: u32,
+    pub sets: u32,
+    pub exercises_created: u32,
+    pub snapshot: Snapshot,
 }
 
 #[derive(Clone, Copy, uniffi::Enum)]
@@ -386,6 +618,8 @@ impl From<Exercise> for core::Exercise {
                 .map(Into::into)
                 .collect(),
             archived: value.archived,
+            // Search-only snapshots; the store keeps each exercise's import mark.
+            import_batch: None,
         }
     }
 }
@@ -1081,6 +1315,8 @@ pub struct Snapshot {
     pub folders: Vec<RoutineFolder>,
     pub history: Vec<Workout>,
     pub active: Option<Workout>,
+    /// Confirmed imports, newest first (spec 012).
+    pub imports: Vec<ImportBatchSummary>,
 }
 
 impl Routine {
@@ -1297,6 +1533,10 @@ fn snapshot(database: &Database) -> Result<Snapshot, RookError> {
         folders,
         history,
         active,
+        imports: core::import::batch_summaries(&archive)
+            .into_iter()
+            .map(Into::into)
+            .collect(),
     })
 }
 
@@ -1981,6 +2221,80 @@ impl RookEngine {
 
     /// Completed sets as unencrypted Strong-compatible CSV. Call only after the lifter
     /// confirms the warning.
+    /// Previews importing a Strong CSV; writes nothing (spec 012, FR-002, FR-003).
+    pub fn preview_strong_import(
+        &self,
+        file: Vec<u8>,
+        choices: ImportChoices,
+        zone: Vec<ZoneSpan>,
+    ) -> Result<ImportPreview, RookError> {
+        let zone: Vec<core::export::ZoneSpan> = zone.into_iter().map(Into::into).collect();
+        let choices = choices.into();
+        self.with_database(|database| {
+            Ok(database
+                .preview_strong_import(&file, &choices, &zone)?
+                .into())
+        })
+    }
+
+    /// Imports the previewed file in one transaction if the library hasn't changed since
+    /// (spec 012, research R10).
+    pub fn import_strong(
+        &self,
+        file: Vec<u8>,
+        choices: ImportChoices,
+        zone: Vec<ZoneSpan>,
+        fingerprint: String,
+    ) -> Result<ImportResult, RookError> {
+        let zone: Vec<core::export::ZoneSpan> = zone.into_iter().map(Into::into).collect();
+        let choices = choices.into();
+        self.with_database(|database| {
+            let summary = database.import_strong(&file, &choices, &zone, &fingerprint)?;
+            Ok(ImportResult {
+                batch_id: summary.batch_id,
+                workouts: summary.workouts,
+                sets: summary.sets,
+                exercises_created: summary.exercises_created,
+                snapshot: snapshot(database)?,
+            })
+        })
+    }
+
+    /// Every import, newest first.
+    pub fn import_batches(&self) -> Result<Vec<ImportBatchSummary>, RookError> {
+        self.with_database(|database| {
+            Ok(database
+                .import_batches()?
+                .into_iter()
+                .map(Into::into)
+                .collect())
+        })
+    }
+
+    /// What removing an import would delete and keep; writes nothing.
+    pub fn preview_batch_removal(
+        &self,
+        batch_id: String,
+    ) -> Result<BatchRemovalPreview, RookError> {
+        self.with_database(|database| {
+            let preview = database.preview_batch_removal(&batch_id)?;
+            Ok(BatchRemovalPreview {
+                workouts: preview.workouts,
+                edited: preview.edited,
+                exercises_removed: preview.exercises_removed,
+                exercises_kept: preview.exercises_kept,
+            })
+        })
+    }
+
+    /// Removes an import in one transaction (spec 012, FR-013, FR-014).
+    pub fn remove_import_batch(&self, batch_id: String) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.remove_import_batch(&batch_id)?;
+            snapshot(database)
+        })
+    }
+
     pub fn export_strong_csv(
         &self,
         unit: CsvUnit,
@@ -2212,8 +2526,66 @@ mod tests {
             Err(RookError::Operation { .. })
         ));
         let json = String::from_utf8(engine.export_archive_json().expect("json")).expect("utf-8");
-        assert!(json.starts_with("{\n  \"version\": 11,"));
+        assert!(json.starts_with(&format!("{{\n  \"version\": {},", core::ARCHIVE_VERSION)));
         assert!(json.contains("\"workouts\": []"));
+    }
+
+    #[test]
+    fn strong_imports_cross_the_boundary_with_typed_errors() {
+        let directory = tempfile::tempdir().expect("directory");
+        let path = directory.path().join("import.sqlite");
+        let engine =
+            RookEngine::create(path.to_string_lossy().into_owned(), vec![9; 32]).expect("engine");
+        let utc = vec![ZoneSpan {
+            from_ms: 0,
+            offset_seconds: 0,
+        }];
+        let file = include_bytes!("../../rook-core/tests/fixtures/strong/no-unit.csv").to_vec();
+        let choices = ImportChoices {
+            unit: Some(CsvUnit::Kilograms),
+            targets: Vec::new(),
+        };
+        let preview = engine
+            .preview_strong_import(file.clone(), choices.clone(), utc.clone())
+            .expect("preview");
+        assert!(matches!(preview.units, FileUnits::Unstated));
+        assert_eq!((preview.new_workouts, preview.new_sets), (2, 8));
+        let result = engine
+            .import_strong(
+                file.clone(),
+                choices.clone(),
+                utc.clone(),
+                preview.fingerprint,
+            )
+            .expect("import");
+        assert_eq!(result.workouts, 2);
+        assert_eq!(result.snapshot.history.len(), 2);
+        let again = engine
+            .preview_strong_import(file.clone(), choices.clone(), utc.clone())
+            .expect("preview");
+        assert!(matches!(
+            engine.import_strong(file, choices.clone(), utc.clone(), again.fingerprint),
+            Err(RookError::NothingToImport { .. })
+        ));
+        assert!(matches!(
+            engine.preview_strong_import(Vec::new(), choices, utc),
+            Err(RookError::ImportRefused { .. })
+        ));
+        let batches = engine.import_batches().expect("batches");
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].source, ImportSource::Strong);
+        let removal = engine
+            .preview_batch_removal(batches[0].id.clone())
+            .expect("removal");
+        assert_eq!((removal.workouts, removal.exercises_removed), (2, 1));
+        let snapshot = engine
+            .remove_import_batch(batches[0].id.clone())
+            .expect("remove");
+        assert!(snapshot.history.is_empty());
+        assert!(matches!(
+            engine.preview_batch_removal(batches[0].id.clone()),
+            Err(RookError::Operation { .. })
+        ));
     }
 
     fn plan(exercise_id: &str, name: &str, sets: u32) -> ExerciseDraft {

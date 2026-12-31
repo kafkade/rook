@@ -2080,7 +2080,8 @@ fn a_newer_step_is_refused() {
     let directory = TempDir::new().expect("fixture");
     let path = library(&directory);
     raw(&path)
-        .pragma_update(None, "user_version", 2)
+        // Far past rook's last step, which grows with new migrations.
+        .pragma_update(None, "user_version", 1_000)
         .expect("newer step");
     assert_refused_unchanged(&path, 17, LibraryRefusal::NewerBuild);
 }

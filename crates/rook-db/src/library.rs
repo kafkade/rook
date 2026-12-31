@@ -43,11 +43,21 @@ const INITIAL_SCHEMA: &str = "
     INSERT INTO routine_layout VALUES (1, '{\"folders\":[],\"unfiled\":[]}');
 ";
 
-static STEPS: &[Migration] = &[Migration {
-    step: 1,
-    name: "initial_schema",
-    sql: INITIAL_SCHEMA,
-}];
+/// Step 2 keeps confirmed imports, one JSON body per batch (spec 012, research R9).
+const IMPORT_BATCHES: &str = "CREATE TABLE imports (id TEXT PRIMARY KEY, body TEXT NOT NULL);";
+
+static STEPS: &[Migration] = &[
+    Migration {
+        step: 1,
+        name: "initial_schema",
+        sql: INITIAL_SCHEMA,
+    },
+    Migration {
+        step: 2,
+        name: "import_batches",
+        sql: IMPORT_BATCHES,
+    },
+];
 
 /// rook's migrations. The name marks every library the set has touched, so it never changes.
 pub(crate) static MIGRATIONS: MigrationSet = MigrationSet::new("rook", STEPS);

@@ -45,6 +45,7 @@ impl Workout {
     /// A workout with no routine and no exercises yet; `name` is its title.
     pub fn empty(name: &str, started_ms: i64) -> Result<Self, ValidationError> {
         let workout = Self {
+            import_batch: None,
             id: new_id(),
             routine_id: None,
             routine_name: name.trim().to_owned(),
