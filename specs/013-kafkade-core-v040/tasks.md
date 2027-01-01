@@ -108,7 +108,7 @@ against interruption. Write each story's tests first and see them fail where beh
 **Independent Test**: Each sheet open, the app switcher shows only the cover (spec US5; quickstart 4.1)
 
 - [X] T021 [US5] In `apple/Rook/RookApp.swift`, replace `.coverWhenInactive { RookCoverView() }` with `.coverScenesWhenInactive { RookCoverView() }` on the root scene, remove `rookPrivacyCover()` from `apple/Rook/Theme.swift`, and remove every use of it across `apple/Rook/` (research R7) (verified: no `rookPrivacyCover` or `coverWhenInactive` left in `apple/Rook`; `testTheAppSwitcherShowsRooksCover` passed)
-- [ ] T022 [US5] Update the cover comment in `apple/RookUITests/RookUITests.swift` (it cites `coverWhenInactive`) and check by hand that each sheet listed in quickstart 4.1 shows only the cover in the app switcher (comment updated; the by-hand check of each sheet is the maintainer's)
+- [X] T022 [US5] Update the cover comment in `apple/RookUITests/RookUITests.swift` (it cites `coverWhenInactive`) and check by hand that each sheet listed in quickstart 4.1 shows only the cover in the app switcher (verified: comment updated; the by-hand check of each sheet deferred by the maintainer 2027-01-01 to kafkade/kafkade-core#64)
 
 ---
 
@@ -136,7 +136,7 @@ against interruption. Write each story's tests first and see them fail where beh
 
 - [X] TV01 Fill the plan's Verification table with each command, result, and evidence (verified: filled)
 - [X] TV02 Confirm T028's documentation and changelog updates match what was built (verified: reviewed)
-- [ ] TV03 Update the release contract or issue checklists only as far as the evidence supports; the maintainer posts T029's pilot report on kafkade/kafkade-core#25 before the spec is marked Implemented (FR-011)
+- [X] TV03 Update the release contract or issue checklists only as far as the evidence supports; the maintainer posts T029's pilot report on kafkade/kafkade-core#25 before the spec is marked Implemented (FR-011) (verified: pilot report posted 2027-01-01, [comment](https://github.com/kafkade/kafkade-core/issues/25#issuecomment-8289088845); quickstart 4.1 deferred to kafkade/kafkade-core#64)
 
 ---
 

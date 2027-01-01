@@ -140,27 +140,27 @@ None: no constitution violations.
 | FR-002 | UI test: the warning appears before the share sheet, and Cancel shows no share sheet. App-hosted test: a cancelled `ExportSession` writes nothing to `tmp/Exports` | Pass | UI test: warning before the share sheet, Cancel shows none; `ExportFilesTests.testASessionKeepsItsFileOnlyWhileSharing`: a cancelled session writes nothing |
 | FR-003 | Code review: no export call outside the confirmed action | Pass | Review: `RookModel.exportUnencrypted` is called only from the warning's Export action (`ExportData.swift`) |
 | FR-004 | Rust test: exported JSON and CSV contain no key or passphrase fields; review of the archive model | Pass | `export_tests::json_export_is_the_backups_archive` (no key, passphrase or secret); the CSV is built only from set, exercise and workout fields |
-| FR-005 | App-hosted tests: `ExportSession` removes its folder when sharing completes, is cancelled, or fails, and a failed write leaves no folder; the launch sweep removes leftovers | Pass; device check pending | `ExportFilesTests` (remove, sweep, failed write, session); launch sweep in `RookApp.init`. The simulator reports no file protection class, so `.complete` needs a device (quickstart 3) |
+| FR-005 | App-hosted tests: `ExportSession` removes its folder when sharing completes, is cancelled, or fails, and a failed write leaves no folder; the launch sweep removes leftovers | Pass; device check deferred to kafkade/kafkade-core#64 | `ExportFilesTests` (remove, sweep, failed write, session); launch sweep in `RookApp.init`. The simulator reports no file protection class, so `.complete` needs a device (quickstart 3) |
 | FR-006 | Rust test: exported JSON parses to the same `Archive` as the backup's plaintext | Pass | `export_tests::json_export_is_the_backups_archive`: equal to the decrypted backup, includes the active workout |
 | FR-007 | Rust tests: exact header; row per completed set; order | Pass | `export::tests::header_and_rows_follow_strong`, `rows_run_in_start_order` |
 | FR-008 | Rust test: values equal `display_load`/`display_distance` in each unit; UI test checks the unit on screen and in the file name | Pass | `export::tests::values_match_the_history_screens` (kg and lb, `display_load`/`display_distance`); UI test shows the units |
-| FR-009 | Rust test: output has no locale input; quickstart step 3.4 | Pass in Rust; manual pending | Formatting takes no locale input (`export.rs`); quickstart 3.4 not yet run |
+| FR-009 | Rust test: output has no locale input; quickstart step 3.4 | Pass in Rust; manual deferred to kafkade/kafkade-core#64 | Formatting takes no locale input (`export.rs`); quickstart 3.4 not yet run |
 | FR-010 | Rust tests: quoting and formula prefixes (R4) | Pass | `export::tests::formula_prefix_only_on_text`, `workout_notes_repeat_and_quote_line_breaks` |
 | FR-011 | Review of `docs/csv-export.md`; Rust test that it lists the 12 columns (R9) | Pass | `export::tests::csv_documentation_lists_the_header`; `docs/csv-export.md` reviewed |
 | FR-012 | Rust documentation-coverage test (R9); review of version history 1–11 | Pass | `export::tests::archive_documentation_lists_every_field` (it caught `scale`/`value` missing, since fixed); version history 1–11 from the commits that raised `ARCHIVE_VERSION` |
 | FR-013 | Review of file names in the UI test and `contracts/export-screen.md` | Pass | Review: `UnencryptedExport.fileName(on:)` gives `rook-YYYY-MM-DD.json` and `rook-strong-kg-YYYY-MM-DD.csv` or `rook-strong-lb-…`, local date |
 | FR-014 | Rust test: `NothingToExport`; UI test or manual check of the message | Pass; message manual | `export::tests::nothing_to_export_without_a_completed_set`, `export_tests::csv_export_with_nothing_finished`, `EngineTests.testUnencryptedExportsCrossTheBindings`; the alert wording is in `AppModel.exportUnencrypted` |
-| FR-015 | Manual with the long-history fixture: progress within 0.5 s, controls keep responding; app-hosted test of the failed-write path | Pass; timing manual | `ExportFilesTests.testAFailedWriteLeavesNoFolder`; progress row in `ExportData.swift`; quickstart 3.6 not yet run |
-| FR-016 | Manual: export in airplane mode | Pending | No network code is involved; quickstart (airplane mode) not yet run |
+| FR-015 | Manual with the long-history fixture: progress within 0.5 s, controls keep responding; app-hosted test of the failed-write path | Pass; timing deferred to kafkade/kafkade-core#64 | `ExportFilesTests.testAFailedWriteLeavesNoFolder`; progress row in `ExportData.swift`; quickstart 3.6 not yet run |
+| FR-016 | Manual: export in airplane mode | Deferred to kafkade/kafkade-core#64 | No network code is involved; quickstart (airplane mode) not yet run |
 | FR-017 | Accessibility audit of the export screen (existing audit target); VoiceOver and largest text by hand | Partial | Audit pair added: the default size passes; at the largest size one "Text clipped" finding on the Export label that the screenshot doesn't show; tracked in #172 |
 | FR-018 | Review: formatting only in `rook-core::export`; Swift passes unit and zone spans | Pass | Review: formatting in `rook-core::export`; Swift passes the unit and `ZoneSpan`s and moves bytes |
-| SC-001 | Manual timing from Settings to a saved file | Pending | Quickstart 3.5 not yet run |
+| SC-001 | Manual timing from Settings to a saved file | Deferred to kafkade/kafkade-core#64 | Quickstart 3.5 not yet run |
 | SC-002 | UI test (FR-002) | Pass | `testUnencryptedExportWarnsBeforeAnyFileAndShares` (10.7 s) |
 | SC-003 | `cargo test --locked --release -p rook-db export_scale -- --ignored` | Pass | `export_scale` (release, M-series Mac, 2026-12-31): CSV 29 ms, JSON 32 ms for 1,000 workouts and 30,000 sets |
 | SC-004 | Documentation-coverage test (R9) | Pass | `archive_documentation_lists_every_field` |
-| SC-005 | Rust test of a library covering every measure and set kind; quickstart 3.3 in Numbers | Pass in Rust; Numbers pending | Every measure and set kind in `export::tests`; quickstart 3.3 not yet run |
-| SC-006 | Quickstart 3.4 | Pending | Quickstart 3.4 not yet run |
-| Research one-source facts | Quickstart step 5, against a real Strong export if available | Pending | No real Strong export available yet (quickstart 5) |
+| SC-005 | Rust test of a library covering every measure and set kind; quickstart 3.3 in Numbers | Pass in Rust; Numbers deferred to kafkade/kafkade-core#64 | Every measure and set kind in `export::tests`; quickstart 3.3 not yet run |
+| SC-006 | Quickstart 3.4 | Deferred to kafkade/kafkade-core#64 | Quickstart 3.4 not yet run |
+| Research one-source facts | Quickstart step 5, against a real Strong export if available | Deferred to kafkade/kafkade-core#64 | No real Strong export available yet (quickstart 5) |
 
 ## Revisions
 
@@ -187,3 +187,4 @@ None: no constitution violations.
 | --- | --- | --- |
 | 2026-12-31 | Plan | Maintainer approved the plan. Implementation not yet authorized. |
 | 2026-12-31 | Implementation | Maintainer authorized implementation by running `/speckit-implement`. |
+| 2027-01-01 | Verification | Maintainer deferred quickstart 3 and 5 by hand to kafkade/kafkade-core#64; no results reported there yet. The largest-text audit finding stays open in #172. Spec marked Implemented (merged in #173). |

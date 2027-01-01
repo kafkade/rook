@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-31
 
-**Status**: Accepted 2026-12-31
+**Status**: Accepted 2026-12-31; implemented 2026-12-31 (#177); pilot report posted 2027-01-01; quickstart 4.1 by hand deferred to kafkade/kafkade-core#64
 
 **Input**: User description: "adopt kafkade-core v0.4.0". kafkade-core
 [`v0.4.0`](https://github.com/kafkade/kafkade-core/releases/tag/v0.4.0) (its specs 011 and 012) fixes

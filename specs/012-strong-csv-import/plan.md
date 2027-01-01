@@ -235,3 +235,4 @@ None: no constitution violations.
 | --- | --- | --- |
 | 2026-12-31 | Plan | Maintainer approved the plan, including the ADR 0006 amendment. Implementation not yet authorized. |
 | 2026-12-31 | Implementation | Maintainer authorized implementation by running `/speckit-implement`. |
+| 2027-01-01 | Verification | Spec marked Implemented (merged in #175); the by-hand rows above stay pending. |
