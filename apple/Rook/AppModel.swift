@@ -31,7 +31,7 @@ struct RestNotice: Equatable {
     var label: String?
 }
 
-/// A Strong file and its preview, kept in memory until the lifter imports or leaves (spec 012).
+/// A Strong or Hevy file and its preview, kept in memory until the lifter imports or leaves (spec 012).
 struct PreviewedImport {
     let file: Data
     let choices: ImportChoices
@@ -572,27 +572,27 @@ final class RookModel: ObservableObject {
         return update == nil ? result : .saved
     }
 
-    /// Reads the chosen Strong file into memory (spec 012).
+    /// Reads the chosen Strong or Hevy file into memory (spec 012, spec 014).
     func readImportFile(_ url: URL) async throws -> Data {
         try await repository.readImportFile(at: url)
     }
 
     /// Previews importing `file`; writes nothing (spec 012, FR-002, FR-003).
-    func previewStrongImport(_ file: Data, choices: ImportChoices) async throws -> PreviewedImport {
+    func previewImport(_ file: Data, choices: ImportChoices) async throws -> PreviewedImport {
         let epoch = sessionEpoch
         try await flushEdits(expectedEpoch: epoch)
         let zone = ExportZone.spans()
-        let preview = try await repository.previewStrongImport(
+        let preview = try await repository.previewImport(
             file: file, choices: choices, zone: zone, expectedEpoch: epoch
         )
         return PreviewedImport(file: file, choices: choices, zone: zone, preview: preview, epoch: epoch)
     }
 
     /// Imports a previewed file in one transaction, if nothing changed since the preview.
-    func importStrong(_ previewed: PreviewedImport) async -> ImportOutcome {
+    func importWorkouts(_ previewed: PreviewedImport) async -> ImportOutcome {
         guard previewed.epoch == sessionEpoch else { return .changed }
         var outcome = ImportOutcome.failed
-        let command = EngineCommand.importStrong(
+        let command = EngineCommand.importWorkouts(
             previewed.file, previewed.choices, previewed.zone, previewed.preview.fingerprint
         )
         let update = await performUpdate(command) { error in

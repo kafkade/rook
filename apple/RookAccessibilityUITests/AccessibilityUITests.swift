@@ -114,7 +114,7 @@ final class AccessibilityUITests: XCTestCase {
         let settings = app.tabBars.buttons["Settings"]
         try waitFor(settings, timeout: 30)
         settings.tap()
-        let entry = app.buttons["import-strong"]
+        let entry = app.buttons["import-workouts"]
         try scrollTo(entry)
         try raiseAboveTabBar(entry)
         entry.tap()
@@ -122,7 +122,8 @@ final class AccessibilityUITests: XCTestCase {
         try scrollTo(choose)
         try audit("Strong import start")
         choose.tap()
-        try waitFor(app.staticTexts["Found"], timeout: 20)
+        // The toolbar's Cancel is always on screen; the lazy list may open scrolled past "Found".
+        try waitFor(app.buttons["import-cancel"], timeout: 20)
         try audit("Strong import preview")
         // The list is lazy: the Import button exists only once scrolled to, and at the largest
         // text size the preview is longer than one scrollTo reaches.

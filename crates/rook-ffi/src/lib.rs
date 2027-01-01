@@ -312,9 +312,11 @@ pub struct ImportedWorkoutRef {
     pub name: String,
 }
 
-/// What an import would add; nothing is written until `import_strong` (spec 012, FR-002).
+/// What an import would add; nothing is written until `import_workouts` (spec 012, FR-002).
 #[derive(Clone, uniffi::Record)]
 pub struct ImportPreview {
+    /// The app the file came from (spec 014).
+    pub source: ImportSource,
     pub layout_name: String,
     pub units: FileUnits,
     pub new_workouts: u32,
@@ -327,6 +329,9 @@ pub struct ImportPreview {
     pub last_ms: Option<i64>,
     pub matches: Vec<ImportMatch>,
     pub changed_workouts: Vec<ImportedWorkoutRef>,
+    /// Workouts skipped because the other app's import already holds them (spec 014, D2).
+    pub other_source: u32,
+    pub other_source_workouts: Vec<ImportedWorkoutRef>,
     pub issues: Vec<ImportIssue>,
     pub issue_total: u32,
     pub unknown_columns: Vec<String>,
@@ -335,7 +340,17 @@ pub struct ImportPreview {
 
 impl From<core::import::ImportPreview> for ImportPreview {
     fn from(value: core::import::ImportPreview) -> Self {
+        let refs = |workouts: Vec<core::import::ImportedWorkoutRef>| {
+            workouts
+                .into_iter()
+                .map(|workout| ImportedWorkoutRef {
+                    date_text: workout.date_text,
+                    name: workout.name,
+                })
+                .collect()
+        };
         Self {
+            source: value.source.into(),
             layout_name: value.layout_name,
             units: value.units.into(),
             new_workouts: value.new_workouts,
@@ -359,14 +374,9 @@ impl From<core::import::ImportPreview> for ImportPreview {
                     fits: found.fits,
                 })
                 .collect(),
-            changed_workouts: value
-                .changed_workouts
-                .into_iter()
-                .map(|workout| ImportedWorkoutRef {
-                    date_text: workout.date_text,
-                    name: workout.name,
-                })
-                .collect(),
+            changed_workouts: refs(value.changed_workouts),
+            other_source: value.other_source,
+            other_source_workouts: refs(value.other_source_workouts),
             issues: value
                 .issues
                 .into_iter()
@@ -391,6 +401,16 @@ impl From<core::import::ImportPreview> for ImportPreview {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ImportSource {
     Strong,
+    Hevy,
+}
+
+impl From<core::ImportSource> for ImportSource {
+    fn from(source: core::ImportSource) -> Self {
+        match source {
+            core::ImportSource::Strong => Self::Strong,
+            core::ImportSource::Hevy => Self::Hevy,
+        }
+    }
 }
 
 /// One import in the list of imports (spec 012, FR-013).
@@ -407,9 +427,7 @@ impl From<core::import::ImportBatchSummary> for ImportBatchSummary {
     fn from(batch: core::import::ImportBatchSummary) -> Self {
         Self {
             id: batch.id,
-            source: match batch.source {
-                core::ImportSource::Strong => ImportSource::Strong,
-            },
+            source: batch.source.into(),
             imported_ms: batch.imported_ms,
             workouts: batch.workouts,
             exercises: batch.exercises,
@@ -2255,8 +2273,8 @@ impl RookEngine {
 
     /// Completed sets as unencrypted Strong-compatible CSV. Call only after the lifter
     /// confirms the warning.
-    /// Previews importing a Strong CSV; writes nothing (spec 012, FR-002, FR-003).
-    pub fn preview_strong_import(
+    /// Previews importing a Strong or Hevy CSV; writes nothing (spec 012, FR-002, FR-003; spec 014).
+    pub fn preview_import(
         &self,
         file: Vec<u8>,
         choices: ImportChoices,
@@ -2264,16 +2282,12 @@ impl RookEngine {
     ) -> Result<ImportPreview, RookError> {
         let zone: Vec<core::export::ZoneSpan> = zone.into_iter().map(Into::into).collect();
         let choices = choices.into();
-        self.with_database(|database| {
-            Ok(database
-                .preview_strong_import(&file, &choices, &zone)?
-                .into())
-        })
+        self.with_database(|database| Ok(database.preview_import(&file, &choices, &zone)?.into()))
     }
 
     /// Imports the previewed file in one transaction if the library hasn't changed since
     /// (spec 012, research R10).
-    pub fn import_strong(
+    pub fn import_workouts(
         &self,
         file: Vec<u8>,
         choices: ImportChoices,
@@ -2283,7 +2297,7 @@ impl RookEngine {
         let zone: Vec<core::export::ZoneSpan> = zone.into_iter().map(Into::into).collect();
         let choices = choices.into();
         self.with_database(|database| {
-            let summary = database.import_strong(&file, &choices, &zone, &fingerprint)?;
+            let summary = database.import_workouts(&file, &choices, &zone, &fingerprint)?;
             Ok(ImportResult {
                 batch_id: summary.batch_id,
                 workouts: summary.workouts,
@@ -2594,6 +2608,46 @@ mod tests {
         assert!(json.contains("\"workouts\": []"));
     }
 
+    /// Spec 014, T016: a Hevy file crosses the boundary with its source and stated units.
+    #[test]
+    fn hevy_imports_cross_the_boundary_with_their_source_and_units() {
+        let directory = tempfile::tempdir().expect("directory");
+        let path = directory.path().join("hevy.sqlite");
+        let engine =
+            RookEngine::create(path.to_string_lossy().into_owned(), vec![9; 32]).expect("engine");
+        let utc = vec![ZoneSpan {
+            from_ms: 0,
+            offset_seconds: 0,
+        }];
+        let file = include_bytes!("../../rook-core/tests/fixtures/hevy/kg-km.csv").to_vec();
+        let choices = ImportChoices {
+            unit: None,
+            targets: Vec::new(),
+        };
+        let preview = engine
+            .preview_import(file.clone(), choices.clone(), utc.clone())
+            .expect("preview");
+        assert_eq!(preview.source, ImportSource::Hevy);
+        assert_eq!(preview.layout_name, "Hevy");
+        assert!(matches!(
+            preview.units,
+            FileUnits::Stated {
+                weight: Some(WeightUnit::Kg),
+                distance: Some(DistanceUnit::Km),
+            }
+        ));
+        assert_eq!(
+            (preview.other_source, preview.other_source_workouts.len()),
+            (0, 0)
+        );
+        let result = engine
+            .import_workouts(file, choices, utc, preview.fingerprint)
+            .expect("import");
+        assert_eq!(result.workouts, 4);
+        let batches = engine.import_batches().expect("batches");
+        assert_eq!(batches[0].source, ImportSource::Hevy);
+    }
+
     #[test]
     fn strong_imports_cross_the_boundary_with_typed_errors() {
         let directory = tempfile::tempdir().expect("directory");
@@ -2610,12 +2664,12 @@ mod tests {
             targets: Vec::new(),
         };
         let preview = engine
-            .preview_strong_import(file.clone(), choices.clone(), utc.clone())
+            .preview_import(file.clone(), choices.clone(), utc.clone())
             .expect("preview");
         assert!(matches!(preview.units, FileUnits::Unstated));
         assert_eq!((preview.new_workouts, preview.new_sets), (2, 8));
         let result = engine
-            .import_strong(
+            .import_workouts(
                 file.clone(),
                 choices.clone(),
                 utc.clone(),
@@ -2625,14 +2679,14 @@ mod tests {
         assert_eq!(result.workouts, 2);
         assert_eq!(result.snapshot.history.len(), 2);
         let again = engine
-            .preview_strong_import(file.clone(), choices.clone(), utc.clone())
+            .preview_import(file.clone(), choices.clone(), utc.clone())
             .expect("preview");
         assert!(matches!(
-            engine.import_strong(file, choices.clone(), utc.clone(), again.fingerprint),
+            engine.import_workouts(file, choices.clone(), utc.clone(), again.fingerprint),
             Err(RookError::NothingToImport { .. })
         ));
         assert!(matches!(
-            engine.preview_strong_import(Vec::new(), choices, utc),
+            engine.preview_import(Vec::new(), choices, utc),
             Err(RookError::ImportRefused { .. })
         ));
         let batches = engine.import_batches().expect("batches");

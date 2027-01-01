@@ -31,7 +31,7 @@ Expect:
   lists them as imported from the other app; after removing the first batch, the second
   file adds them (R7, D2);
 - archive 12 reads as 13; 13 round-trips with a Hevy batch; an archive of version 14 is
-  refused (R9); with P1 = A, a library at step 3 is refused by a set that knows two steps;
+  refused (R9); a library at step 3 is refused by a set that knows two steps;
 - sourced Hevy names for library movements match at least 90% (SC-006, R10);
 - the fuzz test finishes without a panic and every plan validates (SC-008); the scale test
   reports preview under 5 s and import under 10 s (SC-002).

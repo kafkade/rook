@@ -16,6 +16,13 @@ with a SHA-256 digest of its rows, kept in the import batch, so a workout delete
 isn't imported again and one changed in Strong since is listed and skipped
 ([docs/csv-import.md](../csv-import.md)).
 
+Amended 2027-01-01 with the plan of
+[spec 014](../../specs/014-hevy-csv-import/plan.md), accepted by the maintainer: Hevy's workout
+export is recognized by its header, beside Strong's, from one **Import workouts** entry; its
+units come from its column names, so the lifter is never asked. A workout already imported
+from the other app is skipped when its start, to the minute, and its name match, and the
+preview lists it ([docs/csv-import.md](../csv-import.md)).
+
 ## Context
 
 Data ownership is a product constraint. Switching from another tracker is

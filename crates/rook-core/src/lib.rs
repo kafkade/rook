@@ -32,7 +32,7 @@ pub const MAX_EXERCISES: usize = 50;
 pub const MAX_SETS: u32 = 100;
 pub const MAX_REST_SECONDS: u32 = 3_600;
 pub const KG_PER_POUND: f64 = 0.453_592_37;
-pub const ARCHIVE_VERSION: u32 = 12;
+pub const ARCHIVE_VERSION: u32 = 13;
 /// Rest for an exercise added mid-workout that was never performed before.
 pub const DEFAULT_REST_SECONDS: u32 = 90;
 pub const MAX_SET_NOTE_CHARS: usize = 500;
@@ -538,11 +538,12 @@ pub struct Archive {
     pub imports: Vec<ImportBatch>,
 }
 
-/// Where an import came from. Only Strong exists in archive version 12.
+/// Where an import came from: Strong (archive version 12) or Hevy (version 13, spec 014).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportSource {
     Strong,
+    Hevy,
 }
 
 /// One confirmed import (spec 012, data-model.md "Import batch").
@@ -1812,11 +1813,15 @@ mod tests {
     }
 
     #[test]
-    fn version_12_archives_with_imports_round_trip() {
-        let archive = imported_archive();
+    fn version_13_archives_with_imports_round_trip() {
+        let mut archive = imported_archive();
+        let mut hevy = batch(&new_id(), &["2026-01-02 08:00\u{1f}synthetic hevy"]);
+        hevy.source = ImportSource::Hevy;
+        archive.imports.push(hevy);
         archive.validate().expect("valid");
         let json = serde_json::to_string(&archive).expect("json");
         assert!(json.contains("\"imports\"") && json.contains("\"import_batch\""));
+        assert!(json.contains("\"source\":\"hevy\""));
         let read: Archive = serde_json::from_str(&json).expect("read");
         assert_eq!(read, archive);
         let empty = serde_json::to_string(&Archive {
@@ -1870,8 +1875,33 @@ mod tests {
             assert!(archive.validate().is_err(), "{case}");
         }
         let source: Result<ImportBatch, _> = serde_json::from_str(
-            r#"{"id":"00000000-0000-4000-8000-000000000001","source":"hevy","imported_ms":1,"workouts":[]}"#,
+            r#"{"id":"00000000-0000-4000-8000-000000000001","source":"fitbod","imported_ms":1,"workouts":[]}"#,
         );
-        assert!(source.is_err(), "only Strong is a source in this version");
+        assert!(
+            source.is_err(),
+            "only Strong and Hevy are sources in this version"
+        );
+    }
+
+    /// Keys are unique per source: the same workout key may come from Strong and from Hevy, but
+    /// not twice from Hevy (spec 014, data-model.md "Import batch" `source`).
+    #[test]
+    fn import_keys_are_unique_within_each_source() {
+        let hevy = |keys: &[&str]| {
+            let mut batch = batch(&new_id(), keys);
+            batch.source = ImportSource::Hevy;
+            batch
+        };
+        let mut archive = imported_archive();
+        let key = archive.imports[0].workouts[0].key.clone();
+        archive.imports.push(hevy(&[&key]));
+        archive
+            .validate()
+            .expect("the same key from two sources is valid");
+        archive.imports.push(hevy(&[&key]));
+        assert!(
+            archive.validate().is_err(),
+            "a key repeated across Hevy batches is refused"
+        );
     }
 }

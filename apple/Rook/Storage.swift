@@ -174,7 +174,7 @@ enum EngineCommand: Sendable {
     case chooseExerciseBar(String, WeightUnit, String)
     case addWarmups(String)
     case replaceWarmupScheme(WarmupScheme)
-    case importStrong(Data, ImportChoices, [ZoneSpan], String)
+    case importWorkouts(Data, ImportChoices, [ZoneSpan], String)
     case removeImportBatch(String)
 }
 
@@ -224,7 +224,7 @@ struct StoreUpdate: Sendable {
     var restoredOperationId: String?
     var warnings: [String] = []
     var createdExerciseId: String?
-    /// What a Strong import added (spec 012).
+    /// What an import added (spec 012, spec 014).
     var imported: ImportedCounts?
 }
 
@@ -582,8 +582,8 @@ actor RookRepository {
             snapshot = try engine.chooseExerciseBar(exerciseId: exercise, unit: unit, barId: bar)
         case .addWarmups(let row): snapshot = try engine.addWarmups(workoutExerciseId: row)
         case .replaceWarmupScheme(let scheme): snapshot = try engine.replaceWarmupScheme(scheme: scheme)
-        case .importStrong(let file, let choices, let zone, let fingerprint):
-            let result = try engine.importStrong(file: file, choices: choices, zone: zone, fingerprint: fingerprint)
+        case .importWorkouts(let file, let choices, let zone, let fingerprint):
+            let result = try engine.importWorkouts(file: file, choices: choices, zone: zone, fingerprint: fingerprint)
             snapshot = result.snapshot
             imported = ImportedCounts(workouts: result.workouts, sets: result.sets)
         case .removeImportBatch(let id): snapshot = try engine.removeImportBatch(batchId: id)
@@ -594,8 +594,8 @@ actor RookRepository {
         return result
     }
 
-    /// What importing a Strong file would add; writes nothing (spec 012).
-    func previewStrongImport(
+    /// What importing a Strong or Hevy file would add; writes nothing (spec 012, spec 014).
+    func previewImport(
         file: Data, choices: ImportChoices, zone: [ZoneSpan], expectedEpoch: UInt64
     ) throws -> ImportPreview {
         try checkEpoch(expectedEpoch)
@@ -603,7 +603,7 @@ actor RookRepository {
         guard let engine else {
             throw StorageFailure.message("rook is locked. Unlock the device and reopen the app.")
         }
-        return try engine.previewStrongImport(file: file, choices: choices, zone: zone)
+        return try engine.previewImport(file: file, choices: choices, zone: zone)
     }
 
     /// What removing an import would delete and keep; writes nothing (spec 012).
@@ -616,7 +616,7 @@ actor RookRepository {
         return try engine.previewBatchRemoval(batchId: id)
     }
 
-    /// Reads a chosen Strong file into memory, refusing one over 32 MB before reading it all
+    /// Reads a chosen Strong or Hevy file into memory, refusing one over 32 MB before reading it all
     /// (spec 012, research R12). rook keeps no copy.
     func readImportFile(at url: URL) throws -> Data {
         let scoped = url.startAccessingSecurityScopedResource()

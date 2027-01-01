@@ -544,8 +544,39 @@ final class EngineTests: XCTestCase {
 
         let json = try engine.exportArchiveJson()
         let archive = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
-        XCTAssertEqual(archive["version"] as? Int, 12)
+        XCTAssertEqual(archive["version"] as? Int, 13)
         XCTAssertEqual((archive["workouts"] as? [Any])?.count, 1)
+        try engine.close()
+    }
+
+    /// Spec 014: a Hevy file previews and imports through the same methods, with its source and
+    /// stated units and no unit choice.
+    func testHevyImportsCrossTheBindings() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let engine = try RookEngine.create(
+            path: directory.appendingPathComponent("hevy.sqlite").path,
+            key: Data(repeating: 14, count: 32)
+        )
+        let utc = [ZoneSpan(fromMs: 0, offsetSeconds: 0)]
+        let file = Data("""
+        title,start_time,end_time,description,exercise_title,superset_id,exercise_notes,set_index,set_type,weight_lbs,reps,distance_km,duration_seconds,rpe
+        Synthetic Hevy,"3 Mar 2025, 07:30","3 Mar 2025, 08:15",,Mystery Lift,,Slow,0,normal,135,8,,,8
+
+        """.utf8)
+        let choices = ImportChoices(unit: nil, targets: [])
+        let preview = try engine.previewImport(file: file, choices: choices, zone: utc)
+        XCTAssertEqual(preview.source, .hevy)
+        XCTAssertEqual(preview.newWorkouts, 1)
+        XCTAssertEqual(preview.otherSource, 0)
+        guard case .stated(weight: .lb, distance: .km) = preview.units else { return XCTFail("units") }
+        let result = try engine.importWorkouts(
+            file: file, choices: choices, zone: utc, fingerprint: preview.fingerprint
+        )
+        let workout = try XCTUnwrap(result.snapshot.history.first)
+        XCTAssertEqual(workout.routineName, "Synthetic Hevy")
+        XCTAssertEqual(try XCTUnwrap(engine.importBatches().first).source, .hevy)
         try engine.close()
     }
 
@@ -564,17 +595,17 @@ final class EngineTests: XCTestCase {
 
         """.utf8)
         let choices = ImportChoices(unit: .pounds, targets: [])
-        let preview = try engine.previewStrongImport(file: file, choices: choices, zone: utc)
+        let preview = try engine.previewImport(file: file, choices: choices, zone: utc)
         XCTAssertEqual(preview.newWorkouts, 1)
         guard case .unstated = preview.units else { return XCTFail("units") }
         XCTAssertEqual(preview.matches.first?.created, true)
-        let result = try engine.importStrong(
+        let result = try engine.importWorkouts(
             file: file, choices: choices, zone: utc, fingerprint: preview.fingerprint
         )
         XCTAssertEqual(result.sets, 1)
         let workout = try XCTUnwrap(result.snapshot.history.first)
         XCTAssertEqual(workout.routineName, "Synthetic import")
-        XCTAssertThrowsError(try engine.previewStrongImport(file: Data(), choices: choices, zone: utc)) { error in
+        XCTAssertThrowsError(try engine.previewImport(file: Data(), choices: choices, zone: utc)) { error in
             guard case RookError.ImportRefused = error else { return XCTFail("\(error)") }
         }
         let batch = try XCTUnwrap(engine.importBatches().first)

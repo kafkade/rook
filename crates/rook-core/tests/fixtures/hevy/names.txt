@@ -1,0 +1,173 @@
+# Hevy's names for movements in rook's library (spec 014, research R10). One per line: the
+# Hevy name, a tab, its source, a tab, the rook library movement it is. Lines starting with #
+# are comments. Never guess a name: add it only with a source where it appears verbatim.
+# Sources are public lists of Hevy's exercise titles; hevyapp.com's own library pages load
+# their lists by script and can't be cited line by line.
+Bench Press (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Barbell bench press
+Incline Bench Press (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Incline barbell bench press
+Decline Bench Press (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Decline barbell bench press
+Bench Press - Close Grip (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Close-grip bench press
+Floor Press (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Barbell floor press
+Bench Press (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dumbbell bench press
+Incline Bench Press (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Incline dumbbell bench press
+Decline Bench Press (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Decline dumbbell bench press
+Floor Press (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dumbbell floor press
+Chest Fly (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dumbbell fly
+Incline Chest Fly (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Incline dumbbell fly
+Pullover (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dumbbell pullover
+Cable Fly Crossovers	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Cable crossover
+Low Cable Fly Crossovers	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Low-to-high cable fly
+Chest Press (Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Machine chest press
+Incline Chest Press (Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Machine incline chest press
+Butterfly (Pec Deck)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Pec deck
+Bench Press (Smith Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Smith machine bench press
+Incline Bench Press (Smith Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Smith machine incline bench press
+Push Up	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Push-up
+Chest Dip	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Chest dip
+Deadlift (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Deadlift
+Sumo Deadlift	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Sumo deadlift
+Romanian Deadlift (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Romanian deadlift
+Straight Leg Deadlift	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Stiff-leg deadlift
+Deadlift (Trap bar)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Trap bar deadlift
+Rack Pull	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Rack pull
+Romanian Deadlift (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dumbbell Romanian deadlift
+Single Leg Romanian Deadlift (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Single-leg Romanian deadlift
+Good Morning (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Good morning
+Bent Over Row (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Barbell row
+Pendlay Row (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Pendlay row
+Seal Row (Barbell)	https://github.com/m-nti/hevy-api/blob/main/EXERCISE-REGISTRY.md	Barbell seal row
+T Bar Row	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	T-bar row
+Dumbbell Row	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	One-arm dumbbell row
+Chest Supported Incline Row (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Chest-supported dumbbell row
+Renegade Row (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Renegade row
+Seated Cable Row - Bar Grip	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Seated cable row
+Single Arm Cable Row	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Single-arm cable row
+Seated Row (Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Machine row
+Lat Pulldown (Cable)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Lat pulldown
+Lat Pulldown - Close Grip (Cable)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Close-grip lat pulldown
+Straight Arm Lat Pulldown (Cable)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Straight-arm pulldown
+Pull Up	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Pull-up
+Chin Up	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Chin-up
+Inverted Row	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Inverted row
+Bent Over Row (Band)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Resistance band row
+Back Extension (Hyperextension)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Back extension
+Reverse Hyperextension	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Reverse hyperextension
+Shrug (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Barbell shrug
+Shrug (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dumbbell shrug
+Kettlebell Swing	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Kettlebell swing
+Cable Pull Through	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Cable pull-through
+Overhead Press (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Overhead press
+Seated Overhead Press (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Seated barbell overhead press
+Push Press	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Push press
+Single Arm Landmine Press (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Landmine press
+Shoulder Press (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dumbbell shoulder press
+Arnold Press (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Arnold press
+Kettlebell Shoulder Press	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Kettlebell overhead press
+Seated Shoulder Press (Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Machine shoulder press
+Overhead Press (Smith Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Smith machine overhead press
+Pike Pushup	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Pike push-up
+Lateral Raise (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dumbbell lateral raise
+Lateral Raise (Cable)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Cable lateral raise
+Lateral Raise (Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Machine lateral raise
+Lateral Raise (Band)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Band lateral raise
+Front Raise (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dumbbell front raise
+Rear Delt Reverse Fly (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Rear delt dumbbell fly
+Rear Delt Reverse Fly (Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Reverse pec deck
+Rear Delt Reverse Fly (Cable)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Cable rear delt fly
+Face Pull	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Face pull
+Band Pullaparts	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Band pull-apart
+Upright Row (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Barbell upright row
+Bicep Curl (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Barbell curl
+EZ Bar Biceps Curl	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	EZ-bar curl
+Bicep Curl (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dumbbell curl
+Hammer Curl (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Hammer curl
+Seated Incline Curl (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Incline dumbbell curl
+Concentration Curl	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Concentration curl
+Spider Curl (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Spider curl
+Zottman Curl (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Zottman curl
+Preacher Curl (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Preacher curl
+Bicep Curl (Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Machine biceps curl
+Bicep Curl (Cable)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Cable curl
+Hammer Curl (Cable)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Cable hammer curl
+Behind the Back Curl (Cable)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Behind-the-body cable curl
+Reverse Curl (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Reverse barbell curl
+Seated Palms Up Wrist Curl	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Wrist curl
+Seated Wrist Extension (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Reverse wrist curl
+Triceps Pushdown	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Triceps pushdown
+Triceps Rope Pushdown	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Rope triceps pushdown
+Overhead Triceps Extension (Cable)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Overhead cable triceps extension
+Skullcrusher (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Skull crusher
+JM Press (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	JM press
+Skullcrusher (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dumbbell skull crusher
+Triceps Extension (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/mappings/default.json	Dumbbell overhead triceps extension
+Triceps Kickback (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dumbbell triceps kickback
+Triceps Extension (Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Machine triceps extension
+Triceps Dip	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Triceps dip
+Bench Dip	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Bench dip
+Diamond Push Up	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Diamond push-up
+Squat (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Barbell back squat
+Front Squat	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Front squat
+Box Squat (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Box squat
+Goblet Squat	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Goblet squat
+Sumo Squat (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dumbbell sumo squat
+Hack Squat (Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Hack squat
+Pendulum Squat (Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Pendulum squat
+Squat (Smith Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Smith machine squat
+Leg Press (Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Leg press
+Squat (Bodyweight)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Bodyweight squat
+Pistol Squat	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Pistol squat
+Bulgarian Split Squat	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Bulgarian split squat
+Split Squat (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Split squat
+Lunge (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dumbbell lunge
+Walking Lunge	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Walking lunge
+Reverse Lunge	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Reverse lunge
+Dumbbell Step Up	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dumbbell step-up
+Leg Extension (Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Leg extension
+Lying Leg Curl (Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Lying leg curl
+Seated Leg Curl (Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Seated leg curl
+Nordic Hamstrings Curls	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Nordic hamstring curl
+Glute Ham Raise	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Glute-ham raise
+Hip Thrust (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Barbell hip thrust
+Hip Thrust (Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Machine hip thrust
+Glute Bridge (Barbell)	https://github.com/m-nti/hevy-api/blob/main/EXERCISE-REGISTRY.md	Barbell glute bridge
+Standing Cable Glute Kickbacks	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Cable glute kickback
+Hip Abduction (Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Hip abduction machine
+Hip Adduction (Machine)	https://github.com/m-nti/hevy-api/blob/main/EXERCISE-REGISTRY.md	Hip adduction machine
+Standing Calf Raise	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Standing calf raise
+Seated Calf Raise	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Seated calf raise
+Standing Calf Raise (Smith)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Smith machine calf raise
+Standing Calf Raise (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dumbbell calf raise
+Cable Crunch	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Cable crunch
+Crunch (Machine)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Machine crunch
+Crunch	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Crunch
+Bicycle Crunch	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Bicycle crunch
+Sit Up	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Sit-up
+Hanging Leg Raise	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Hanging leg raise
+Hanging Knee Raise	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Hanging knee raise
+Knee Raise Parallel Bars	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Captain's chair knee raise
+Lying Leg Raise	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Lying leg raise
+Dead Bug	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dead bug
+Ab Wheel	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Ab wheel rollout
+Russian Twist (Weighted)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Russian twist
+Cable Twist (Up to down)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Cable woodchop
+Cable Core Palloff Press	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Pallof press
+Side Bend (Dumbbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dumbbell side bend
+Lying Neck Curls	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Neck curl
+Lying Neck Extension	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Neck extension
+Power Clean	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Power clean
+Hang Clean	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Hang clean
+Clean and Jerk	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Clean and jerk
+Power Snatch	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Power snatch
+Thruster (Barbell)	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Barbell thruster
+Kettlebell Clean	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Kettlebell clean
+Kettlebell Snatch	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Kettlebell snatch
+Kettlebell Turkish Get Up	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Turkish get-up
+Plank	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Plank
+Side Plank	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Side plank
+Dead Hang	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Dead hang
+Wall Sit	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Wall sit
+Jump Rope	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Jump rope
+Farmers Walk	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Farmer's carry
+Rowing Machine	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Rowing machine
+Running	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/exercises/hevy.txt	Running
+Spinning	https://github.com/alanjonesit/FitNotes2Hevy/blob/main/data/mappings/default.json	Stationary bike

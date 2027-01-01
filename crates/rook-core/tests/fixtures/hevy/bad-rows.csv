@@ -1,0 +1,9 @@
+title,start_time,end_time,description,exercise_title,superset_id,exercise_notes,set_index,set_type,weight_kg,reps,distance_km,duration_seconds,rpe
+Synthetic Good,"15 Mar 2025, 10:00","15 Mar 2025, 10:30",,Push Up,,,0,normal,,10,,,
+Synthetic Bad Date,2025-13-45 10:00,,,Push Up,,,0,normal,,10,,,
+Synthetic French,"3 mars 2025, 07:30",,,Push Up,,,0,normal,,10,,,
+Synthetic Long,"1 Apr 2025, 08:00","2 Apr 2025, 09:00",,Push Up,,,0,normal,,10,,,
+Synthetic Future,"1 Jan 2099, 10:00","1 Jan 2099, 11:00",,Push Up,,,0,normal,,10,,,
+Synthetic Old,"1 Jan 1969, 10:00","1 Jan 1969, 11:00",,Push Up,,,0,normal,,10,,,
+Synthetic Short,"15 Mar 2025, 10:00",,,Push Up
+Synthetic Good,"15 Mar 2025, 10:00","15 Mar 2025, 10:30",,Push Up,,,1,normal,,-3,,,

@@ -2,8 +2,8 @@
 
 Phase 1 for [plan.md](plan.md). Spec 012's data model holds unchanged
 ([data-model.md](../012-strong-csv-import/data-model.md)) except where this file says so. The
-persisted change is one new source value and archive version 13, plus migration step 3 if plan
-decision P1 = A (research R9).
+persisted change is one new source value and archive version 13, plus migration step 3 (plan
+decision P1 = A, research R9).
 
 ## Persisted
 
@@ -27,8 +27,7 @@ exercise's existing `note` (up to 1,000 characters); no field is added.
 
 ### Database
 
-No table change: batches are JSON bodies in `imports` (step 2). If plan decision P1 = A,
-migration step 3 (`import_sources`) runs `SELECT 1;`, which changes nothing but marks the
+No table change: batches are JSON bodies in `imports` (step 2). Migration step 3 (`import_sources`) runs `SELECT 1;`, which changes nothing but marks the
 library so builds that know only steps 1–2 refuse it as `NewerBuild` instead of failing to
 read a `hevy` batch. Step 3 runs on every open like the others, on libraries with or without
 imports.
@@ -72,7 +71,8 @@ Spec 012's preview plus:
 | Field | Content |
 | --- | --- |
 | `source` | `Strong` or `Hevy`; the screen names the app from it |
-| `other_source` | the workouts skipped because they were imported from the other app: count and `ImportedWorkoutRef` list (time as written, name) |
+| `other_source` | how many workouts were skipped as imported from the other app |
+| `other_source_workouts` | those workouts as `ImportedWorkoutRef` (time as written, name) |
 
 `layout_name` is "Hevy" for a Hevy file. A Hevy file's preview carries one warning, at the
 first superset row, when the file has supersets (research R5).

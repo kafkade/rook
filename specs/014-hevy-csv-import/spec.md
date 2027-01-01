@@ -85,11 +85,11 @@ The lifter matched exercises badly or changed their mind. They open the list of 
 - **Units**: Hevy names the unit in each column's header (`weight_kg` or `weight_lbs`; `distance_km` or `distance_miles`), and the two can differ in one file (pounds with kilometres). rook reads each column in its own unit and stores each value with the unit it was read in.
 - **Dates**: Hevy writes start and end times with an English month name and no time zone (for example `5 Jan 2026, 17:00`). rook reads them as local times in the phone's time zone, as for Strong. Other date forms found in Hevy exports (research in the plan) are read when their meaning is certain; otherwise the row is listed as unreadable.
 - **Workout length**: a workout lasts from its start to its end time. A missing end, or an end at or before the start, gives a workout lasting one minute; a workout over 24 hours, in the future, or before 1970 is rejected and listed, as for Strong.
-- **Set types**: `warmup`, `dropset` and `failure` become warm-up, drop and failure sets; `normal` and any other value become working sets.
+- **Set types**: `warmup`, `dropset` and `failure` become warm-up, drop and failure sets; `normal` becomes a working set; any other value becomes a working set with a warning.
 - **Supersets**: rook doesn't have supersets yet (#39). Exercises in a Hevy superset are imported in file order as separate exercises, and the preview says supersets weren't kept.
 - **Notes**: `description` becomes the workout note and `exercise_notes` the exercise's note in that workout; Hevy's CSV has no set notes. Notes and names longer than rook allows are shortened, and the preview says so.
 - **Values rook can't store**: negative reps, a weight or RPE out of range, a set with no weight, reps, distance or time, a workout over rook's limits (50 exercises, 100 sets per exercise). The row or workout is listed with its reason, as for Strong.
-- **Hevy file opened where Strong is expected, or the reverse**: handled as D1 decides; never imported with the wrong reading.
+- **A file from either app**: the one **Import workouts** row recognizes the file by its header (D1 = A), so a file is never read with the other app's rules.
 - **Overlap with rook's own workouts**: an imported workout overlapping a workout the lifter logged in rook is still imported; the import never changes or merges existing workouts.
 - **Workout in progress**: importing leaves a workout in progress untouched.
 - **Large history**: ten years of daily training. The preview and import finish within SC-002, with progress shown and the app responsive.
@@ -167,7 +167,7 @@ The lifter matched exercises badly or changed their mind. They open the list of 
 
 ## Data, security, and recovery *(mandatory)*
 
-- **Persisted data and migrations**: A new import source value, Hevy, on import batches (and D2's choice may add nothing more). Archive version 12 admits only Strong, so the archive moves to version 13, with a migration from 12 that changes nothing else, round-trip tests, and a version-history entry in `docs/archive-format.md`. Existing data is unchanged. A backup holding a Hevy import can't be restored by an older rook, which refuses it as made by a newer version; the release notes must call this out.
+- **Persisted data and migrations**: A new import source value, Hevy, on import batches. Archive version 12 admits only Strong, so the archive moves to version 13, with a migration from 12 that changes nothing else, round-trip tests, and a version-history entry in `docs/archive-format.md`. The library gains migration step 3, which changes no structure but marks the library, so an older rook refuses it as made by a newer version instead of failing to read a Hevy import (plan decision P1). Existing data is unchanged. A backup or library holding a Hevy import can't be opened by an older rook; the release notes must call this out.
 - **Encryption, keys, and secrets**: Imported data is stored in the encrypted database like any other. The chosen file is plaintext the lifter already has; rook reads it in memory, writes nothing from it outside the database, and keeps no copy. No keys are involved.
 - **Interruption and recovery**: As for Strong: the preview writes nothing; import and batch removal are each one transaction; a wrong import is undone by removing its batch.
 - **Privacy**: Workout contents, exercise names, the file name, and row values never appear in logs or diagnostics. Error messages show line numbers and reasons, on screen only. No network is used.
@@ -204,3 +204,4 @@ Hevy imports Strong's CSV, so a lifter who moved from Strong to Hevy has their S
 | Date | Gate | Decision |
 | --- | --- | --- |
 | 2027-01-01 | Spec | Maintainer accepted the spec and chose D1 = A, D2 = A. |
+| 2027-01-01 | Spec revision | After `/speckit-analyze`, the maintainer approved aligning the spec with the approved plan: the data section names migration step 3 (plan decision P1), the file-from-either-app edge case states D1 = A's outcome, and unknown set types warn. Scope unchanged. |

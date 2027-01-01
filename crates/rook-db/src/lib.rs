@@ -12,7 +12,7 @@ use kafkade_store::{KeyCheckState, Lease, Repair};
 use rook_core::export::{CsvUnit, ExportError, ZoneSpan, strong_csv};
 use rook_core::import::{
     ImportBatchSummary, ImportChoices, ImportError, ImportPreview, ImportSummary, batch_summaries,
-    plan_batch_removal, plan_strong_import,
+    plan_batch_removal, plan_import,
 };
 use rook_core::{
     ARCHIVE_VERSION, Archive, Effort, Exercise, ExerciseDraft, ExerciseInput, HistoryEdit,
@@ -1125,30 +1125,30 @@ impl Database {
         Ok(strong_csv(&self.archive()?, unit, zone)?)
     }
 
-    /// Plans importing a Strong CSV and returns what it would add; writes nothing
-    /// (spec 012, research R10).
-    pub fn preview_strong_import(
+    /// Plans importing a Strong or Hevy CSV and returns what it would add; writes nothing
+    /// (spec 012, research R10; spec 014).
+    pub fn preview_import(
         &self,
         file: &[u8],
         choices: &ImportChoices,
         zone: &[ZoneSpan],
     ) -> Result<ImportPreview, DataError> {
-        Ok(plan_strong_import(file, choices, &self.archive()?, zone, now_ms())?.preview)
+        Ok(plan_import(file, choices, &self.archive()?, zone, now_ms())?.preview)
     }
 
     /// Rebuilds the import inside one write transaction and commits it only if it matches the
     /// preview the lifter confirmed (FR-003, FR-014).
-    pub fn import_strong(
+    pub fn import_workouts(
         &mut self,
         file: &[u8],
         choices: &ImportChoices,
         zone: &[ZoneSpan],
         fingerprint: &str,
     ) -> Result<ImportSummary, DataError> {
-        self.import_strong_observed(file, choices, zone, fingerprint, || Ok(()))
+        self.import_workouts_observed(file, choices, zone, fingerprint, || Ok(()))
     }
 
-    fn import_strong_observed(
+    fn import_workouts_observed(
         &mut self,
         file: &[u8],
         choices: &ImportChoices,
@@ -1160,7 +1160,7 @@ impl Database {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut state = read_archive(&transaction)?;
-        let plan = plan_strong_import(file, choices, &state, zone, now_ms())?;
+        let plan = plan_import(file, choices, &state, zone, now_ms())?;
         let summary = plan.commit(choices, fingerprint)?;
         state.exercises.extend(plan.exercises.iter().cloned());
         state.workouts.extend(plan.workouts.iter().cloned());
@@ -1486,6 +1486,12 @@ pub fn parse_archive(plaintext: &[u8]) -> Result<Archive, DataError> {
             archive.imports.clear();
             archive
         }
+        // Version 13 adds the Hevy import source (spec 014); version 12 reads unchanged.
+        12 => {
+            let mut archive: Archive = serde_json::from_slice(plaintext).map_err(|_| invalid())?;
+            archive.version = ARCHIVE_VERSION;
+            archive
+        }
         ARCHIVE_VERSION => serde_json::from_slice(plaintext).map_err(|_| invalid())?,
         _ => {
             return Err(DataError::Backup(
@@ -1603,12 +1609,148 @@ mod import_tests {
         archive
     }
 
-    fn import(database: &mut Database) -> rook_core::import::ImportSummary {
+    const HEVY: &[u8] = include_bytes!("../../rook-core/tests/fixtures/hevy/kg-km.csv");
+
+    fn stated() -> ImportChoices {
+        ImportChoices::default()
+    }
+
+    fn import_file(database: &mut Database, file: &[u8]) -> rook_core::import::ImportSummary {
         let preview = database
-            .preview_strong_import(NO_UNIT, &kilograms(), &UTC)
+            .preview_import(file, &stated(), &UTC)
             .expect("preview");
         database
-            .import_strong(NO_UNIT, &kilograms(), &UTC, &preview.fingerprint)
+            .import_workouts(file, &stated(), &UTC, &preview.fingerprint)
+            .expect("import")
+    }
+
+    /// Spec 014, T015: a Hevy file previews without writing, imports only its workouts under a
+    /// Hevy batch, and an interruption at the commit boundary changes nothing (SC-003).
+    #[test]
+    fn hevy_files_preview_without_writing_and_import_only_their_workouts() {
+        let directory = TempDir::new().expect("directory");
+        let mut database = library(&directory, "rook.sqlite");
+        let before = sorted(database.archive().expect("archive"));
+        let preview = database
+            .preview_import(HEVY, &stated(), &UTC)
+            .expect("preview");
+        assert_eq!(preview.source, rook_core::ImportSource::Hevy);
+        assert_eq!(sorted(database.archive().expect("archive")), before);
+
+        let failed =
+            database.import_workouts_observed(HEVY, &stated(), &UTC, &preview.fingerprint, || {
+                Err(DataError::State("interrupted".into()))
+            });
+        assert!(failed.is_err());
+        assert_eq!(
+            sorted(database.archive().expect("archive")),
+            before,
+            "SC-003"
+        );
+
+        let summary = import_file(&mut database, HEVY);
+        assert_eq!(summary.workouts, 4);
+        let after = sorted(database.archive().expect("archive"));
+        after.validate().expect("valid");
+        for workout in &before.workouts {
+            assert!(after.workouts.contains(workout), "FR-005");
+        }
+        assert_eq!(after.workouts.len(), before.workouts.len() + 4);
+        assert_eq!(after.imports.len(), 1);
+        assert_eq!(after.imports[0].source, rook_core::ImportSource::Hevy);
+        assert_eq!(
+            database.import_batches().expect("batches")[0].source,
+            rook_core::ImportSource::Hevy
+        );
+    }
+
+    const STRONG_SHARED: &[u8] =
+        include_bytes!("../../rook-core/tests/fixtures/strong/shared-with-hevy.csv");
+
+    /// Spec 014, T029: a restored backup keeps its Hevy import, so importing the file again
+    /// adds nothing.
+    #[test]
+    fn hevy_imports_survive_backup_and_restore_and_stay_imported() {
+        let directory = TempDir::new().expect("directory");
+        let mut database = library(&directory, "rook.sqlite");
+        import_file(&mut database, HEVY);
+        let backup = database.export_backup(PHRASE.into()).expect("backup");
+        let restored = Database::create_restored(
+            &directory.path().join("restored.sqlite"),
+            &DatabaseKey::from_bytes(&[29; 32]),
+            backup,
+            PHRASE.into(),
+        )
+        .expect("restore");
+        let preview = restored
+            .preview_import(HEVY, &stated(), &UTC)
+            .expect("preview");
+        assert_eq!((preview.new_workouts, preview.already_imported), (0, 4));
+    }
+
+    /// Spec 014, T033: removing a Hevy import restores the library before it (SC-005), an
+    /// interrupted removal changes nothing (SC-003), and removing one app's import leaves the
+    /// other's alone (FR-011).
+    #[test]
+    fn removing_a_hevy_import_restores_the_library_and_leaves_strongs() {
+        let directory = TempDir::new().expect("directory");
+        let mut database = library(&directory, "rook.sqlite");
+        let before = sorted(database.archive().expect("archive"));
+        let hevy = import_file(&mut database, HEVY).batch_id;
+        let with_hevy = sorted(database.archive().expect("archive"));
+        assert!(
+            database
+                .remove_import_batch_observed(&hevy, || Err(DataError::State("interrupted".into())))
+                .is_err()
+        );
+        assert_eq!(
+            sorted(database.archive().expect("archive")),
+            with_hevy,
+            "SC-003"
+        );
+        database.remove_import_batch(&hevy).expect("remove");
+        assert_eq!(
+            sorted(database.archive().expect("archive")),
+            before,
+            "SC-005"
+        );
+
+        let preview = database
+            .preview_import(STRONG_SHARED, &kilograms(), &UTC)
+            .expect("preview");
+        let strong = database
+            .import_workouts(STRONG_SHARED, &kilograms(), &UTC, &preview.fingerprint)
+            .expect("import")
+            .batch_id;
+        let with_strong = sorted(database.archive().expect("archive"));
+        let hevy = import_file(&mut database, HEVY).batch_id;
+        database.remove_import_batch(&hevy).expect("remove");
+        assert_eq!(
+            sorted(database.archive().expect("archive")),
+            with_strong,
+            "removing Hevy's import leaves Strong's"
+        );
+        let hevy = import_file(&mut database, HEVY).batch_id;
+        database.remove_import_batch(&strong).expect("remove");
+        let left = database.archive().expect("archive");
+        assert_eq!(left.imports.len(), 1);
+        assert_eq!(left.imports[0].id, hevy);
+        assert_eq!(left.imports[0].source, rook_core::ImportSource::Hevy);
+        assert_eq!(
+            left.workouts
+                .iter()
+                .filter(|workout| workout.import_batch.as_deref() == Some(hevy.as_str()))
+                .count(),
+            4
+        );
+    }
+
+    fn import(database: &mut Database) -> rook_core::import::ImportSummary {
+        let preview = database
+            .preview_import(NO_UNIT, &kilograms(), &UTC)
+            .expect("preview");
+        database
+            .import_workouts(NO_UNIT, &kilograms(), &UTC, &preview.fingerprint)
             .expect("import")
     }
 
@@ -1618,7 +1760,7 @@ mod import_tests {
         let mut database = library(&directory, "rook.sqlite");
         let before = sorted(database.archive().expect("archive"));
         let preview = database
-            .preview_strong_import(NO_UNIT, &kilograms(), &UTC)
+            .preview_import(NO_UNIT, &kilograms(), &UTC)
             .expect("preview");
         assert_eq!(
             sorted(database.archive().expect("archive")),
@@ -1628,7 +1770,7 @@ mod import_tests {
         assert_eq!((preview.new_workouts, preview.new_sets), (2, 8));
 
         let summary = database
-            .import_strong(NO_UNIT, &kilograms(), &UTC, &preview.fingerprint)
+            .import_workouts(NO_UNIT, &kilograms(), &UTC, &preview.fingerprint)
             .expect("import");
         assert_eq!(
             (summary.workouts, summary.sets, summary.exercises_created),
@@ -1692,7 +1834,7 @@ mod import_tests {
         let directory = TempDir::new().expect("directory");
         let mut database = library(&directory, "rook.sqlite");
         let preview = database
-            .preview_strong_import(NO_UNIT, &kilograms(), &UTC)
+            .preview_import(NO_UNIT, &kilograms(), &UTC)
             .expect("preview");
         database
             .create_exercise(ExerciseInput {
@@ -1705,17 +1847,17 @@ mod import_tests {
             .expect("exercise");
         let before = sorted(database.archive().expect("archive"));
         assert!(matches!(
-            database.import_strong(NO_UNIT, &kilograms(), &UTC, &preview.fingerprint),
+            database.import_workouts(NO_UNIT, &kilograms(), &UTC, &preview.fingerprint),
             Err(DataError::Conflict(_))
         ));
         assert_eq!(sorted(database.archive().expect("archive")), before);
 
-        let failed = database.import_strong_observed(
+        let failed = database.import_workouts_observed(
             NO_UNIT,
             &kilograms(),
             &UTC,
             &database
-                .preview_strong_import(NO_UNIT, &kilograms(), &UTC)
+                .preview_import(NO_UNIT, &kilograms(), &UTC)
                 .expect("preview")
                 .fingerprint,
             || Err(DataError::State("interrupted".into())),
@@ -1734,10 +1876,10 @@ mod import_tests {
             )
             .expect("trigger");
         let preview = database
-            .preview_strong_import(NO_UNIT, &kilograms(), &UTC)
+            .preview_import(NO_UNIT, &kilograms(), &UTC)
             .expect("preview");
         assert!(matches!(
-            database.import_strong(NO_UNIT, &kilograms(), &UTC, &preview.fingerprint),
+            database.import_workouts(NO_UNIT, &kilograms(), &UTC, &preview.fingerprint),
             Err(DataError::Sql(_))
         ));
         assert_eq!(
@@ -1753,11 +1895,11 @@ mod import_tests {
         import(&mut database);
         let imported = sorted(database.archive().expect("archive"));
         let again = database
-            .preview_strong_import(NO_UNIT, &kilograms(), &UTC)
+            .preview_import(NO_UNIT, &kilograms(), &UTC)
             .expect("preview");
         assert_eq!((again.new_workouts, again.already_imported), (0, 2));
         assert!(matches!(
-            database.import_strong(NO_UNIT, &kilograms(), &UTC, &again.fingerprint),
+            database.import_workouts(NO_UNIT, &kilograms(), &UTC, &again.fingerprint),
             Err(DataError::NothingToImport(_))
         ));
         assert_eq!(
@@ -1786,7 +1928,7 @@ mod import_tests {
             "FR-020"
         );
         let again = restored
-            .preview_strong_import(NO_UNIT, &kilograms(), &UTC)
+            .preview_import(NO_UNIT, &kilograms(), &UTC)
             .expect("preview");
         assert_eq!(again.new_workouts, 0, "FR-011 after restore");
         let json = String::from_utf8(database.export_archive_json().expect("json")).expect("utf-8");
@@ -1801,10 +1943,10 @@ mod import_tests {
         let first = import(&mut database).batch_id;
         let newer: &[u8] = include_bytes!("../../rook-core/tests/fixtures/strong/newer.csv");
         let preview = database
-            .preview_strong_import(newer, &kilograms(), &UTC)
+            .preview_import(newer, &kilograms(), &UTC)
             .expect("preview");
         let second = database
-            .import_strong(newer, &kilograms(), &UTC, &preview.fingerprint)
+            .import_workouts(newer, &kilograms(), &UTC, &preview.fingerprint)
             .expect("second import")
             .batch_id;
         let batches = database.import_batches().expect("batches");
@@ -1979,10 +2121,10 @@ mod import_tests {
         let mut database = library(&directory, "rook.sqlite");
         let none = ImportChoices::default();
         let preview = database
-            .preview_strong_import(NO_UNIT, &none, &UTC)
+            .preview_import(NO_UNIT, &none, &UTC)
             .expect("preview");
         assert!(matches!(
-            database.import_strong(NO_UNIT, &none, &UTC, &preview.fingerprint),
+            database.import_workouts(NO_UNIT, &none, &UTC, &preview.fingerprint),
             Err(DataError::State(_))
         ));
         let wrong = ImportChoices {
@@ -1993,15 +2135,15 @@ mod import_tests {
             }],
         };
         let preview = database
-            .preview_strong_import(NO_UNIT, &wrong, &UTC)
+            .preview_import(NO_UNIT, &wrong, &UTC)
             .expect("preview");
         assert!(preview.matches.iter().any(|found| !found.fits));
         assert!(matches!(
-            database.import_strong(NO_UNIT, &wrong, &UTC, &preview.fingerprint),
+            database.import_workouts(NO_UNIT, &wrong, &UTC, &preview.fingerprint),
             Err(DataError::State(_))
         ));
         assert!(matches!(
-            database.preview_strong_import(b"not, a, strong, file\n", &kilograms(), &UTC),
+            database.preview_import(b"not, a, strong, file\n", &kilograms(), &UTC),
             Err(DataError::ImportRefused(_))
         ));
     }
@@ -3043,7 +3185,7 @@ mod recovery_tests {
             library::MIGRATIONS
                 .progress(&store.connection)
                 .expect("progress"),
-            kafkade_store::Progress::At { step: 2, last: 2 }
+            kafkade_store::Progress::At { step: 3, last: 3 }
         );
         let archive = store.archive().expect("archive");
         assert!(archive.exercises.is_empty() && archive.routines.is_empty());
@@ -3719,11 +3861,64 @@ mod recovery_tests {
             library::MIGRATIONS
                 .progress(&store.connection)
                 .expect("progress"),
-            kafkade_store::Progress::At { step: 2, last: 2 }
+            kafkade_store::Progress::At { step: 3, last: 3 }
         );
         let archive = store.archive().expect("archive");
         assert_eq!(archive.exercises, vec![exercise]);
         assert!(archive.imports.is_empty());
+    }
+
+    /// Step 3 (spec 014, plan decision P1) runs on a step-2 library holding imports and keeps
+    /// every record.
+    #[test]
+    fn migration_step_three_keeps_a_step_two_librarys_records_and_imports() {
+        let directory = TempDir::new().expect("fixture");
+        let path = directory.path().join("step2.sqlite");
+        let app = library::app_id().expect("app");
+        let old = kafkade_store::create(
+            &path,
+            &key(),
+            &app,
+            library::PROVIDER,
+            &library::MIGRATIONS,
+            2,
+        )
+        .expect("step 2 library");
+        let exercise = rook_core::Exercise::user("Synthetic step two").expect("exercise");
+        let batch = rook_core::ImportBatch {
+            id: rook_core::new_id(),
+            source: rook_core::ImportSource::Strong,
+            imported_ms: 1_767_225_600_000,
+            workouts: vec![rook_core::ImportedWorkout {
+                key: "2026-01-01 07:30:00\u{1f}synthetic".into(),
+                digest: "a".repeat(64),
+            }],
+        };
+        let connection = old.into_connection();
+        connection
+            .execute(
+                "INSERT INTO exercises (id, body) VALUES (?1, ?2)",
+                params![exercise.id, serde_json::to_string(&exercise).expect("json")],
+            )
+            .expect("insert");
+        connection
+            .execute(
+                "INSERT INTO imports (id, body) VALUES (?1, ?2)",
+                params![batch.id, serde_json::to_string(&batch).expect("json")],
+            )
+            .expect("insert");
+        drop(connection);
+
+        let store = reopen(&path).expect("migrated");
+        assert_eq!(
+            library::MIGRATIONS
+                .progress(&store.connection)
+                .expect("progress"),
+            kafkade_store::Progress::At { step: 3, last: 3 }
+        );
+        let archive = store.archive().expect("archive");
+        assert_eq!(archive.exercises, vec![exercise]);
+        assert_eq!(archive.imports, vec![batch]);
     }
 
     #[test]
@@ -3748,7 +3943,7 @@ mod recovery_tests {
         .expect("restore");
         let mut restored = restored.archive().expect("archive");
         restored.sort_canonical();
-        assert_eq!(restored, expected, "a version 12 backup keeps its imports");
+        assert_eq!(restored, expected, "a version 13 backup keeps its imports");
 
         let (other, _) = finished_fixture(&directory.path().join("other.sqlite"), "Other");
         let replacement = other.archive().expect("archive");
@@ -3757,6 +3952,12 @@ mod recovery_tests {
             store.archive().expect("archive").imports.is_empty(),
             "a restore replaces batches"
         );
+
+        let mut json = serde_json::to_value(&archive).expect("json");
+        json["version"] = 12.into();
+        let twelve = parse_archive(&serde_json::to_vec(&json).expect("v12")).expect("parse");
+        assert_eq!(twelve.version, ARCHIVE_VERSION);
+        assert_eq!(twelve, archive, "version 12 reads unchanged as 13");
 
         let mut json = serde_json::to_value(&replacement).expect("json");
         json["version"] = 11.into();

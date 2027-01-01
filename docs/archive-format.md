@@ -3,7 +3,7 @@
 rook's archive is one JSON document holding everything in a library. It is what an
 encrypted backup contains, and what **Export unencrypted copy › JSON archive** writes
 in plain text ([spec 011](../specs/011-open-data-export/spec.md)). This page describes
-version 12, the current one, and how earlier versions differ. The Rust models in
+version 13, the current one, and how earlier versions differ. The Rust models in
 `crates/rook-core/src/lib.rs` are the authority; a test fails if a field they write is
 missing here.
 
@@ -28,7 +28,7 @@ is compact. Both hold the same records.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `version` | integer | Archive version, `12` |
+| `version` | integer | Archive version, `13` |
 | `settings` | object | [Settings](#settings) |
 | `exercises` | array | Exercises you created ([Exercise](#exercise)); built-in ones aren't copied |
 | `routines` | array | [Routine](#routine)s |
@@ -166,20 +166,23 @@ Every routine appears exactly once across `folders` and `unfiled`.
 ## Import batch
 
 One confirmed import ([spec 012](../specs/012-strong-csv-import/spec.md),
+[spec 014](../specs/014-hevy-csv-import/spec.md),
 [CSV import](csv-import.md)). Removing it removes the workouts it added and the exercises it
 created that nothing else uses.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `id` | UUID | |
-| `source` | `"strong"` | Where the file came from |
+| `source` | `"strong"` or `"hevy"` | The app the file came from |
 | `imported_ms` | time | When the import was confirmed |
 | `workouts` | array | Every workout the import added, as it was in the file, including ones deleted since: `key` and `digest` |
 
-`key` is the workout's date and time as written in the file (`YYYY-MM-DD HH:MM:SS`), the
-character U+001F, and its name in lowercase with single spaces. `digest` is the lowercase
-hexadecimal SHA-256 of the workout's rows, so a later import can tell whether it changed.
-A later import of the same source skips every workout whose `key` is here.
+`key` is the workout's start as written in the file (`YYYY-MM-DD HH:MM:SS` for Strong;
+`YYYY-MM-DD HH:MM` for Hevy, with `:SS` only when the file has seconds), the character
+U+001F, and its name in lowercase with single spaces. `digest` is the lowercase hexadecimal
+SHA-256 of the workout's rows, so a later import can tell whether it changed. A later import
+of the same source skips every workout whose `key` is here; a later import from the other
+app skips a workout whose start, to the minute, and name match one here.
 
 ## Enumerations
 
@@ -198,7 +201,7 @@ A later import of the same source skips every workout whose `key` is here.
 rook refuses an archive, changing nothing, when any of these fail; the full list is in
 `Archive::validate`:
 
-- the version is 12 (older versions are converted first, below);
+- the version is 13 (older versions are converted first, below);
 - identifiers are valid and unique, and every `exercise_id` resolves to a built-in or
   user exercise;
 - names have 1–120 characters, and notes stay within their limits;
@@ -215,7 +218,7 @@ rook refuses an archive, changing nothing, when any of these fail; the full list
 
 ## Version history
 
-Restoring a backup reads every version below and converts it to version 12 in memory.
+Restoring a backup reads every version below and converts it to version 13 in memory.
 
 | Version | Change | Reading it today |
 | --- | --- | --- |
@@ -231,6 +234,7 @@ Restoring a backup reads every version below and converts it to version 12 in me
 | 10 | `warmups` settings and `generated` sets (#139) | Read as is |
 | 11 | `layout`: routine order and folders (#144) | Versions 2–10 get the starting layout: no folders, routines by lowercased name, then ID |
 | 12 | `imports`, and `import_batch` on workouts and exercises (#33) | Versions 1–11 have no imports |
+| 13 | `"hevy"` import source (#34) | Version 12 reads unchanged |
 
 A backup from a newer version is refused with a message to update rook. When rook adopts
 kafkade-core's shared backup file (ADR 0017), this JSON becomes one file inside it; its

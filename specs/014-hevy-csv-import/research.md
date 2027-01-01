@@ -162,9 +162,9 @@ R1). One method pair keeps the binding narrow.
 
 **Decision**: `ImportSource` gains `hevy`. Archive version 12 admits only `strong`, so the
 archive moves to version 13; a version 12 archive reads unchanged as 13. The database keeps
-each batch as a JSON body (table `imports`, step 2), so no table changes. Plan decision P1
-chooses whether a migration step 3 marks libraries so older builds refuse them cleanly
-(plan, Architecture decisions).
+each batch as a JSON body (table `imports`, step 2), so no table changes. Migration step 3,
+which changes no structure, marks libraries so older builds refuse them cleanly (plan
+decision P1 = A).
 
 **Rationale**: Spec Data section; N-04. An older rook refuses a version 13 backup with its
 existing "created by a newer rook version" message. Without step 3, an older build would

@@ -1,0 +1,4 @@
+EXERCISE_TITLE,SET_INDEX,SET_TYPE,WEIGHT_LBS,REPS,DISTANCE_KM,DURATION_SECONDS,RPE,TITLE,START_TIME,END_TIME,DESCRIPTION,SUPERSET_ID,EXERCISE_NOTES
+Squat (Barbell),0,warmup,135,5,,,,Synthetic Legs,"10 Mar 2025, 17:00","10 Mar 2025, 17:45",,,
+Squat (Barbell),1,normal,225,5,,,9,Synthetic Legs,"10 Mar 2025, 17:00","10 Mar 2025, 17:45",,,
+Treadmill,0,normal,,,2.0,900,,Synthetic Legs,"10 Mar 2025, 17:00","10 Mar 2025, 17:45",,,
