@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-31
 
-**Status**: Accepted 2026-12-31
+**Status**: Accepted 2026-12-31; implemented 2026-12-31 (#173); quickstart 3 and 5 by hand deferred to kafkade/kafkade-core#64
 
 **Input**: User description: issue #32 "Documented JSON archive and Strong-compatible CSV export" (Alpha step 18, release requirement R-22). Data ownership requires an open, documented way to take data out. Document the archive in `docs/`; add plaintext JSON and Strong-compatible CSV exports. Plaintext exports are explicit, with a clear unencrypted warning; encrypted backup remains the default. Acceptance: schema documentation with version history; CSV matches the 12-column Strong layout exactly; a warning is shown before any plaintext export.
 

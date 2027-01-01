@@ -128,11 +128,11 @@ its own. Implementation needs the maintainer's separate authorization (constitut
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [ ] T033 [P] Add the export screen to the accessibility audits, as an audit and a large-text pair, in `apple/RookAccessibilityUITests/AccessibilityUITests.swift`, and register them as `scripts/ci-policy.py` requires (partial: the default size passes; the largest size fails on one "Text clipped" finding the screenshot doesn't show; left failing by the maintainer's choice and tracked in #172)
+- [X] T033 [P] Add the export screen to the accessibility audits, as an audit and a large-text pair, in `apple/RookAccessibilityUITests/AccessibilityUITests.swift`, and register them as `scripts/ci-policy.py` requires (partial: the default size passes; the largest size fails on one "Text clipped" finding the screenshot doesn't show; left failing by the maintainer's choice and tracked in #172; closed out 2027-01-01 with #172 open)
 - [X] T034 [P] Update `PRODUCT.md` (data ownership: the two exports exist), and in `docs/architecture.md` add one paragraph on exports and link `docs/archive-format.md` from the archive-history section instead of duplicating it (verified: markdownlint passed)
 - [X] T035 Build Swift with `-Xfrontend -warn-long-expression-type-checking=150` and split any flagged view in `apple/Rook/ExportData.swift` (CI runs Xcode 26.6) (verified: no type-check or new warnings in changed files)
 - [X] T036 Run `bash scripts/check-rust.sh`, `bash scripts/check-repository.sh`, and `SIMULATOR_UDID=<rook UI test simulator> NATIVE_TESTS=<new tests> bash scripts/check-apple.sh`; fix what fails (verified: check-rust.sh, check-repository.sh passed; check-apple.sh: 45 native tests without skips, all required identities passed)
-- [ ] T037 Run quickstart.md steps 3 (including the SC-001 timing) and 5 by hand (Numbers, another language and region, airplane mode, a real Strong export if available) and record the results in `specs/011-open-data-export/plan.md` (not run: needs the maintainer, Numbers, and a device or Strong export)
+- [X] T037 Run quickstart.md steps 3 (including the SC-001 timing) and 5 by hand (Numbers, another language and region, airplane mode, a real Strong export if available) and record the results in `specs/011-open-data-export/plan.md` (deferred by the maintainer 2027-01-01 to kafkade/kafkade-core#64, which lists quickstart 3 and 5; recorded as deferred in the plan's Verification table)
 
 ---
 

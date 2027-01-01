@@ -132,17 +132,17 @@ SECURITY.md, docs/dependencies.md, CHANGELOG.md
 | FR-004 | App-hosted test: `verifyProtection(.unreadable(…))` refuses; review that every launch, restore and selection path verifies protection before opening anything (no test hook in the app) | Pass | `testAnUnreadableProtectionReportIsRefused`; review: all five `protectLibraries` calls in `Storage.swift` go through `verifyProtection`: one when storage is first located, before anything opens; four right after a library opens or is made, before its snapshot is read or the selector is written, so a refusal shows nothing and selects nothing |
 | FR-005 | `workout_store` tests: hot rollback journal at five standings; refused libraries differ only by the rollback | Pass | `libraries_rook_accepts_open_after_a_rollback`, `libraries_rook_refuses_after_a_rollback_keep_their_last_commit` |
 | FR-006 | Two-process tests through `kafkade_testkit::child`; busy past the wait; killed holder; lease file never removed for a selected library | Pass | `a_library_another_process_holds_is_busy_after_the_wait`, `open_libraries_share_the_lease_and_a_killed_holder_frees_it`, `a_lease_on_a_missing_folder_is_not_found_and_creates_nothing`, rook-ffi lease test, `testCleanupRemovesFilesSharedCreateLeftInACandidate`, `testEveryRestoreMakesANewLibraryWithANewKey` |
-| FR-007 | Review: one `coverScenesWhenInactive`, no per-screen cover; quickstart 4.1 | Pass (automated); manual pending | One `coverScenesWhenInactive` in `RookApp.swift`, no other cover in `apple/Rook`; `testTheAppSwitcherShowsRooksCover` passed; quickstart 4.1 by hand is the maintainer's |
+| FR-007 | Review: one `coverScenesWhenInactive`, no per-screen cover; quickstart 4.1 | Pass (automated); manual deferred to kafkade/kafkade-core#64 | One `coverScenesWhenInactive` in `RookApp.swift`, no other cover in `apple/Rook`; `testTheAppSwitcherShowsRooksCover` passed; quickstart 4.1 by hand deferred to kafkade/kafkade-core#64 |
 | FR-008 | Review: no own folder sort, Keychain query or `Command` spawning; tests pass on the shared replacements | Pass | Review: no own folder sort, Keychain query or `Command` spawning left |
 | FR-009 | Unit tests mapping busy and each `SqliteFailure` category; `testEveryLibraryRefusalHasAMessageWithoutAPath` with `.outOfSpace` | Pass | `busy_and_failure_categories_map_to_refusals`; `testEveryLibraryRefusalHasAMessageWithoutAPath` with `.outOfSpace` |
 | FR-010 | `ScriptedKeychain` and any other conformer compile with `exists` and `list` | Pass | `ScriptedKeychain` provides `exists` and `list`; app and tests build |
-| FR-011 | Pilot report comment on kafkade/kafkade-core#25 | Pending | Draft in [pilot-report.md](pilot-report.md); the maintainer posts it |
+| FR-011 | Pilot report comment on kafkade/kafkade-core#25 | Pass | Posted 2027-01-01 from [pilot-report.md](pilot-report.md): [comment](https://github.com/kafkade/kafkade-core/issues/25#issuecomment-8289088845) |
 | FR-012 | Review of `SECURITY.md`, `docs/dependencies.md`, `CHANGELOG.md`; `bash scripts/check-repository.sh` | Pass | `SECURITY.md`, `docs/dependencies.md`, `CHANGELOG.md` updated; `bash scripts/check-repository.sh` passed |
-| SC-001 | `bash scripts/check-rust.sh`; `SIMULATOR_UDID=<id> bash scripts/check-apple.sh`; the PR's CI run | Pass (local) | `bash scripts/check-rust.sh`; `SIMULATOR_UDID=5CC1ECE4-93D4-4E75-8DAE-BD7DB9A81EC9 bash scripts/check-apple.sh`: 81 native tests without skips; the PR's CI run pending |
+| SC-001 | `bash scripts/check-rust.sh`; `SIMULATOR_UDID=<id> bash scripts/check-apple.sh`; the PR's CI run | Pass | `bash scripts/check-rust.sh`; `SIMULATOR_UDID=5CC1ECE4-93D4-4E75-8DAE-BD7DB9A81EC9 bash scripts/check-apple.sh`: 81 native tests without skips; `CI Pass` succeeded on #177 |
 | SC-002 | FR-004's tests | Pass | FR-004's test and review |
 | SC-003 | FR-005's tests | Pass | FR-005's tests |
 | SC-004 | FR-006's tests | Pass | FR-006's two-process tests |
-| SC-005 | Quickstart 4.1 (manual: the app switcher can't be captured by XCUITest) | Pending | Quickstart 4.1 by hand (maintainer); the presented-workout case passes in `testTheAppSwitcherShowsRooksCover` |
+| SC-005 | Quickstart 4.1 (manual: the app switcher can't be captured by XCUITest) | Deferred to kafkade/kafkade-core#64 | Quickstart 4.1 by hand deferred; the presented-workout case passes in `testTheAppSwitcherShowsRooksCover` |
 | SC-006 | Review; `check-apple.sh` Release scan | Pass | Review; `check-apple.sh` Release scan passed |
 | SC-007 | Same-simulator timing of `testEmptyFirstRunHasNoFabricatedHistory` and `testExampleWorkoutPersistsAndFinishesIntoHistory` against spec 010 | Pass | Same simulator (5CC1ECE4): 6.996 s (spec 010: 7.00 s), 12.86 s (12.56 s, +2.4%) |
 
@@ -193,3 +193,4 @@ SECURITY.md, docs/dependencies.md, CHANGELOG.md
 | --- | --- | --- |
 | 2026-12-31 | Plan (G1) | Maintainer approved the plan, including research R3. Implementation not yet authorized. |
 | 2026-12-31 | Implementation (G2) | Maintainer authorized implementation with `/speckit-implement`. |
+| 2027-01-01 | Verification | Maintainer posted the pilot report on kafkade/kafkade-core#25 and deferred quickstart 4.1 by hand to kafkade/kafkade-core#64; no result reported there yet. Spec marked Implemented (merged in #177). |

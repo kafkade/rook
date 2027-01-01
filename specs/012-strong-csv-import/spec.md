@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-31
 
-**Status**: Accepted 2026-12-31
+**Status**: Accepted 2026-12-31; implemented 2026-12-31 (#175); quickstart 3–6 by hand pending (plan Verification)
 
 **Input**: User description: issue #33 "Import Strong CSV" (Alpha step 20, release requirement R-23). Switching from Strong should not cost years of history. Additive import with dry-run preview, source-unit prompt, exercise mapping via aliases, per-row errors, duplicate fingerprinting, and import batches that can be removed. Treat files as untrusted; bounded size; no network. Acceptance: preview before any write; the unit prompt applies to all weights; re-importing the same file adds nothing; batch removal restores the prior state.
 
