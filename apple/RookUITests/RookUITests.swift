@@ -1303,10 +1303,11 @@ final class RookUITests: XCTestCase {
     @MainActor
     func testStrongImportPreviewsThenAddsWorkouts() throws {
         let app = launchForImport(file: "no-unit.csv")
-        openStrongImport(in: app)
+        openImport(in: app)
+        capture(app, name: "import-start")
         app.buttons["import-choose"].tap()
         let confirm = app.buttons["import-confirm"]
-        XCTAssertTrue(confirm.appears(within: 20), "The file is previewed")
+        XCTAssertTrue(app.descendants(matching: .any)["import-source"].appears(within: 20), "The file is previewed")
         XCTAssertTrue(text("2 workouts, 8 sets", in: app).exists, "The preview counts what it found")
         XCTAssertTrue(text("Kilograms and km", in: app).exists, "A file without units asks for them")
         XCTAssertTrue(text("Mystery Lift", in: app).exists, "The preview lists each exercise name")
@@ -1323,7 +1324,7 @@ final class RookUITests: XCTestCase {
         app.tabBars.buttons["Settings"].tap()
         XCTAssertTrue(app.buttons["import-choose"].appears(within: 10))
         app.buttons["import-choose"].tap()
-        XCTAssertTrue(confirm.appears(within: 20))
+        XCTAssertTrue(app.descendants(matching: .any)["import-source"].appears(within: 20))
 
         // US2: match "Mystery Lift" to a library exercise instead of creating one.
         let mystery = app.buttons["import-match-3"]
@@ -1355,22 +1356,61 @@ final class RookUITests: XCTestCase {
 
         // US3: the same file again adds nothing.
         app.tabBars.buttons["Settings"].tap()
-        let entry = app.buttons["import-strong"]
+        let entry = app.buttons["import-workouts"]
         reveal(entry, in: app)
         entry.tap()
         XCTAssertTrue(app.buttons["import-choose"].appears(within: 10))
         app.buttons["import-choose"].tap()
-        XCTAssertTrue(confirm.appears(within: 20))
+        XCTAssertTrue(app.descendants(matching: .any)["import-source"].appears(within: 20))
         XCTAssertTrue(text("0 workouts, 0 sets", in: app).exists, "Nothing is new")
         XCTAssertTrue(text("Already imported", in: app).exists, "The preview says the file was imported")
+        reveal(confirm, in: app)
         XCTAssertFalse(confirm.isEnabled, "Import is off when nothing is new")
+    }
+
+    /// A synthetic Hevy file imports from the same row: the preview names the app and the file's
+    /// own units, asks for none, and the import is listed as Hevy (spec 014, US1).
+    @MainActor
+    func testHevyImportPreviewsThenAddsWorkouts() throws {
+        let app = launchForImport(file: "kg-km.csv", folder: "hevy", appearance: "dark")
+        openImport(in: app)
+        capture(app, name: "import-start-dark")
+        app.buttons["import-choose"].tap()
+        let confirm = app.buttons["import-confirm"]
+        XCTAssertTrue(app.descendants(matching: .any)["import-source"].appears(within: 20), "The file is previewed")
+        XCTAssertTrue(text("Hevy", in: app).exists, "The preview names the app")
+        XCTAssertTrue(text("4 workouts, 19 sets", in: app).exists, "The preview counts what it found")
+        XCTAssertTrue(
+            text("From the file: kilograms and kilometres", in: app).exists,
+            "Hevy's units come from the file"
+        )
+        XCTAssertFalse(app.descendants(matching: .any)["import-unit"].exists, "No units are asked")
+        capture(app, name: "import-hevy-preview-dark")
+        reveal(confirm, in: app)
+        confirm.tap()
+        let done = app.alerts["Import complete"]
+        XCTAssertTrue(done.appears(within: 20), "The import finishes")
+        tapHittable(done.buttons.matching(NSPredicate(format: "label == %@", "OK")), "The summary closes")
+
+        let list = app.buttons["import-batches"]
+        reveal(list, in: app)
+        XCTAssertTrue(list.appears(within: 10), "Your data lists the import")
+        list.tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label BEGINSWITH %@", "Hevy ·")).firstMatch
+                .appears(within: 10),
+            "Imported history names the app"
+        )
+        app.tabBars.buttons["History"].tap()
+        XCTAssertTrue(text("Synthetic Push", in: app).appears(within: 10), "Imported workouts are in History")
     }
 
     /// An import is listed and removed after confirming, leaving History as before (spec 012, US4).
     @MainActor
     func testStrongImportCanBeRemoved() throws {
         let app = launchForImport(file: "metric.csv")
-        openStrongImport(in: app)
+        openImport(in: app)
         app.buttons["import-choose"].tap()
         let confirm = app.buttons["import-confirm"]
         XCTAssertTrue(confirm.appears(within: 20))
@@ -1397,7 +1437,7 @@ final class RookUITests: XCTestCase {
         XCTAssertTrue(removeImport.firstMatch.appears(within: 10), "Removal asks first")
         XCTAssertTrue(text("2 workouts will be deleted", in: app).exists)
         tapHittable(removeImport, "Removal can be confirmed")
-        XCTAssertTrue(app.buttons["import-strong"].appears(within: 10), "The empty list closes")
+        XCTAssertTrue(app.buttons["import-workouts"].appears(within: 10), "The empty list closes")
         XCTAssertFalse(app.buttons["import-batches"].exists, "No imports remain")
         app.tabBars.buttons["History"].tap()
         XCTAssertTrue(
@@ -1406,12 +1446,15 @@ final class RookUITests: XCTestCase {
         )
     }
 
-    /// Launches an empty isolated store whose import reads the synthetic Strong fixture `name`.
+    /// Launches an empty isolated store whose import reads the synthetic fixture `name` in
+    /// `crates/rook-core/tests/fixtures/<folder>`.
     @MainActor
-    private func launchForImport(file name: String, appearance: String = "light") -> XCUIApplication {
+    private func launchForImport(
+        file name: String, folder: String = "strong", appearance: String = "light"
+    ) -> XCUIApplication {
         let fixtures = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("crates/rook-core/tests/fixtures/strong")
+            .appendingPathComponent("crates/rook-core/tests/fixtures/\(folder)")
         let app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
         app.launchEnvironment["ROOK_TEST_ANIMATIONS"] = "off"
@@ -1422,12 +1465,12 @@ final class RookUITests: XCTestCase {
     }
 
     @MainActor
-    private func openStrongImport(in app: XCUIApplication) {
+    private func openImport(in app: XCUIApplication) {
         XCTAssertTrue(app.tabBars.buttons["Settings"].appears(within: 20))
         app.tabBars.buttons["Settings"].tap()
-        let entry = app.buttons["import-strong"]
+        let entry = app.buttons["import-workouts"]
         reveal(entry, in: app)
-        XCTAssertTrue(entry.appears(within: 10), "Your data offers Import from Strong")
+        XCTAssertTrue(entry.appears(within: 10), "Your data offers Import workouts")
         entry.tap()
         XCTAssertTrue(app.buttons["import-choose"].appears(within: 10))
     }

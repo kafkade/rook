@@ -1,6 +1,6 @@
-//! Importing a Strong CSV (specs/012-strong-csv-import). Formats, limits and rules follow
-//! `research.md` R1–R11 in that spec and are documented for readers in
-//! `docs/csv-import.md`. The file is untrusted: every limit is checked while reading, and
+//! Importing a Strong CSV (specs/012-strong-csv-import) or a Hevy CSV
+//! (specs/014-hevy-csv-import). Formats, limits and rules follow `research.md` in those specs
+//! and are documented for readers in `docs/csv-import.md`. The file is untrusted: every limit is checked while reading, and
 //! nothing here panics on any input.
 
 use std::collections::{HashMap, HashSet};
@@ -11,9 +11,9 @@ use thiserror::Error;
 use crate::export::{CsvUnit, ZoneSpan, instant_for_local, validate_zone};
 use crate::{
     Archive, DEFAULT_REST_SECONDS, DistanceUnit, Effort, Exercise, ImportBatch, ImportSource,
-    ImportedWorkout, KG_PER_POUND, Library, LibraryExercise, MAX_EXERCISES, MAX_SET_NOTE_CHARS,
-    MAX_SETS, MAX_WORKOUT_NOTE_CHARS, MeasureType, SetKind, WeightUnit, Workout, WorkoutExercise,
-    WorkoutSet, library, new_id, normalized_name,
+    ImportedWorkout, KG_PER_POUND, Library, LibraryExercise, MAX_EXERCISE_NOTE_CHARS,
+    MAX_EXERCISES, MAX_SET_NOTE_CHARS, MAX_SETS, MAX_WORKOUT_NOTE_CHARS, MeasureType, SetKind,
+    WeightUnit, Workout, WorkoutExercise, WorkoutSet, library, new_id, normalized_name,
 };
 
 /// Largest file rook reads; the app refuses bigger files before reading them (research R2).
@@ -32,6 +32,8 @@ pub const MAX_IMPORT_WEIGHT_KG: f64 = 2_000.0;
 pub const MAX_WORKOUT_SECONDS: u32 = 86_400;
 /// The title of a workout whose name is empty in the file.
 pub const DEFAULT_WORKOUT_NAME: &str = "Strong workout";
+/// A Hevy workout with no title gets this name (spec 014, research R5).
+pub const HEVY_DEFAULT_WORKOUT_NAME: &str = "Hevy workout";
 
 /// What the lifter chose for one Strong exercise name (data-model.md "Import choices").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +113,8 @@ pub struct ImportedWorkoutRef {
 /// What an import would add, computed without writing (data-model.md "Import preview").
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportPreview {
+    /// The app the file came from, recognized by its header (spec 014, research R8).
+    pub source: ImportSource,
     pub layout_name: String,
     pub units: FileUnits,
     pub new_workouts: u32,
@@ -123,6 +127,9 @@ pub struct ImportPreview {
     pub last_ms: Option<i64>,
     pub matches: Vec<ImportMatch>,
     pub changed_workouts: Vec<ImportedWorkoutRef>,
+    /// Workouts skipped because the other app's import already holds them (spec 014, D2).
+    pub other_source: u32,
+    pub other_source_workouts: Vec<ImportedWorkoutRef>,
     pub issues: Vec<ImportIssue>,
     pub issue_total: u32,
     pub unknown_columns: Vec<String>,
@@ -201,9 +208,9 @@ impl ImportPlan {
     }
 }
 
-/// Reads a Strong CSV and plans its import onto `archive`, writing nothing. `zone` converts
+/// Reads a Strong or Hevy CSV and plans its import onto `archive`, writing nothing. `zone` converts
 /// the file's local times (research R4); `now_ms` stamps the batch and refuses future workouts.
-pub fn plan_strong_import(
+pub fn plan_import(
     file: &[u8],
     choices: &ImportChoices,
     archive: &Archive,
@@ -212,7 +219,8 @@ pub fn plan_strong_import(
 ) -> Result<ImportPlan, ImportError> {
     validate_zone(zone).map_err(|error| ImportError::Invalid(error.to_string()))?;
     let text = decode(file)?;
-    let (delimiter, header) = detect(text)?;
+    let (delimiter, layout) = detect(text)?;
+    let source = layout.source();
     let records = read_records(text, delimiter)?;
     let mut issues = Issues::default();
     let mut skipped_rows = 0u32;
@@ -220,8 +228,8 @@ pub fn plan_strong_import(
     for read in records.into_iter().skip(1) {
         match read {
             Read::Bad { line, reason } => issues.reject(line, reason),
-            Read::Record(record) => match header.row(&record, delimiter == ';', &mut issues) {
-                RowOutcome::Row(row) => rows.push(row),
+            Read::Record(record) => match layout.row(&record, delimiter == ';', &mut issues) {
+                RowOutcome::Row(row) => rows.push(*row),
                 RowOutcome::Skip => skipped_rows += 1,
                 RowOutcome::Reject(reason) => issues.reject(record.line, reason),
             },
@@ -230,18 +238,18 @@ pub fn plan_strong_import(
     if rows.is_empty() && skipped_rows == 0 && issues.list.is_empty() {
         return Err(ImportError::Refused("The file has no sets to import."));
     }
-    let units = header.file_units();
+    let units = layout.file_units();
     let fallback = match archive.settings.unit {
         WeightUnit::Kg => CsvUnit::Kilograms,
         WeightUnit::Lb => CsvUnit::Pounds,
     };
     let chosen = choices.unit.unwrap_or(fallback);
     let resolve = Resolve {
-        weight: header.weight_unit.unwrap_or(match chosen {
+        weight: layout.weight_unit().unwrap_or(match chosen {
             CsvUnit::Kilograms => WeightUnit::Kg,
             CsvUnit::Pounds => WeightUnit::Lb,
         }),
-        distance: header.distance_unit.unwrap_or(match chosen {
+        distance: layout.distance_unit().unwrap_or(match chosen {
             CsvUnit::Kilograms => DistanceUnit::Km,
             CsvUnit::Pounds => DistanceUnit::Mi,
         }),
@@ -250,15 +258,24 @@ pub fn plan_strong_import(
     let imported: HashMap<&str, &str> = archive
         .imports
         .iter()
-        .filter(|batch| batch.source == ImportSource::Strong)
+        .filter(|batch| batch.source == source)
         .flat_map(|batch| &batch.workouts)
         .map(|workout| (workout.key.as_str(), workout.digest.as_str()))
         .collect();
+    // Workouts the other app's imports hold, by start minute and name (spec 014, D2, R7).
+    let elsewhere: HashSet<(&str, &str)> = archive
+        .imports
+        .iter()
+        .filter(|batch| batch.source != source)
+        .flat_map(|batch| &batch.workouts)
+        .filter_map(|workout| minute_key(&workout.key))
+        .collect();
+    let mut other_source_workouts = Vec::new();
     let mut already_imported = 0u32;
     let mut changed_workouts = Vec::new();
     let mut rejected_workouts = 0u32;
     let mut candidates = Vec::new();
-    for mut group in group_workouts(rows) {
+    for mut group in group_workouts(rows, source, &mut issues) {
         drop_repeats(&mut group, &mut issues);
         let first_line = group.blocks[0].rows[0].line;
         let digest = digest(&group, &resolve);
@@ -275,6 +292,13 @@ pub fn plan_strong_import(
                 continue;
             }
             None => {}
+        }
+        if minute_key(&group.key).is_some_and(|key| elsewhere.contains(&key)) {
+            other_source_workouts.push(ImportedWorkoutRef {
+                date_text: group.date_text.clone(),
+                name: group.name.clone(),
+            });
+            continue;
         }
         let duration = match group.duration(&mut issues) {
             Some(seconds) if seconds > MAX_WORKOUT_SECONDS => {
@@ -336,6 +360,7 @@ pub fn plan_strong_import(
             &resolve,
             archive,
             &batch_id,
+            source,
             &mut issues,
         ) {
             Built::Workout(workout) => {
@@ -362,7 +387,7 @@ pub fn plan_strong_import(
         .collect();
     let batch = (!workouts.is_empty()).then(|| ImportBatch {
         id: batch_id.clone(),
-        source: ImportSource::Strong,
+        source,
         imported_ms: now_ms,
         workouts: keys,
     });
@@ -372,7 +397,8 @@ pub fn plan_strong_import(
     listed.sort_by_key(|issue| issue.line);
     listed.truncate(MAX_LISTED_ISSUES);
     let mut preview = ImportPreview {
-        layout_name: header.layout_name().into(),
+        source,
+        layout_name: layout.layout_name().into(),
         units,
         new_workouts: count(workouts.len()),
         new_sets,
@@ -384,9 +410,11 @@ pub fn plan_strong_import(
         last_ms: workouts.iter().map(|workout| workout.started_ms).max(),
         matches,
         changed_workouts,
+        other_source: count(other_source_workouts.len()),
+        other_source_workouts,
         issues: listed,
         issue_total,
-        unknown_columns: header.unknown.clone(),
+        unknown_columns: layout.unknown().to_vec(),
         fingerprint: String::new(),
     };
     preview.fingerprint = fingerprint(&preview, &workouts, &exercises, archive, choices);
@@ -397,6 +425,13 @@ pub fn plan_strong_import(
         workouts,
         units_needed: units == FileUnits::Unstated,
     })
+}
+
+/// A workout key's start to the minute and its name: Strong writes seconds and Hevy doesn't, so
+/// the same session from both apps meets here (spec 014, research R7).
+fn minute_key(key: &str) -> Option<(&str, &str)> {
+    let (start, name) = key.split_once('\u{1f}')?;
+    Some((start.get(..16)?, name))
 }
 
 /// One import as the list of imports shows it.
@@ -687,23 +722,341 @@ pub(crate) fn read_records(text: &str, delimiter: char) -> Result<Vec<Read>, Imp
     Ok(records)
 }
 
-/// The delimiter whose first record is a Strong header: `,` first, then `;` (research R1).
-fn detect(text: &str) -> Result<(char, Header), ImportError> {
+/// The delimiter and layout of the first record: a Strong header with `,` then `;` (spec 012,
+/// research R1), else Hevy's with `,` (spec 014, research R1, R8).
+fn detect(text: &str) -> Result<(char, Layout), ImportError> {
     let first_line = text.lines().next().unwrap_or("");
     for delimiter in [',', ';'] {
         if let Ok(records) = read_records(first_line, delimiter)
             && let Some(Read::Record(record)) = records.first()
-            && let Some(header) = Header::parse(&record.fields)
         {
-            return Ok((delimiter, header));
+            if let Some(header) = Header::parse(&record.fields) {
+                return Ok((delimiter, Layout::Strong(header)));
+            }
+            if delimiter == ','
+                && let Some(header) = HevyHeader::parse(&record.fields)
+            {
+                return Ok((delimiter, Layout::Hevy(header)));
+            }
         }
     }
     Err(ImportError::Refused(
-        "This isn't a Strong export: its first line isn't a Strong header.",
+        "This isn't a Strong or Hevy export: its first line isn't a header rook recognizes.",
     ))
 }
 
-// The header (research R1).
+/// The file's app and header.
+enum Layout {
+    Strong(Header),
+    Hevy(HevyHeader),
+}
+
+impl Layout {
+    fn source(&self) -> ImportSource {
+        match self {
+            Self::Strong(_) => ImportSource::Strong,
+            Self::Hevy(_) => ImportSource::Hevy,
+        }
+    }
+
+    fn row(&self, record: &Record, decimal_comma: bool, issues: &mut Issues) -> RowOutcome {
+        match self {
+            Self::Strong(header) => header.row(record, decimal_comma, issues),
+            Self::Hevy(header) => header.row(record, issues),
+        }
+    }
+
+    fn file_units(&self) -> FileUnits {
+        match self {
+            Self::Strong(header) => header.file_units(),
+            Self::Hevy(header) => FileUnits::Stated {
+                weight: header.weight_unit,
+                distance: header.distance_unit,
+            },
+        }
+    }
+
+    fn weight_unit(&self) -> Option<WeightUnit> {
+        match self {
+            Self::Strong(header) => header.weight_unit,
+            Self::Hevy(header) => header.weight_unit,
+        }
+    }
+
+    fn distance_unit(&self) -> Option<DistanceUnit> {
+        match self {
+            Self::Strong(header) => header.distance_unit,
+            Self::Hevy(header) => header.distance_unit,
+        }
+    }
+
+    fn layout_name(&self) -> &'static str {
+        match self {
+            Self::Strong(header) => header.layout_name(),
+            Self::Hevy(_) => "Hevy",
+        }
+    }
+
+    fn unknown(&self) -> &[String] {
+        match self {
+            Self::Strong(header) => &header.unknown,
+            Self::Hevy(header) => &header.unknown,
+        }
+    }
+}
+
+// Hevy's header and rows (spec 014, research R1–R5).
+
+#[derive(Debug, Default)]
+struct HevyHeader {
+    width: usize,
+    title: usize,
+    start: usize,
+    end: usize,
+    exercise: usize,
+    set_type: usize,
+    description: Option<usize>,
+    superset: Option<usize>,
+    exercise_notes: Option<usize>,
+    set_index: Option<usize>,
+    weight: Option<usize>,
+    weight_unit: Option<WeightUnit>,
+    reps: Option<usize>,
+    distance: Option<usize>,
+    distance_unit: Option<DistanceUnit>,
+    duration: Option<usize>,
+    rpe: Option<usize>,
+    unknown: Vec<String>,
+}
+
+const END_UNREADABLE: &str =
+    "The end time is missing or not after the start; the workout gets one minute.";
+
+impl HevyHeader {
+    /// Hevy's required columns in any order and case, with at least one value column. A
+    /// repeated column, such as a second weight, is listed with the unknown ones.
+    fn parse(fields: &[String]) -> Option<Self> {
+        let mut header = HevyHeader {
+            width: fields.len(),
+            ..HevyHeader::default()
+        };
+        let (mut title, mut start, mut end, mut exercise, mut set_type) =
+            (None, None, None, None, None);
+        for (index, raw) in fields.iter().enumerate() {
+            let name = normalized_name(raw);
+            let slot = |slot: &mut Option<usize>| {
+                let free = slot.is_none();
+                if free {
+                    *slot = Some(index);
+                }
+                free
+            };
+            let taken = match name.as_str() {
+                "title" => slot(&mut title),
+                "start_time" => slot(&mut start),
+                "end_time" => slot(&mut end),
+                "description" => slot(&mut header.description),
+                "exercise_title" => slot(&mut exercise),
+                "superset_id" => slot(&mut header.superset),
+                "exercise_notes" => slot(&mut header.exercise_notes),
+                "set_index" => slot(&mut header.set_index),
+                "set_type" => slot(&mut set_type),
+                "weight_kg" | "weight_lbs" => {
+                    let free = slot(&mut header.weight);
+                    if free {
+                        header.weight_unit = Some(if name == "weight_kg" {
+                            WeightUnit::Kg
+                        } else {
+                            WeightUnit::Lb
+                        });
+                    }
+                    free
+                }
+                "reps" => slot(&mut header.reps),
+                "distance_km" | "distance_miles" => {
+                    let free = slot(&mut header.distance);
+                    if free {
+                        header.distance_unit = Some(if name == "distance_km" {
+                            DistanceUnit::Km
+                        } else {
+                            DistanceUnit::Mi
+                        });
+                    }
+                    free
+                }
+                "duration_seconds" => slot(&mut header.duration),
+                "rpe" => slot(&mut header.rpe),
+                _ => false,
+            };
+            if !taken {
+                header.unknown.push(raw.trim().chars().take(60).collect());
+            }
+        }
+        header.title = title?;
+        header.start = start?;
+        header.end = end?;
+        header.exercise = exercise?;
+        header.set_type = set_type?;
+        let values = [header.weight, header.reps, header.distance, header.duration];
+        values.iter().any(Option::is_some).then_some(header)
+    }
+
+    fn row(&self, record: &Record, issues: &mut Issues) -> RowOutcome {
+        let fields = &record.fields;
+        if fields.len() < self.width {
+            return RowOutcome::Reject("The row has fewer values than the header.");
+        }
+        if fields.len() > self.width {
+            return RowOutcome::Reject("The row has more values than the header.");
+        }
+        let get = |index: Option<usize>| index.map_or("", |index| fields[index].trim());
+        let Some((date_text, local_seconds)) = parse_hevy_time(get(Some(self.start))) else {
+            return RowOutcome::Reject("The start time isn't in a recognized form.");
+        };
+        let duration = match parse_hevy_time(get(Some(self.end))) {
+            Some((_, end)) if end > local_seconds => {
+                Ok(u32::try_from(end - local_seconds).unwrap_or(u32::MAX))
+            }
+            _ => Err(END_UNREADABLE),
+        };
+        let exercise = match exercise_name(get(Some(self.exercise))) {
+            Ok(exercise) => exercise,
+            Err(reason) => return RowOutcome::Reject(reason),
+        };
+        let values = match read_values(
+            get(self.weight),
+            get(self.reps),
+            get(self.distance),
+            get(self.duration),
+            false,
+        ) {
+            Ok(values) => values,
+            Err(reason) => return RowOutcome::Reject(reason),
+        };
+        if values.weight.abs() > MAX_IMPORT_WEIGHT_KG / KG_PER_POUND {
+            return RowOutcome::Reject("The weight is over 2,000 kg.");
+        }
+        if values.is_empty() {
+            return RowOutcome::Skip;
+        }
+        let kind = match get(Some(self.set_type)).to_ascii_lowercase().as_str() {
+            "warmup" => SetKind::Warmup,
+            "dropset" => SetKind::Drop,
+            "failure" => SetKind::Failure,
+            "normal" | "" => SetKind::Working,
+            _ => {
+                issues.warn(
+                    record.line,
+                    "An unknown set type was imported as a working set.",
+                );
+                SetKind::Working
+            }
+        };
+        // Hevy numbers sets from 0 within each exercise (research R5).
+        let number = get(self.set_index)
+            .parse::<u32>()
+            .ok()
+            .and_then(|index| index.checked_add(1));
+        RowOutcome::Row(Box::new(Row {
+            line: record.line,
+            date_text,
+            local_seconds,
+            workout_name: unguard(get(Some(self.title))).to_owned(),
+            duration: Some(duration),
+            exercise: exercise.to_owned(),
+            kind,
+            number,
+            weight: values.weight,
+            weight_unit: self.weight_unit,
+            reps: values.reps as u32,
+            distance: values.distance,
+            distance_unit: self.distance_unit,
+            seconds: values.seconds.round() as u32,
+            note: None,
+            workout_note: text_value(get(self.description)),
+            rpe: read_rpe(get(self.rpe), false, record.line, issues),
+            exercise_note: text_value(get(self.exercise_notes)),
+            superset: text_value(get(self.superset)),
+        }))
+    }
+}
+
+/// An exercise name as written, or why it can't be one.
+fn exercise_name(text: &str) -> Result<&str, &'static str> {
+    let exercise = unguard(text);
+    if exercise.is_empty() {
+        return Err("The row has no exercise name.");
+    }
+    if exercise.chars().count() > 120 {
+        return Err("The exercise name is longer than 120 characters.");
+    }
+    Ok(exercise)
+}
+
+/// A row's weight, reps, distance and time, in the file's units.
+struct Values {
+    weight: f64,
+    reps: f64,
+    distance: f64,
+    seconds: f64,
+}
+
+impl Values {
+    fn is_empty(&self) -> bool {
+        self.weight == 0.0 && self.reps == 0.0 && self.distance == 0.0 && self.seconds == 0.0
+    }
+}
+
+fn read_values(
+    weight: &str,
+    reps: &str,
+    distance: &str,
+    seconds: &str,
+    decimal_comma: bool,
+) -> Result<Values, &'static str> {
+    let number = |text: &str| parse_number(text, decimal_comma);
+    let weight = number(weight).map_err(|()| "A weight isn't a readable number.")?;
+    let reps = number(reps).map_err(|()| "The reps aren't a readable number.")?;
+    let distance = number(distance).map_err(|()| "A distance isn't a readable number.")?;
+    let seconds = number(seconds).map_err(|()| "A time isn't a readable number.")?;
+    if reps < 0.0 || distance < 0.0 || seconds < 0.0 {
+        return Err("Reps, distances and times can't be negative.");
+    }
+    if reps.fract() != 0.0 || reps > 100_000.0 {
+        return Err("The reps aren't a whole number in range.");
+    }
+    if seconds > f64::from(MAX_WORKOUT_SECONDS) {
+        return Err("A time is longer than 24 hours.");
+    }
+    Ok(Values {
+        weight,
+        reps,
+        distance,
+        seconds,
+    })
+}
+
+/// RPE rounded to half steps in 1–10; anything else is left out with a warning.
+fn read_rpe(text: &str, decimal_comma: bool, line: u32, issues: &mut Issues) -> Option<f64> {
+    match text {
+        "" => None,
+        text => match parse_number(text, decimal_comma) {
+            Ok(value) if (1.0..=10.0).contains(&((value * 2.0).round() / 2.0)) => {
+                Some((value * 2.0).round() / 2.0)
+            }
+            Ok(_) => {
+                issues.warn(line, "The RPE is outside 1–10 and was left out.");
+                None
+            }
+            Err(()) => {
+                issues.warn(line, "The RPE isn't readable and was left out.");
+                None
+            }
+        },
+    }
+}
+
+// Strong's header (spec 012, research R1).
 
 #[derive(Debug, Default)]
 struct Header {
@@ -850,35 +1203,26 @@ impl Header {
         let Some((date_text, local_seconds)) = parse_date(get(Some(self.date))) else {
             return RowOutcome::Reject("The date isn't in a recognized form.");
         };
-        let exercise = unguard(get(Some(self.exercise)));
-        if exercise.is_empty() {
-            return RowOutcome::Reject("The row has no exercise name.");
-        }
-        if exercise.chars().count() > 120 {
-            return RowOutcome::Reject("The exercise name is longer than 120 characters.");
-        }
-        let number = |text: &str| parse_number(text, decimal_comma);
-        let Ok(weight) = number(get(self.weight)) else {
-            return RowOutcome::Reject("A weight isn't a readable number.");
+        let exercise = match exercise_name(get(Some(self.exercise))) {
+            Ok(exercise) => exercise,
+            Err(reason) => return RowOutcome::Reject(reason),
         };
-        let Ok(reps) = number(get(self.reps)) else {
-            return RowOutcome::Reject("The reps aren't a readable number.");
+        let values = match read_values(
+            get(self.weight),
+            get(self.reps),
+            get(self.distance),
+            get(self.seconds),
+            decimal_comma,
+        ) {
+            Ok(values) => values,
+            Err(reason) => return RowOutcome::Reject(reason),
         };
-        let Ok(distance) = number(get(self.distance)) else {
-            return RowOutcome::Reject("A distance isn't a readable number.");
-        };
-        let Ok(seconds) = number(get(self.seconds)) else {
-            return RowOutcome::Reject("A time isn't a readable number.");
-        };
-        if reps < 0.0 || distance < 0.0 || seconds < 0.0 {
-            return RowOutcome::Reject("Reps, distances and times can't be negative.");
-        }
-        if reps.fract() != 0.0 || reps > 100_000.0 {
-            return RowOutcome::Reject("The reps aren't a whole number in range.");
-        }
-        if seconds > f64::from(MAX_WORKOUT_SECONDS) {
-            return RowOutcome::Reject("A time is longer than 24 hours.");
-        }
+        let Values {
+            weight,
+            reps,
+            distance,
+            seconds,
+        } = values;
         let weight_unit = match self.weight_unit_column {
             Some(index) => match parse_weight_unit(fields[index].trim()) {
                 Ok(unit) => unit,
@@ -921,22 +1265,7 @@ impl Header {
                 }
             },
         };
-        let rpe = match get(self.rpe) {
-            "" => None,
-            text => match parse_number(text, decimal_comma) {
-                Ok(value) if (1.0..=10.0).contains(&((value * 2.0).round() / 2.0)) => {
-                    Some((value * 2.0).round() / 2.0)
-                }
-                Ok(_) => {
-                    issues.warn(record.line, "The RPE is outside 1–10 and was left out.");
-                    None
-                }
-                Err(()) => {
-                    issues.warn(record.line, "The RPE isn't readable and was left out.");
-                    None
-                }
-            },
-        };
+        let rpe = read_rpe(get(self.rpe), decimal_comma, record.line, issues);
         let duration = self.duration.map(|(index, form)| {
             let text = fields[index].trim();
             match form {
@@ -949,8 +1278,9 @@ impl Header {
                     _ => Err(()),
                 },
             }
+            .map_err(|()| DURATION_UNREADABLE)
         });
-        RowOutcome::Row(Row {
+        RowOutcome::Row(Box::new(Row {
             line: record.line,
             date_text,
             local_seconds,
@@ -968,12 +1298,14 @@ impl Header {
             note: text_value(get(self.notes)),
             workout_note: text_value(get(self.workout_notes)),
             rpe,
-        })
+            exercise_note: None,
+            superset: None,
+        }))
     }
 }
 
 enum RowOutcome {
-    Row(Row),
+    Row(Box<Row>),
     Skip,
     Reject(&'static str),
 }
@@ -985,7 +1317,8 @@ struct Row {
     date_text: String,
     local_seconds: i64,
     workout_name: String,
-    duration: Option<Result<u32, ()>>,
+    /// The workout's length, or why it can't be read (a warning; the workout gets one minute).
+    duration: Option<Result<u32, &'static str>>,
     exercise: String,
     kind: SetKind,
     number: Option<u32>,
@@ -998,7 +1331,13 @@ struct Row {
     note: Option<String>,
     workout_note: Option<String>,
     rpe: Option<f64>,
+    /// Hevy's note on the exercise in this workout (spec 014).
+    exercise_note: Option<String>,
+    /// Hevy's superset, shared by exercises performed together (spec 014).
+    superset: Option<String>,
 }
+
+const DURATION_UNREADABLE: &str = "The duration isn't readable; the workout gets one minute.";
 
 fn text_value(text: &str) -> Option<String> {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -1107,7 +1446,23 @@ fn parse_date(text: &str) -> Option<(String, i64)> {
     if date_parts.next().is_some() || time_parts.next().is_some() {
         return None;
     }
-    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let local = local_seconds(year, month, day, hour, minute, second)?;
+    Some((
+        format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}"),
+        local,
+    ))
+}
+
+/// Seconds since 1970-01-01T00:00 for a valid local date and time.
+fn local_seconds(
+    year: u32,
+    month: u32,
+    day: u32,
+    hour: u32,
+    minute: u32,
+    second: u32,
+) -> Option<i64> {
+    let leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
     let days_in_month = match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
@@ -1119,11 +1474,80 @@ fn parse_date(text: &str) -> Option<(String, i64)> {
         return None;
     }
     let days = days_from_civil(i64::from(year), month, day);
-    let local = days * 86_400 + i64::from(hour * 3_600 + minute * 60 + second);
-    Some((
-        format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}"),
-        local,
-    ))
+    Some(days * 86_400 + i64::from(hour * 3_600 + minute * 60 + second))
+}
+
+/// Hevy's `15 Jul 2026, 09:52`, also with `:SS` or a 12-hour time ending in AM or PM, and the
+/// `YYYY-MM-DD HH:MM[:SS]` Strong writes: the start normalized to `YYYY-MM-DD HH:MM`, with `:SS`
+/// only when the file has seconds, and local seconds (spec 014, research R3). Anything else,
+/// such as a month in another language or a numeric day and month, has no certain meaning.
+fn parse_hevy_time(text: &str) -> Option<(String, i64)> {
+    let text = text.trim();
+    if text.as_bytes().first().is_some_and(u8::is_ascii_digit) && text.get(4..5) == Some("-") {
+        let (normalized, local) = parse_date(text)?;
+        let with_seconds = text.matches(':').count() == 2;
+        let normalized = if with_seconds {
+            normalized
+        } else {
+            normalized.get(..16)?.to_owned()
+        };
+        return Some((normalized, local));
+    }
+    let digits = |part: &str, shortest: usize, longest: usize| -> Option<u32> {
+        (part.len() >= shortest
+            && part.len() <= longest
+            && part.bytes().all(|byte| byte.is_ascii_digit()))
+        .then(|| part.parse().ok())
+        .flatten()
+    };
+    let (date, time) = text.split_once(", ")?;
+    let mut parts = date.split(' ');
+    let day = digits(parts.next()?, 1, 2)?;
+    let month = match parts.next()?.to_ascii_lowercase().as_str() {
+        "jan" => 1,
+        "feb" => 2,
+        "mar" => 3,
+        "apr" => 4,
+        "may" => 5,
+        "jun" => 6,
+        "jul" => 7,
+        "aug" => 8,
+        "sep" | "sept" => 9,
+        "oct" => 10,
+        "nov" => 11,
+        "dec" => 12,
+        _ => return None,
+    };
+    let year = digits(parts.next()?, 4, 4)?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let (clock, meridiem) = match time.split_once(' ') {
+        Some((clock, meridiem)) => (clock, Some(meridiem.to_ascii_lowercase())),
+        None => (time, None),
+    };
+    let mut pieces = clock.split(':');
+    let hour = digits(pieces.next()?, 1, 2)?;
+    let minute = digits(pieces.next()?, 2, 2)?;
+    let second = match pieces.next() {
+        Some(piece) => Some(digits(piece, 2, 2)?),
+        None => None,
+    };
+    if pieces.next().is_some() {
+        return None;
+    }
+    let hour = match meridiem.as_deref() {
+        None => hour,
+        Some("am") if (1..=12).contains(&hour) => hour % 12,
+        Some("pm") if (1..=12).contains(&hour) => hour % 12 + 12,
+        Some(_) => return None,
+    };
+    let local = local_seconds(year, month, day, hour, minute, second.unwrap_or(0))?;
+    let mut normalized = format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}");
+    if let Some(second) = second {
+        normalized.push_str(&format!(":{second:02}"));
+    }
+    Some((normalized, local))
 }
 
 /// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's algorithm).
@@ -1165,11 +1589,8 @@ impl Group {
         for row in self.blocks.iter().flat_map(|block| &block.rows) {
             match row.duration {
                 Some(Ok(seconds)) => return Some(seconds),
-                Some(Err(())) => {
-                    issues.warn(
-                        row.line,
-                        "The duration isn't readable; the workout gets one minute.",
-                    );
+                Some(Err(reason)) => {
+                    issues.warn(row.line, reason);
                     return None;
                 }
                 None => {}
@@ -1183,7 +1604,14 @@ impl Group {
     }
 }
 
-fn group_workouts(rows: Vec<Row>) -> Vec<Group> {
+const SUPERSETS_NOT_KEPT: &str =
+    "Supersets aren't kept: their exercises are imported one after another.";
+
+/// Rows into workouts by start and name, and into exercises by consecutive name. For Hevy, a
+/// set numbered 1 again also starts a new exercise, and a superset's rows are gathered by
+/// exercise whichever order Hevy wrote them in (spec 014, research R5).
+fn group_workouts(rows: Vec<Row>, source: ImportSource, issues: &mut Issues) -> Vec<Group> {
+    let hevy = source == ImportSource::Hevy;
     let mut groups: Vec<Group> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     for row in rows {
@@ -1205,11 +1633,36 @@ fn group_workouts(rows: Vec<Row>) -> Vec<Group> {
         let group = &mut groups[position];
         let name = import_name(&row.exercise);
         match group.blocks.last_mut() {
-            Some(block) if block.name == name => block.rows.push(row),
+            Some(block) if block.name == name && !(hevy && row.number == Some(1)) => {
+                block.rows.push(row);
+            }
             _ => group.blocks.push(Block {
                 name,
                 rows: vec![row],
             }),
+        }
+    }
+    if hevy {
+        let mut warned = false;
+        for group in &mut groups {
+            let mut gathered: Vec<Block> = Vec::new();
+            for block in std::mem::take(&mut group.blocks) {
+                if let Some(superset) = block.rows[0].superset.clone() {
+                    if !warned {
+                        issues.warn(block.rows[0].line, SUPERSETS_NOT_KEPT);
+                        warned = true;
+                    }
+                    if let Some(earlier) = gathered.iter_mut().find(|earlier| {
+                        earlier.name == block.name
+                            && earlier.rows[0].superset.as_deref() == Some(superset.as_str())
+                    }) {
+                        earlier.rows.extend(block.rows);
+                        continue;
+                    }
+                }
+                gathered.push(block);
+            }
+            group.blocks = gathered;
         }
     }
     groups
@@ -1314,6 +1767,10 @@ fn digest(group: &Group, resolve: &Resolve) -> String {
                 row.rpe,
                 row.note
             ));
+        }
+        // Hevy's exercise notes; Strong rows have none, so Strong digests are unchanged.
+        if let Some(note) = block.rows.iter().find_map(|row| row.exercise_note.as_ref()) {
+            text.push_str(&format!("{}|note|{note:?}\n", block.name));
         }
     }
     hex(&Sha256::digest(text.as_bytes()))
@@ -1574,6 +2031,7 @@ fn build_workout(
     resolve: &Resolve,
     archive: &Archive,
     batch_id: &str,
+    source: ImportSource,
     issues: &mut Issues,
 ) -> Built {
     let group = &candidate.group;
@@ -1583,7 +2041,11 @@ fn build_workout(
     }
     let mut name = group.name.clone();
     if name.is_empty() {
-        name = DEFAULT_WORKOUT_NAME.into();
+        name = match source {
+            ImportSource::Strong => DEFAULT_WORKOUT_NAME,
+            ImportSource::Hevy => HEVY_DEFAULT_WORKOUT_NAME,
+        }
+        .into();
     }
     if name.chars().count() > 120 {
         issues.warn(
@@ -1632,6 +2094,19 @@ fn build_workout(
         if sets.is_empty() {
             continue;
         }
+        let note = block
+            .rows
+            .iter()
+            .find(|row| row.exercise_note.is_some())
+            .and_then(|row| {
+                cut(
+                    row.exercise_note.clone(),
+                    MAX_EXERCISE_NOTE_CHARS,
+                    row.line,
+                    issues,
+                    "An exercise note was longer than 1,000 characters and was shortened.",
+                )
+            });
         exercises.push(WorkoutExercise {
             id: new_id(),
             template_id: new_id(),
@@ -1645,7 +2120,7 @@ fn build_workout(
                 .copied()
                 .unwrap_or(DEFAULT_REST_SECONDS),
             sets,
-            note: None,
+            note,
             measure: exercise.measure,
         });
     }
@@ -1810,11 +2285,11 @@ mod tests {
     }
 
     fn plan(text: &str, archive: &Archive, choices: &ImportChoices) -> ImportPlan {
-        plan_strong_import(text.as_bytes(), choices, archive, &UTC, NOW).expect("plan")
+        plan_import(text.as_bytes(), choices, archive, &UTC, NOW).expect("plan")
     }
 
     fn refused(bytes: &[u8]) -> &'static str {
-        match plan_strong_import(bytes, &kilograms(), &empty(), &UTC, NOW) {
+        match plan_import(bytes, &kilograms(), &empty(), &UTC, NOW) {
             Err(ImportError::Refused(reason)) => reason,
             other => panic!("expected a refusal, got {other:?}"),
         }
@@ -1838,6 +2313,108 @@ mod tests {
             .validate()
             .expect("the planned records are valid together");
         archive
+    }
+
+    /// Strong workouts already imported must stay "already imported" whatever else the import
+    /// learns: these keys and digests were produced before Hevy support (spec 014, T003).
+    #[test]
+    fn strong_keys_and_digests_are_unchanged() {
+        const SHARED: &str = include_str!("../tests/fixtures/strong/shared-with-hevy.csv");
+        let expected: [(&str, &[(&str, &str)]); 6] = [
+            (
+                NO_UNIT,
+                &[
+                    (
+                        "2025-03-03 07:30:00\u{1f}synthetic push",
+                        "84729a3e2e260d76acefae11134bac8057ed86cab1e486ae5df4aa9817cbdaef",
+                    ),
+                    (
+                        "2025-03-05 18:00:00\u{1f}synthetic run",
+                        "474f10b3e9a626765743ef81c35f15f0977f4d6b7b9d951cae2630f939b8e2ac",
+                    ),
+                ],
+            ),
+            (
+                NEWER,
+                &[
+                    (
+                        "2025-03-03 07:30:00\u{1f}synthetic push",
+                        "84729a3e2e260d76acefae11134bac8057ed86cab1e486ae5df4aa9817cbdaef",
+                    ),
+                    (
+                        "2025-03-05 18:00:00\u{1f}synthetic run",
+                        "3b8b156f5fc36437519fd0ee6747c931b93e67faef9f697500162a2fd3e261b9",
+                    ),
+                    (
+                        "2025-03-07 07:30:00\u{1f}synthetic pull",
+                        "cf37cb9a5eba4318da62730bd1186d2b0c818b1524af5b2434a49cb362cdb7a2",
+                    ),
+                    (
+                        "2025-03-09 07:30:00\u{1f}synthetic legs",
+                        "33e8a111dd21a30432a415e1bafb3d784f65d69295d6014211e2e756774b65c2",
+                    ),
+                ],
+            ),
+            (
+                METRIC,
+                &[
+                    (
+                        "2025-04-01 06:45:00\u{1f}synthetic legs",
+                        "69e1a66613990bab735f1f5b4624e6d055aa0bde909c7924d54642cf89b09e46",
+                    ),
+                    (
+                        "2025-04-02 07:00:00\u{1f}synthetic cardio",
+                        "8a5326027ccc24e6b5a2a3b83eba37cde2aeb6bbf302114ceabf9924f73dfb46",
+                    ),
+                ],
+            ),
+            (
+                PER_ROW,
+                &[(
+                    "2025-05-10 09:00:00\u{1f}synthetic mixed",
+                    "654dd25377f03681b5e0e6d653d4b70b6533071ec254516b884f17f7df33a1b5",
+                )],
+            ),
+            (
+                BAD_ROWS,
+                &[(
+                    "2025-06-01 08:00:00\u{1f}synthetic bad",
+                    "c0e3b546d600ce833a12c97c06afe7d4b290ba27856c64ddefce7af0d3214a0c",
+                )],
+            ),
+            (
+                SHARED,
+                &[
+                    (
+                        "2025-04-01 07:30:12\u{1f}synthetic shared a",
+                        "2b6902f848a99998c01d5c8eded1d5788104510f1523bf96971c46afa99ecbb8",
+                    ),
+                    (
+                        "2025-04-03 18:00:40\u{1f}synthetic shared b",
+                        "dde45f24a9a4de90457afedbe64f2fc36f25d5dc44cd4b7e86b73f36e583125f",
+                    ),
+                    (
+                        "2025-04-05 09:00:00\u{1f}synthetic strong only",
+                        "0bd6aea61161445086b1377429cb7ec018a968fd1971476b83a66834758ddf56",
+                    ),
+                ],
+            ),
+        ];
+        for (text, workouts) in expected {
+            let planned = plan(text, &empty(), &kilograms());
+            let found: Vec<(String, String)> = planned
+                .batch
+                .expect("a batch")
+                .workouts
+                .into_iter()
+                .map(|workout| (workout.key, workout.digest))
+                .collect();
+            let wanted: Vec<(String, String)> = workouts
+                .iter()
+                .map(|(key, digest)| ((*key).to_owned(), (*digest).to_owned()))
+                .collect();
+            assert_eq!(found, wanted);
+        }
     }
 
     // T011: reading the file.
@@ -1943,7 +2520,10 @@ mod tests {
                 .unknown_columns,
             vec!["Mood".to_owned()]
         );
-        assert!(refused(b"Day,Lift,Kilos\n1,2,3\n").contains("Strong"));
+        assert_eq!(
+            refused(b"Day,Lift,Kilos\n1,2,3\n"),
+            "This isn't a Strong or Hevy export: its first line isn't a header rook recognizes."
+        );
         assert!(refused(format!("{HEADER}\n").as_bytes()).contains("no sets"));
     }
 
@@ -2078,8 +2658,8 @@ mod tests {
         ];
         let at = |text: &str| {
             let row = format!("{HEADER}\n{text},W,30m,Mystery Lift,1,10,5,0,0,,,\n");
-            let plan = plan_strong_import(row.as_bytes(), &kilograms(), &empty(), &zone, NOW)
-                .expect("plan");
+            let plan =
+                plan_import(row.as_bytes(), &kilograms(), &empty(), &zone, NOW).expect("plan");
             plan.workouts[0].started_ms
         };
         assert_eq!(at("2025-01-15 12:00:00"), 1_736_938_800_000, "UTC+1");
@@ -2308,8 +2888,8 @@ mod tests {
             from_ms: 0,
             offset_seconds: 9 * 3_600,
         }];
-        let elsewhere = plan_strong_import(NO_UNIT.as_bytes(), &kilograms(), &archive, &east, NOW)
-            .expect("plan");
+        let elsewhere =
+            plan_import(NO_UNIT.as_bytes(), &kilograms(), &archive, &east, NOW).expect("plan");
         assert_eq!(
             elsewhere.preview.already_imported, 2,
             "keys use the file's date text"
@@ -2402,12 +2982,543 @@ mod tests {
         };
         let imported = applied(
             empty(),
-            &plan_strong_import(pounds.as_bytes(), &choice, &empty(), &UTC, NOW).expect("plan"),
+            &plan_import(pounds.as_bytes(), &choice, &empty(), &UTC, NOW).expect("plan"),
         );
         assert_eq!(
             strong_csv(&imported, CsvUnit::Pounds, &UTC).expect("csv"),
             pounds
         );
+    }
+
+    // Spec 014: Hevy's workout export.
+
+    const HEVY_KG_KM: &str = include_str!("../tests/fixtures/hevy/kg-km.csv");
+    const HEVY_LBS_KM: &str = include_str!("../tests/fixtures/hevy/lbs-km.csv");
+    const HEVY_BAD_ROWS: &str = include_str!("../tests/fixtures/hevy/bad-rows.csv");
+    const HEVY_HEADER: &str = "title,start_time,end_time,description,exercise_title,superset_id,exercise_notes,set_index,set_type,weight_kg,reps,distance_km,duration_seconds,rpe";
+    const NO_CHOICE: ImportChoices = ImportChoices {
+        unit: None,
+        targets: Vec::new(),
+    };
+
+    fn local_ms(year: i64, month: u32, day: u32, hour: i64, minute: i64) -> i64 {
+        (days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60) * 1_000
+    }
+
+    fn workout<'a>(plan: &'a ImportPlan, name: &str) -> &'a Workout {
+        plan.workouts
+            .iter()
+            .find(|workout| workout.routine_name == name)
+            .unwrap_or_else(|| panic!("no workout {name}"))
+    }
+
+    fn reasons(plan: &ImportPlan, kind: IssueKind) -> Vec<(u32, String)> {
+        plan.preview
+            .issues
+            .iter()
+            .filter(|issue| issue.kind == kind)
+            .map(|issue| (issue.line, issue.reason.clone()))
+            .collect()
+    }
+
+    // T029, T030: importing again, within an app and across apps (spec 014, US3).
+
+    const HEVY_NEWER: &str = include_str!("../tests/fixtures/hevy/newer.csv");
+    const STRONG_SHARED: &str = include_str!("../tests/fixtures/strong/shared-with-hevy.csv");
+    const HEVY_SHARED: &str = include_str!("../tests/fixtures/hevy/shared-with-strong.csv");
+
+    #[test]
+    fn hevy_workouts_imported_before_are_skipped_or_listed_as_changed() {
+        let first = plan(HEVY_KG_KM, &empty(), &NO_CHOICE);
+        let mut archive = applied(empty(), &first);
+        let again = plan(HEVY_KG_KM, &archive, &NO_CHOICE);
+        assert_eq!(
+            (again.preview.new_workouts, again.preview.already_imported),
+            (0, 4)
+        );
+        assert_eq!(
+            again.commit(&NO_CHOICE, &again.preview.fingerprint),
+            Err(ImportError::NothingToImport)
+        );
+        let newer = plan(HEVY_NEWER, &archive, &NO_CHOICE);
+        assert_eq!(newer.preview.new_workouts, 2);
+        assert_eq!(newer.preview.already_imported, 3);
+        assert_eq!(
+            newer.preview.changed_workouts,
+            [ImportedWorkoutRef {
+                date_text: "2025-03-07 06:15".into(),
+                name: "Synthetic Run".into(),
+            }]
+        );
+        archive
+            .workouts
+            .retain(|workout| workout.routine_name != "Synthetic Push");
+        let deleted = plan(HEVY_KG_KM, &archive, &NO_CHOICE);
+        assert_eq!(
+            deleted.preview.new_workouts, 0,
+            "a deleted import doesn't come back"
+        );
+    }
+
+    #[test]
+    fn workouts_imported_from_the_other_app_are_skipped_and_listed() {
+        let shared = |plan: &ImportPlan| -> Vec<String> {
+            plan.preview
+                .other_source_workouts
+                .iter()
+                .map(|workout| format!("{} {}", workout.date_text, workout.name))
+                .collect()
+        };
+        let strong = plan(STRONG_SHARED, &empty(), &kilograms());
+        let after_strong = applied(empty(), &strong);
+        let hevy = plan(HEVY_SHARED, &after_strong, &NO_CHOICE);
+        assert_eq!(hevy.preview.other_source, 2);
+        assert_eq!(
+            shared(&hevy),
+            [
+                "2025-04-01 07:30 Synthetic Shared A",
+                "2025-04-03 18:00 Synthetic Shared B"
+            ],
+            "matched to the minute although Strong wrote seconds"
+        );
+        assert_eq!(hevy.preview.new_workouts, 1);
+        assert_eq!(hevy.workouts[0].routine_name, "Synthetic Hevy Only");
+        assert_eq!(hevy.preview.already_imported, 0);
+
+        let hevy_first = plan(HEVY_SHARED, &empty(), &NO_CHOICE);
+        let after_hevy = applied(empty(), &hevy_first);
+        let strong_second = plan(STRONG_SHARED, &after_hevy, &kilograms());
+        assert_eq!(strong_second.preview.other_source, 2);
+        assert_eq!(
+            shared(&strong_second),
+            [
+                "2025-04-01 07:30:12 Synthetic Shared A",
+                "2025-04-03 18:00:40 Synthetic Shared B"
+            ]
+        );
+        assert_eq!(strong_second.preview.new_workouts, 1);
+
+        let only_shared: String = HEVY_SHARED
+            .lines()
+            .take(3)
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let nothing = plan(&only_shared, &after_strong, &NO_CHOICE);
+        assert_eq!(
+            nothing.commit(&NO_CHOICE, &nothing.preview.fingerprint),
+            Err(ImportError::NothingToImport)
+        );
+
+        let mut removed = after_strong.clone();
+        let batch = removed.imports[0].id.clone();
+        plan_batch_removal(&removed, &batch)
+            .expect("removal")
+            .apply(&mut removed, &batch);
+        let after_removal = plan(HEVY_SHARED, &removed, &NO_CHOICE);
+        assert_eq!(
+            (
+                after_removal.preview.new_workouts,
+                after_removal.preview.other_source
+            ),
+            (3, 0),
+            "removing the first copy's import lets the other file add it"
+        );
+    }
+
+    // T027: a Hevy file follows spec 012's matching (spec 014, US2).
+
+    #[test]
+    fn hevy_names_match_like_strong_names() {
+        let mut archive = empty();
+        let mine = Exercise::user("Mystery Lift").expect("exercise");
+        archive.exercises.push(mine.clone());
+        let automatic = plan(HEVY_KG_KM, &archive, &NO_CHOICE);
+        let found = |plan: &ImportPlan, name: &str| {
+            plan.preview
+                .matches
+                .iter()
+                .find(|found| found.name == name)
+                .cloned()
+                .unwrap_or_else(|| panic!("no match for {name}"))
+        };
+        assert_eq!(
+            found(&automatic, "Mystery Lift").exercise_id.as_deref(),
+            Some(mine.id.as_str()),
+            "the lifter's own exercise first"
+        );
+        assert_eq!(
+            found(&automatic, "Bench Press (Barbell)")
+                .exercise_id
+                .as_deref(),
+            Some("rook:barbell-bench-press")
+        );
+        let unknown = found(&automatic, "Synthetic Curl (Dumbbell)");
+        assert!(unknown.created && unknown.exercise_id.is_none());
+        assert_eq!(
+            unknown.measure,
+            MeasureType::WeightReps,
+            "inferred from the values"
+        );
+
+        let choose = |name: &str, choice: TargetChoice| ImportChoices {
+            unit: None,
+            targets: vec![ImportTarget {
+                name: name.into(),
+                choice,
+            }],
+        };
+        let existing = plan(
+            HEVY_KG_KM,
+            &archive,
+            &choose(
+                "synthetic curl (dumbbell)",
+                TargetChoice::Existing("rook:dumbbell-curl".into()),
+            ),
+        );
+        assert_eq!(
+            found(&existing, "Synthetic Curl (Dumbbell)")
+                .exercise_id
+                .as_deref(),
+            Some("rook:dumbbell-curl")
+        );
+        assert!(
+            existing
+                .exercises
+                .iter()
+                .all(|exercise| exercise.name != "Synthetic Curl (Dumbbell)")
+        );
+        let created = plan(
+            HEVY_KG_KM,
+            &archive,
+            &choose("Face Pull", TargetChoice::Create),
+        );
+        assert!(found(&created, "Face Pull").created);
+
+        let unfit = plan(
+            HEVY_KG_KM,
+            &archive,
+            &choose(
+                "Running",
+                TargetChoice::Existing("rook:barbell-curl".into()),
+            ),
+        );
+        assert!(
+            !found(&unfit, "Running").fits,
+            "distance rows don't fit a curl"
+        );
+        assert!(matches!(
+            unfit.commit(&NO_CHOICE, &unfit.preview.fingerprint),
+            Err(ImportError::Invalid(_))
+        ));
+    }
+
+    // T011: recognizing Hevy's header (research R1, R8).
+
+    #[test]
+    fn hevy_headers_are_recognized_in_any_order_and_case() {
+        let kg = plan(HEVY_KG_KM, &empty(), &NO_CHOICE);
+        assert_eq!(kg.preview.source, ImportSource::Hevy);
+        assert_eq!(kg.preview.layout_name, "Hevy");
+        assert!(kg.preview.unknown_columns.is_empty());
+        let lbs = plan(HEVY_LBS_KM, &empty(), &NO_CHOICE);
+        assert_eq!(lbs.preview.source, ImportSource::Hevy);
+        assert_eq!(lbs.preview.new_workouts, 1);
+        assert_eq!(
+            plan(NO_UNIT, &empty(), &kilograms()).preview.source,
+            ImportSource::Strong
+        );
+
+        let row =
+            "Synthetic,\"1 Mar 2025, 10:00\",\"1 Mar 2025, 10:30\",,Push Up,,,0,normal,,10,,,";
+        let extra = format!("{HEVY_HEADER},weight_lbs,mood\n{row},,calm\n");
+        let extra = plan(&extra, &empty(), &NO_CHOICE);
+        assert_eq!(extra.preview.unknown_columns, ["weight_lbs", "mood"]);
+
+        let refusal =
+            "This isn't a Strong or Hevy export: its first line isn't a header rook recognizes.";
+        let without_type = HEVY_HEADER.replace(",set_type", "");
+        assert_eq!(refused(format!("{without_type}\n").as_bytes()), refusal);
+        assert_eq!(
+            refused(b"title,start_time,end_time,exercise_title,set_type\nA,B,C,D,E\n"),
+            refusal,
+            "a header with no value column isn't Hevy's"
+        );
+        let semicolons = HEVY_HEADER.replace(',', ";");
+        assert_eq!(refused(format!("{semicolons}\n").as_bytes()), refusal);
+    }
+
+    // T012: units from the header (research R2).
+
+    #[test]
+    fn hevy_units_come_from_the_header_and_need_no_choice() {
+        let kg = plan(HEVY_KG_KM, &empty(), &NO_CHOICE);
+        assert_eq!(
+            kg.preview.units,
+            FileUnits::Stated {
+                weight: Some(WeightUnit::Kg),
+                distance: Some(DistanceUnit::Km),
+            }
+        );
+        kg.commit(&NO_CHOICE, &kg.preview.fingerprint)
+            .expect("no unit choice is needed");
+        let lbs = plan(HEVY_LBS_KM, &empty(), &NO_CHOICE);
+        assert_eq!(
+            lbs.preview.units,
+            FileUnits::Stated {
+                weight: Some(WeightUnit::Lb),
+                distance: Some(DistanceUnit::Km),
+            }
+        );
+        // A unit choice for a Strong file doesn't change a file that states its units.
+        let values = |plan: &ImportPlan| -> Vec<_> {
+            plan.workouts[0]
+                .exercises
+                .iter()
+                .flat_map(|row| &row.sets)
+                .map(|set| {
+                    (
+                        set.weight_kg,
+                        set.weight_unit,
+                        set.distance_m,
+                        set.distance_unit,
+                    )
+                })
+                .collect()
+        };
+        let chosen = plan(HEVY_LBS_KM, &empty(), &kilograms());
+        assert_eq!(values(&chosen), values(&lbs));
+        let legs = workout(&lbs, "Synthetic Legs");
+        let squat = &legs.exercises[0].sets[1];
+        assert_eq!(squat.weight_unit, Some(WeightUnit::Lb));
+        assert!((squat.weight_kg - 225.0 * KG_PER_POUND).abs() < 1e-9);
+        let treadmill = &legs.exercises[1].sets[0];
+        assert_eq!(treadmill.distance_unit, Some(DistanceUnit::Km));
+        assert_eq!(treadmill.distance_m, Some(2_000.0));
+        assert_eq!(treadmill.seconds, Some(900));
+    }
+
+    // T013: times and workout length (research R3, R4).
+
+    #[test]
+    fn hevy_times_read_only_forms_with_one_meaning() {
+        let read = |text: &str| parse_hevy_time(text).map(|(normalized, _)| normalized);
+        assert_eq!(
+            read("15 Jul 2026, 09:52").as_deref(),
+            Some("2026-07-15 09:52")
+        );
+        assert_eq!(
+            read("5 jan 2026, 17:00").as_deref(),
+            Some("2026-01-05 17:00")
+        );
+        assert_eq!(
+            read("5 Sept 2026, 7:05 PM").as_deref(),
+            Some("2026-09-05 19:05")
+        );
+        assert_eq!(
+            read("5 Sep 2026, 12:10 AM").as_deref(),
+            Some("2026-09-05 00:10")
+        );
+        assert_eq!(
+            read("5 Sep 2026, 12:10 pm").as_deref(),
+            Some("2026-09-05 12:10")
+        );
+        assert_eq!(
+            read("15 Jul 2026, 09:52:30").as_deref(),
+            Some("2026-07-15 09:52:30")
+        );
+        assert_eq!(
+            read("2026-07-15 09:52").as_deref(),
+            Some("2026-07-15 09:52")
+        );
+        assert_eq!(
+            read("2026-07-15 09:52:07").as_deref(),
+            Some("2026-07-15 09:52:07")
+        );
+        assert_eq!(
+            parse_hevy_time("15 Jul 2026, 09:52").map(|(_, local)| local),
+            Some(local_ms(2026, 7, 15, 9, 52) / 1_000)
+        );
+        for text in [
+            "3 mars 2025, 07:30",
+            "31 Feb 2025, 10:00",
+            "29 Feb 2025, 10:00",
+            "05/01/2026 10:00",
+            "15 Jul 2026 09:52",
+            "15 Jul 26, 09:52",
+            "15 Jul 2026, 24:00",
+            "15 Jul 2026, 13:00 PM",
+            "15 Jul 2026, 0:30 AM",
+            "15 Jul 2026, 09:60",
+            "",
+        ] {
+            assert_eq!(read(text), None, "{text}");
+        }
+        assert!(read("29 Feb 2024, 10:00").is_some(), "a leap day");
+    }
+
+    #[test]
+    fn hevy_workouts_last_until_their_end_time() {
+        let planned = plan(HEVY_KG_KM, &empty(), &NO_CHOICE);
+        let push = workout(&planned, "Synthetic Push");
+        assert_eq!(push.started_ms, local_ms(2025, 3, 3, 7, 30));
+        assert_eq!(push.finished_ms, Some(local_ms(2025, 3, 3, 8, 35)));
+        let run = workout(&planned, "Synthetic Run");
+        assert_eq!(
+            run.finished_ms,
+            Some(run.started_ms + 60_000),
+            "no end: one minute"
+        );
+        assert!(reasons(&planned, IssueKind::Warning).contains(&(
+            24,
+            "The end time is missing or not after the start; the workout gets one minute.".into()
+        )));
+
+        let bad = plan(HEVY_BAD_ROWS, &empty(), &NO_CHOICE);
+        assert_eq!(lines(&bad, IssueKind::Rejected), [3, 4, 5, 6, 7, 8, 9]);
+        let rejected = reasons(&bad, IssueKind::Rejected);
+        assert_eq!(rejected[0].1, "The start time isn't in a recognized form.");
+        assert_eq!(rejected[2].1, "The workout is longer than 24 hours.");
+        assert_eq!(bad.preview.new_workouts, 1);
+        assert_eq!(workout(&bad, "Synthetic Good").exercises[0].sets.len(), 1);
+
+        let east = [ZoneSpan {
+            from_ms: 0,
+            offset_seconds: 3_600,
+        }];
+        let shifted =
+            plan_import(HEVY_KG_KM.as_bytes(), &NO_CHOICE, &empty(), &east, NOW).expect("plan");
+        assert_eq!(
+            workout(&shifted, "Synthetic Push").started_ms,
+            local_ms(2025, 3, 3, 6, 30),
+            "local times convert through the zone"
+        );
+    }
+
+    // T014: rows, exercises and sets (research R5; SC-007).
+
+    #[test]
+    fn hevy_rows_build_workouts_as_the_file_states() {
+        let planned = plan(HEVY_KG_KM, &empty(), &NO_CHOICE);
+        assert_eq!(planned.preview.new_workouts, 4);
+        let push = workout(&planned, "Synthetic Push");
+        assert_eq!(
+            push.note.as_deref(),
+            Some("Felt good, \"strong\" day\nslept 8h")
+        );
+        let bench = &push.exercises[0];
+        assert_eq!(bench.name, "Bench Press (Barbell)");
+        assert_eq!(bench.note.as_deref(), Some("Pause, \"tempo\" reps"));
+        let kinds: Vec<_> = bench.sets.iter().map(|set| set.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                SetKind::Warmup,
+                SetKind::Working,
+                SetKind::Working,
+                SetKind::Drop
+            ]
+        );
+        let values: Vec<_> = bench
+            .sets
+            .iter()
+            .map(|set| (set.weight_kg, set.reps, set.effort, set.completed))
+            .collect();
+        assert_eq!(
+            values,
+            [
+                (40.0, 10, None, true),
+                (80.0, 5, Some(Effort::Rpe(8.0)), true),
+                (80.0, 5, Some(Effort::Rpe(8.5)), true),
+                (60.0, 10, None, true),
+            ]
+        );
+        assert_eq!(push.exercises[1].sets[0].seconds, Some(60));
+
+        let pull = workout(&planned, "Synthetic Pull");
+        let shape: Vec<_> = pull
+            .exercises
+            .iter()
+            .map(|row| {
+                (
+                    row.name.as_str(),
+                    row.sets
+                        .iter()
+                        .map(|set| (set.weight_kg, set.reps, set.kind))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        let working = SetKind::Working;
+        assert_eq!(
+            shape,
+            [
+                (
+                    "Lat Pulldown (Cable)",
+                    vec![(50.0, 12, working), (55.0, 10, working)]
+                ),
+                (
+                    "Synthetic Curl (Dumbbell)",
+                    vec![(12.0, 12, working), (12.0, 10, working)]
+                ),
+                ("Face Pull", vec![(20.0, 15, working), (20.0, 15, working)]),
+                (
+                    "Hammer Curl (Dumbbell)",
+                    vec![(14.0, 10, working), (14.0, 8, SetKind::Failure)]
+                ),
+                (
+                    "Deadlift (Barbell)",
+                    vec![(100.0, 5, working), (100.0, 3, SetKind::Failure)]
+                ),
+                ("Deadlift (Barbell)", vec![(60.0, 8, working)]),
+                ("Mystery Lift", vec![(20.0, 12, working)]),
+            ],
+            "supersets gathered by exercise, and a set_index restart starts a new exercise"
+        );
+        assert_eq!(pull.exercises[5].note.as_deref(), Some("Back-off"));
+        let warnings = reasons(&planned, IssueKind::Warning);
+        assert!(warnings.contains(&(
+            12,
+            "Supersets aren't kept: their exercises are imported one after another.".into()
+        )));
+        assert_eq!(
+            warnings
+                .iter()
+                .filter(|(_, reason)| reason.starts_with("Supersets"))
+                .count(),
+            1,
+            "one supersets warning per file"
+        );
+        assert!(warnings.contains(&(
+            23,
+            "An unknown set type was imported as a working set.".into()
+        )));
+
+        let run = workout(&planned, "Synthetic Run");
+        let set = &run.exercises[0].sets[0];
+        assert_eq!((set.distance_m, set.seconds), (Some(5_000.0), Some(1_800)));
+        assert_eq!(set.distance_unit, Some(DistanceUnit::Km));
+        let untitled = workout(&planned, "Hevy workout");
+        assert_eq!(untitled.exercises[0].sets[0].reps, 20);
+    }
+
+    #[test]
+    fn hevy_notes_are_cut_and_repeated_sets_kept_once() {
+        let long = "n".repeat(1_001);
+        let text = format!(
+            "{HEVY_HEADER}\n\
+             Synthetic,\"1 Mar 2025, 10:00\",\"1 Mar 2025, 10:30\",,Push Up,,{long},0,normal,,10,,,\n\
+             Synthetic,\"1 Mar 2025, 10:00\",\"1 Mar 2025, 10:30\",,Push Up,,{long},1,normal,,12,,,\n\
+             Synthetic,\"1 Mar 2025, 10:00\",\"1 Mar 2025, 10:30\",,Push Up,,{long},1,normal,,12,,,\n"
+        );
+        let planned = plan(&text, &empty(), &NO_CHOICE);
+        let push_up = &planned.workouts[0].exercises[0];
+        assert_eq!(push_up.note.as_deref().map(str::len), Some(1_000));
+        assert_eq!(push_up.sets.len(), 2);
+        assert_eq!(lines(&planned, IssueKind::Repeat), [4]);
+        assert!(reasons(&planned, IssueKind::Warning).contains(&(
+            2,
+            "An exercise note was longer than 1,000 characters and was shortened.".into()
+        )));
     }
 
     /// SC-008: mutated fixtures and random bytes never panic, stay within the limits, and
@@ -2423,8 +3534,19 @@ mod tests {
             state ^= state << 17;
             state
         };
-        let seeds = [NO_UNIT, NEWER, METRIC, PER_ROW, BAD_ROWS];
-        let pieces: [&[u8]; 12] = [
+        let seeds = [
+            NO_UNIT,
+            NEWER,
+            METRIC,
+            PER_ROW,
+            BAD_ROWS,
+            HEVY_KG_KM,
+            HEVY_LBS_KM,
+            HEVY_NEWER,
+            HEVY_BAD_ROWS,
+            HEVY_SHARED,
+        ];
+        let pieces: [&[u8]; 14] = [
             b",",
             b";",
             b"\"",
@@ -2437,6 +3559,8 @@ mod tests {
             b"\xef\xbb\xbf",
             "é".as_bytes(),
             b"Rest Timer",
+            b"dropset",
+            b"\"5 Jan 2026, 7:05 PM\"",
         ];
         let (mut refused, mut planned) = (0, 0);
         for round in 0..5_000 {
@@ -2472,7 +3596,7 @@ mod tests {
             } else {
                 ImportChoices::default()
             };
-            match plan_strong_import(&bytes, &choices, &empty(), &UTC, NOW) {
+            match plan_import(&bytes, &choices, &empty(), &UTC, NOW) {
                 Ok(plan) => {
                     planned += 1;
                     assert!(plan.preview.issues.len() <= MAX_LISTED_ISSUES);
@@ -2559,7 +3683,7 @@ mod tests {
         ));
         let missing = choose("Plank", TargetChoice::Existing(crate::new_id()));
         assert!(matches!(
-            plan_strong_import(NO_UNIT.as_bytes(), &missing, &archive, &UTC, NOW),
+            plan_import(NO_UNIT.as_bytes(), &missing, &archive, &UTC, NOW),
             Err(ImportError::Invalid(_))
         ));
     }

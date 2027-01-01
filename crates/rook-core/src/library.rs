@@ -432,6 +432,42 @@ mod tests {
         );
     }
 
+    /// SC-006 (spec 014): at least 90% of Hevy's sourced names for library movements match,
+    /// each to the movement it names (research R10).
+    #[test]
+    fn sourced_hevy_names_match_library_movements() {
+        let library = library().expect("library");
+        let rows: Vec<(&str, &str)> = include_str!("../tests/fixtures/hevy/names.txt")
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+            .filter_map(|line| {
+                let mut fields = line.split('\t');
+                let name = fields.next()?;
+                let target = fields.nth(1)?;
+                Some((name, target))
+            })
+            .collect();
+        assert!(rows.len() >= 100, "the fixture has {} names", rows.len());
+        let mut misses = Vec::new();
+        for (name, target) in &rows {
+            let wanted = library
+                .exercises()
+                .iter()
+                .find(|entry| entry.name == *target)
+                .unwrap_or_else(|| panic!("{target} is a library movement"));
+            let found = library.find_import_name(&crate::import::import_name(name));
+            if found.map(|found| found.id.as_str()) != Some(wanted.id.as_str()) {
+                misses.push(*name);
+            }
+        }
+        let matched = rows.len() - misses.len();
+        assert!(
+            matched * 10 >= rows.len() * 9,
+            "{matched} of {} sourced Hevy names match; misses: {misses:?}",
+            rows.len()
+        );
+    }
+
     /// Every name and alias finds its own entry for imports, so no entry hides another, and
     /// no alias names an assisted movement before a real export confirms its loads (R7).
     #[test]

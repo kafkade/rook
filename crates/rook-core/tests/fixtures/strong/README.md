@@ -11,4 +11,5 @@ invented; none comes from a real person's data. Layouts follow
 | `metric.csv` | semicolon, every value quoted, CRLF, `Workout #`, `Duration (sec)`, `Weight (kg)`, `Distance (meters)`, decimal commas |
 | `per-row.csv` | `Weight Unit` and `Distance Unit` per row, `Workout Duration` |
 | `bad-rows.csv` | one of each row problem in research R2–R3; comments in the test name each line |
+| `shared-with-hevy.csv` | two sessions also in `../hevy/shared-with-strong.csv`, with seconds, and one only here (spec 014, research R7) |
 | `names.txt` | Strong exercise names seen in public sources, each with its source (research R7) |

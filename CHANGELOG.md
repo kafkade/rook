@@ -145,6 +145,16 @@
   the list of imports; the library moves to its second storage step. Older
   builds of rook can't open the library or restore these backups. Older
   backups still restore.
+- Bring your history from Hevy too: Settings › Your data › Import workouts
+  (formerly Import from Strong) reads a Strong or Hevy CSV export and names the
+  app on the preview. Hevy's units come from its file, its exercise notes are
+  kept, and its supersets are imported as separate exercises. A workout already
+  imported from the other app is skipped and listed. See
+  [docs/csv-import.md](docs/csv-import.md).
+- Backups and unencrypted JSON copies are now archive version 13, which can
+  record a Hevy import; the library moves to its third storage step. Older
+  builds of rook can't open the library or restore these backups. Older
+  backups still restore.
 
 ### Changed
 

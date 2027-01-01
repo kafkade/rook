@@ -49,6 +49,11 @@ const INITIAL_SCHEMA: &str = "
 /// Step 2 keeps confirmed imports, one JSON body per batch (spec 012, research R9).
 const IMPORT_BATCHES: &str = "CREATE TABLE imports (id TEXT PRIMARY KEY, body TEXT NOT NULL);";
 
+/// Step 3 changes no structure. It marks libraries that may hold a Hevy import, so a build that
+/// knows only steps 1 and 2, and can't read the `hevy` source, refuses them as made by a newer
+/// build instead of failing to read an import (spec 014, plan decision P1).
+const IMPORT_SOURCES: &str = "SELECT 1;";
+
 static STEPS: &[Migration] = &[
     Migration {
         step: 1,
@@ -59,6 +64,11 @@ static STEPS: &[Migration] = &[
         step: 2,
         name: "import_batches",
         sql: IMPORT_BATCHES,
+    },
+    Migration {
+        step: 3,
+        name: "import_sources",
+        sql: IMPORT_SOURCES,
     },
 ];
 
@@ -452,6 +462,46 @@ mod tests {
                 refusal
             );
         }
+    }
+
+    /// Step 3 changes no structure; it marks libraries that may hold a Hevy import so a build
+    /// that knows two steps refuses them as newer instead of failing to read the import (spec
+    /// 014, plan decision P1).
+    #[test]
+    fn builds_that_know_two_steps_refuse_a_library_at_step_three() {
+        let directory = tempfile::TempDir::new().expect("folder");
+        let path = directory.path().join("rook.sqlite");
+        let key = device_key(&[7; 32]).expect("key");
+        let app = app_id().expect("app");
+        let created = kafkade_store::create(
+            &path,
+            &key,
+            &app,
+            PROVIDER,
+            &MIGRATIONS,
+            MIGRATIONS.last_step(),
+        )
+        .expect("library");
+        drop(created);
+        let before = std::fs::read(&path).expect("bytes");
+        let older = MigrationSet::new("rook", &STEPS[..2]);
+        let inspection = kafkade_store::inspect(&path, &key, &app, PROVIDER).expect("inspect");
+        let kafkade_store::Database::Readable(header) = inspection.database else {
+            panic!("a readable library");
+        };
+        assert_eq!(
+            accept(header.standing(&MIGRATIONS).expect("standing")),
+            Ok(())
+        );
+        assert_eq!(
+            accept(header.standing(&older).expect("standing")),
+            Err(LibraryRefusal::NewerBuild)
+        );
+        assert_eq!(
+            std::fs::read(&path).expect("bytes"),
+            before,
+            "nothing changed"
+        );
     }
 
     #[test]

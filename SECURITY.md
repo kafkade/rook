@@ -74,7 +74,8 @@ left at the root of `Rook/` by an earlier test build is never opened, moved or
 replaced: rook asks for a backup restore instead.
 
 The schema is applied by kafkade-store's migration runner as rook's migration
-set (step 1 creates the schema, step 2 adds the list of imports), which marks the
+set (step 1 creates the schema, step 2 adds the list of imports, step 3 changes no
+structure but marks libraries that may hold a Hevy import), which marks the
 database as rook's. Libraries made before this,
 which the runner didn't mark, are refused and left unchanged: restore a backup
 to bring their data back. The database stores versioned model JSON, user
@@ -83,7 +84,7 @@ receipt inside encrypted pages; these are not separate plaintext workout JSON
 files. The bundled starter exercise library is compiled into the app and is
 never written to the database or backups; records reference its entries by
 stable `rook:` IDs.
-Portable archives are version 12; version 1–11 backups still restore and are
+Portable archives are version 13; version 1–12 backups still restore and are
 converted on import, taking units from the backup's own settings, the standard
 plates, and that starting order. A version 5 or 6
 archive with a loaded set but no entered unit is rejected rather than guessed.
@@ -149,13 +150,13 @@ The decrypted UTF-8 JSON document has these top-level fields:
 
 | Field | Contents |
 | --- | --- |
-| `version` | Integer `12` (versions `1`–`11` are still accepted) |
+| `version` | Integer `13` (versions `1`–`12` are still accepted) |
 | `settings` | Units, effort scale, rest-alert, auto-start, Lock Screen rest and detail preferences, and remembered rest per exercise ID |
 | `exercises` | User exercises with stable UUIDs, measure type, equipment, muscle groups, and an archived flag |
 | `routines` | Routines whose entries reference user exercises or bundled `rook:` library IDs |
 | `layout` | Routine folders, with their names, and the order of routines in each folder and in none |
 | `workouts` | Active and completed workout snapshots, sets (with kind, optional effort, and notes), workout and exercise notes, pause intervals, rest start/deadline and trigger set, and timestamps |
-| `imports` | Strong imports: when each was made and, for every workout it added, the file's date and workout name with a digest of its rows |
+| `imports` | Strong and Hevy imports: the app, when each was made and, for every workout it added, the file's start and workout name with a digest of its rows |
 
 The complete record schema is defined by the serde models in
 `crates/rook-core/src/lib.rs` and documented, with its version history, in
@@ -183,10 +184,11 @@ restore work factor at most 20. Non-passphrase age files are unsupported.
 Limits bound resource use; very large archives or age files using a higher work
 factor require a later explicit format/resource-policy change.
 
-## Strong imports
+## Strong and Hevy imports
 
-**Settings › Your data › Import from Strong** ([spec 012](specs/012-strong-csv-import/spec.md),
-[docs/csv-import.md](docs/csv-import.md)) treats the chosen file as untrusted input:
+**Settings › Your data › Import workouts** ([spec 012](specs/012-strong-csv-import/spec.md),
+[spec 014](specs/014-hevy-csv-import/spec.md), [docs/csv-import.md](docs/csv-import.md))
+treats the chosen file as untrusted input, whichever app it came from:
 
 - it is read into memory, at most 32 MB and 250,000 rows, and never copied or written
   anywhere by rook; the system file picker grants access to that one file;

@@ -2,9 +2,10 @@ import SwiftUI
 import UniformTypeIdentifiers
 import RookKit
 
-/// Import from Strong (spec 012, contracts/import-screen.md): choose a file, review what rook
-/// found, and import. Nothing is written before **Import**; the file stays in memory only.
-struct ImportStrongView: View {
+/// Import workouts from a Strong or Hevy file (spec 012, spec 014, contracts/import-screen.md):
+/// choose a file, review what rook found, and import. Nothing is written before **Import**; the
+/// file stays in memory only.
+struct ImportWorkoutsView: View {
     @EnvironmentObject private var model: RookModel
     @Environment(\.dismiss) private var dismiss
     @State private var choosing = false
@@ -27,7 +28,11 @@ struct ImportStrongView: View {
                 )
             } else {
                 Section {
-                    Text("Import the CSV file Strong exports (Profile › Settings › Export Workouts). rook shows what it found before saving anything, and you can remove an import later.")
+                    Text("Import the CSV file Strong or Hevy exports. rook shows what it found before saving anything, and you can remove an import later.")
+                    Text("**Strong:** Profile › Settings › Export Workouts")
+                        .foregroundStyle(RookColor.secondary)
+                    Text("**Hevy:** Profile › Settings › Export & Import Data › Export Data › Export Workouts")
+                        .foregroundStyle(RookColor.secondary)
                     Button("Choose file", systemImage: "doc") { choose() }
                         .accessibilityIdentifier("import-choose")
                     if working {
@@ -39,7 +44,7 @@ struct ImportStrongView: View {
                 }.listRowBackground(RookColor.surface)
             }
         }
-        .rookList().navigationTitle("Import from Strong").navigationBarTitleDisplayMode(.inline)
+        .rookList().navigationTitle("Import workouts").navigationBarTitleDisplayMode(.inline)
         .disabled(working || model.busy)
         .navigationBarBackButtonHidden(previewed != nil)
         .toolbar {
@@ -130,7 +135,7 @@ struct ImportStrongView: View {
         working = true
         defer { working = false }
         do {
-            previewed = try await model.previewStrongImport(file, choices: choices)
+            previewed = try await model.previewImport(file, choices: choices)
         } catch RookError.ImportRefused(let message) {
             model.issue = RookIssue(title: "rook can't import this file", message: message)
         } catch {
@@ -141,7 +146,7 @@ struct ImportStrongView: View {
     private func runImport(_ previewed: PreviewedImport) async {
         working = true
         defer { working = false }
-        switch await model.importStrong(previewed) {
+        switch await model.importWorkouts(previewed) {
         case .imported(let counts): imported = counts
         case .changed:
             model.issue = RookIssue(
@@ -202,6 +207,8 @@ private struct ImportPreviewSections: View {
 
     private var summary: some View {
         Section {
+            LabeledContent("From", value: preview.source.appName)
+                .accessibilityIdentifier("import-source")
             LabeledContent("To add", value: Counted.text(AttributedString(
                 localized: "^[\(preview.newWorkouts) workout](inflect: true), ^[\(preview.newSets) set](inflect: true)"
             )))
@@ -213,9 +220,20 @@ private struct ImportPreviewSections: View {
                 LabeledContent("Already imported", value: "\(preview.alreadyImported)")
                     .accessibilityIdentifier("import-already")
             }
+            if preview.otherSource > 0 {
+                NavigationLink {
+                    OtherSourceWorkoutsView(workouts: preview.otherSourceWorkouts, source: preview.source)
+                } label: {
+                    LabeledContent(
+                        "Already imported from \(preview.source.otherAppName)",
+                        value: "\(preview.otherSource)"
+                    )
+                }
+                .accessibilityIdentifier("import-other-source")
+            }
             if preview.changed > 0 {
                 NavigationLink {
-                    ChangedWorkoutsView(workouts: preview.changedWorkouts)
+                    ChangedWorkoutsView(workouts: preview.changedWorkouts, source: preview.source)
                 } label: {
                     LabeledContent("Changed since import, not updated", value: "\(preview.changed)")
                 }
@@ -263,7 +281,7 @@ private struct ImportPreviewSections: View {
                     .accessibilityHint("Choose another exercise")
             }
         } header: {
-            Text("Exercises").foregroundStyle(RookColor.secondary)
+            Text("Exercises in this file").foregroundStyle(RookColor.secondary)
         } footer: {
             Text("Tap a name to match it to another exercise, or to create a new one.")
                 .foregroundStyle(RookColor.secondary)
@@ -313,7 +331,7 @@ private struct ImportPreviewSections: View {
     }
 }
 
-/// One Strong exercise name and what it becomes.
+/// One exercise name in the file and what it becomes.
 struct ImportMatchRow: View {
     let found: ImportMatch
 
@@ -366,6 +384,7 @@ private struct ImportProblemsView: View {
 
 private struct ChangedWorkoutsView: View {
     let workouts: [ImportedWorkoutRef]
+    let source: ImportSource
 
     var body: some View {
         List {
@@ -374,10 +393,31 @@ private struct ChangedWorkoutsView: View {
                     LabeledContent(workout.name, value: workout.dateText)
                 }
             } footer: {
-                Text("These workouts changed in Strong after you imported them. To take the newer versions, remove the earlier import and import again.")
+                Text("These workouts changed in \(source.appName) after you imported them. To take the newer versions, remove the earlier import and import again.")
             }
         }
         .rookList().navigationTitle("Changed since import").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Workouts skipped because the other app's import holds them (spec 014, D2).
+private struct OtherSourceWorkoutsView: View {
+    let workouts: [ImportedWorkoutRef]
+    let source: ImportSource
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(Array(workouts.enumerated()), id: \.offset) { _, workout in
+                    LabeledContent(workout.name, value: workout.dateText)
+                }
+            } footer: {
+                Text("These workouts were already imported from \(source.otherAppName): they start at the same minute and have the same name. To take them from this file instead, remove the \(source.otherAppName) import and import again.")
+            }
+        }
+        .rookList()
+        .navigationTitle("Imported from \(source.otherAppName)")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -400,7 +440,7 @@ struct ImportedHistoryView: View {
                 ForEach(Array(imports.enumerated()), id: \.element.id) { index, batch in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Strong · \(Self.day(batch.importedMs))")
+                            Text("\(batch.source.appName) · \(Self.day(batch.importedMs))")
                             Text(Self.detail(batch))
                                 .font(.footnote)
                                 .foregroundStyle(RookColor.secondary)
@@ -477,5 +517,23 @@ struct ImportedHistoryView: View {
             )))
         }
         return parts.joined(separator: " ")
+    }
+}
+
+extension ImportSource {
+    /// The app a file came from, as the import screens name it (spec 014).
+    var appName: String {
+        switch self {
+        case .strong: "Strong"
+        case .hevy: "Hevy"
+        }
+    }
+
+    /// The other app, whose imports a file from this one is compared with (spec 014, D2).
+    var otherAppName: String {
+        switch self {
+        case .strong: "Hevy"
+        case .hevy: "Strong"
+        }
     }
 }
