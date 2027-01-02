@@ -79,9 +79,8 @@ struct SettingsView: View {
                 Text("Create, rename, archive, and merge your own exercises.")
             }
             .listRowBackground(RookColor.surface)
+            BackupsSection()
             Section {
-                NavigationLink("Create encrypted backup") { ExportBackupView() }
-                Button("Restore encrypted backup") { model.showsImport = true }
                 NavigationLink("Export unencrypted copy") { ExportDataView() }
                     .accessibilityIdentifier("export-data")
                 NavigationLink("Import workouts") { ImportWorkoutsView() }
@@ -92,8 +91,6 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("Your data")
-            } footer: {
-                Text("The database key stays in this device's Keychain. Keep a portable backup and its passphrase somewhere safe; ordinary device backup is not the recovery method.")
             }
             .listRowBackground(RookColor.surface)
             Section("Your data is yours") {
@@ -113,6 +110,12 @@ struct SettingsView: View {
             }.listRowBackground(RookColor.surface)
         }
         .rookList().navigationTitle("Settings")
+        // On the Form, not a Section: a Section with a destination collapses into one row.
+        .navigationDestination(for: SettingsRoute.self) { route in
+            switch route {
+            case .backup: ExportBackupView()
+            }
+        }
         .disabled(model.busy)
     }
 
@@ -168,13 +171,7 @@ struct ExportBackupView: View {
             isPresented: $exporting, document: document, contentType: .data,
             defaultFilename: "rook-\(Date().formatted(.iso8601.year().month().day().dateSeparator(.dash))).rook.age"
         ) { result in
-            switch result {
-            case .success:
-                model.issue = RookIssue(title: "Backup saved", message: "Keep this encrypted file and its passphrase available outside this phone.")
-            case .failure(let error):
-                model.report(error)
-            }
-            document = nil
+            saved(result)
         }
         .alert("Backup not created", isPresented: Binding(
             get: { error != nil }, set: { if !$0 { error = nil } }
@@ -187,8 +184,29 @@ struct ExportBackupView: View {
             document = EncryptedBackupDocument(data: data)
             passphrase = ""
             confirmation = ""
+            #if DEBUG
+            if TestSaves.active {
+                // A cancel completes nothing, as the file exporter doesn't call back (#184).
+                if let result = TestSaves.shared.complete(data, named: "rook-backup.rook.age") { saved(result) }
+                else { document = nil }
+                return
+            }
+            #endif
             exporting = true
         }
+    }
+
+    /// The file exporter's outcome; it isn't called when the lifter cancels.
+    private func saved(_ result: Result<URL, Error>) {
+        switch result {
+        case .success:
+            // Only a confirmed save counts as a backup (spec 015, FR-002, research R7).
+            Task { await model.recordBackup(.saved) }
+            model.issue = RookIssue(title: "Backup saved", message: "Keep this encrypted file and its passphrase available outside this phone.")
+        case .failure(let error):
+            model.report(error)
+        }
+        document = nil
     }
 }
 
@@ -239,5 +257,74 @@ struct RestoreBackupView: View {
         } message: {
             Text("This replaces all routines, history, settings, and any active workout with the backup. Export your current data first if you want to keep it.")
         }
+    }
+}
+
+/// Settings' Backups section (spec 015, plan decision P1 = B, contracts/settings-backups.md): the
+/// last backup and what's waiting, backing up and restoring, and the optional reminders.
+private struct BackupsSection: View {
+    @EnvironmentObject private var model: RookModel
+
+    var body: some View {
+        Section {
+            LastBackupRow(
+                last: model.backupRecord.lastBackup(for: model.backupLibrary),
+                waiting: model.backupWaiting
+            )
+            NavigationLink("Create encrypted backup", value: SettingsRoute.backup)
+            Button("Restore encrypted backup") { model.showsImport = true }
+            Toggle("Backup reminders", isOn: Binding(
+                get: { model.backupRecord.cadence != .off },
+                set: { on in Task { await model.setBackupReminders(on ? .monthly : .off) } }
+            ))
+            .accessibilityIdentifier("backup-reminders")
+            if model.backupRecord.cadence != .off {
+                Picker("Remind me", selection: Binding(
+                    get: { model.backupRecord.cadence },
+                    set: { cadence in Task { await model.setBackupReminders(cadence) } }
+                )) {
+                    Text("Weekly").tag(BackupRecord.Cadence.weekly)
+                    Text("Every two weeks").tag(BackupRecord.Cadence.fortnightly)
+                    Text("Monthly").tag(BackupRecord.Cadence.monthly)
+                }
+                .accessibilityIdentifier("backup-cadence")
+                if model.remindersBlocked {
+                    Text("Reminders can't be delivered. Allow notifications for rook in iPhone Settings.")
+                        .foregroundStyle(RookColor.secondary)
+                        .accessibilityIdentifier("backup-reminders-status")
+                }
+            }
+        } header: {
+            Text("Backups")
+        } footer: {
+            Text("Only when you've trained since your last backup. The reminder never shows your workouts. The key stays on this device: a backup and its passphrase are how you recover.")
+        }
+        .listRowBackground(RookColor.surface)
+    }
+}
+
+/// When the last backup was made, or none, and how many finished workouts aren't in one yet.
+private struct LastBackupRow: View {
+    let last: (ms: Int64, kind: BackupRecord.Kind)?
+    let waiting: UInt32
+
+    var body: some View {
+        LabeledContent {
+            Text(date).foregroundStyle(RookColor.secondary)
+        } label: {
+            Text("Last backup")
+            if last != nil, waiting > 0 {
+                Text(Counted.text(AttributedString(localized: "^[\(waiting) workout](inflect: true) since")))
+                    .foregroundStyle(RookColor.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("backup-last")
+    }
+
+    private var date: String {
+        guard let last else { return String(localized: "None yet") }
+        let day = Date(timeIntervalSince1970: Double(last.ms) / 1_000).formatted(date: .abbreviated, time: .omitted)
+        return last.kind == .restored ? String(localized: "Restored \(day)") : day
     }
 }

@@ -175,6 +175,27 @@ reason, and listed in the result bundle. `run-fixture.sh` launches a Debug build
 in the Simulator with a `ROOK_FIXTURE` store for manual criteria such as a
 spec's timing. Both honor `SIMULATOR_UDID`.
 
+UI tests reach past the system's own screens with Debug-only hooks (#184), so fewer checks
+wait for a device:
+
+- `ROOK_TEST_SAVE=save|fail|cancel`, or a sequence such as `cancel,fail,save` used one per
+  save: "Encrypt and save" and the unencrypted export skip the file exporter or share sheet
+  and complete as that outcome, through the app's own completion code
+  (`apple/Rook/TestSaves.swift`).
+- `ROOK_TEST_FILES=1` (implied by `ROOK_TEST_SAVE`): a 1 pt `test-files` element reports how
+  many files were saved, their size, whether the last is an age backup, and how many
+  temporary export files remain; `test-files-text` holds the last unencrypted file.
+- `ROOK_TEST_REMINDER_AFTER=<seconds>`: the first backup reminder comes that soon, so a test
+  sees the system deliver it and taps its banner in SpringBoard. The permission prompt is
+  answered with Allow when it appears; it appears only once per simulator, and a simulator
+  that once denied rook must be allowed again in Settings.
+- `-AppleLocale <id>` (a system launch argument): the region, for checking that exports don't
+  follow it.
+
+Still by hand on a device: the app-switcher snapshot, airplane mode, opening a CSV in Numbers,
+VoiceOver, Lock Screen delivery, and timing on the long-history fixture (it needs a generated
+backup, and `check-apple.sh` allows no skipped tests).
+
 The Rook scheme now includes `RookRecoveryTests` as well as `RookUITests`.
 Recovery fixtures and DEBUG-only pause controls require an isolated test UUID;
 production builds do not honor those controls. UI tests terminate/relaunch at

@@ -98,6 +98,17 @@ The app remembers which routine folders are collapsed in `UserDefaults`, as
 random folder identifiers and a marker for "No folder", never names; this
 preference isn't encrypted by rook or included in backups.
 
+Backup reminders keep a small device record in `UserDefaults` (key
+`backupReminders`): the library's random identifier, when this phone last
+saved a backup or restored one and which, the reminder cadence, when reminders
+were turned on, and whether the one-time suggestion was shown. It holds no
+training data, names, counts, or paths, isn't encrypted by rook, and isn't
+included in backups; a restore starts a new library, so the record follows the
+library identifier. Reminder notifications are scheduled locally with fixed
+text ("Time for a backup") and carry no workout content; the count of workouts
+since the last backup is read from the encrypted database only while rook is
+open and unlocked. Nothing is sent off the device.
+
 Set, exercise, and workout notes are workout content. rook never logs them;
 they are stored only inside the encrypted database and leave the device only
 in encrypted backups or exports you make. Rust limits them to 500, 1,000, and
