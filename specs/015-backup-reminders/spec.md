@@ -74,7 +74,7 @@ A new lifter may not know their workouts live only on this phone. After their th
 
 **Acceptance Scenarios**:
 
-1. **Given** no backup on this library and reminders off, **When** the lifter finishes their third workout and leaves the finish screen, **Then** rook shows the nudge once, never during a workout.
+1. **Given** no backup on this library and reminders off, **When** the lifter finishes their third workout (counting imported ones) and the workout has closed, along with any offer to save it as a routine and that offer's confirmation, **Then** rook shows the nudge once, never during a workout.
 2. **Given** the nudge, **When** the lifter chooses "Back up now", **Then** Create encrypted backup opens.
 3. **Given** the nudge, **When** the lifter chooses "Remind me monthly", **Then** reminders turn on at Monthly and rook asks for notification permission if it doesn't have it.
 4. **Given** the nudge, **When** the lifter chooses "Not now", **Then** nothing is turned on.
@@ -114,12 +114,12 @@ A new lifter may not know their workouts live only on this phone. After their th
 - **FR-012**: Reminders MUST be scheduled and delivered entirely on the device, with no network, account or server.
 - **FR-013**: The reminder choice and the last backup date MUST be kept as D2 decides, and restoring a backup MUST handle them as D3 decides.
 - **FR-014**: rook MUST NOT log the last backup date, reminder schedule or counts anywhere except its own storage and the Settings screen.
-- **FR-015**: After the lifter finishes a workout in rook that brings the library to three or more finished workouts, with no backup on this library and reminders off, rook MUST show a one-time nudge, once the finish screen has closed and never during a workout, offering "Back up now" (opens Create encrypted backup), "Remind me monthly" (turns reminders on at Monthly, asking for permission), and "Not now".
+- **FR-015**: After the lifter finishes a workout in rook that brings the library to three or more finished workouts, with no backup on this library and reminders off, rook MUST show a one-time nudge, once the workout has closed and any offer to save it as a routine, and that offer's confirmation, are gone, and never during a workout, offering "Back up now" (opens Create encrypted backup), "Remind me monthly" (turns reminders on at Monthly, asking for permission), and "Not now".
 - **FR-016**: The nudge MUST appear at most once per device, whatever the lifter chooses, and never after a backup or a restore on this library or once reminders are on. It MUST contain no training data beyond saying workouts are stored on this phone.
 
 ### Key Entities
 
-- **Backup record**: when an encrypted backup was last saved from this library. Only saved encrypted backups update it.
+- **Backup record**: when an encrypted backup was last saved from this library, or the library was restored from one. Only a saved encrypted backup or a completed restore (D3) updates it.
 - **Reminder choice**: whether reminders are on, and the cadence (D1). Off until the lifter chooses.
 - **Workouts since backup**: the finished workouts completed after the last backup, counted from the library; derived, not stored.
 - **Scheduled reminder**: a pending local notification, with fixed text and no training data, that opens Create encrypted backup.
@@ -212,3 +212,5 @@ After restoring, everything in the library came from a backup file, so nothing r
 | --- | --- | --- |
 | 2027-01-01 | Spec | Maintainer accepted the spec with the recommendations: D1 = A, D2 = A, D3 = A. |
 | 2027-01-01 | Spec revision | While approving the plan, the maintainer found weekly reminders excessive and chose to start reminders at Monthly and to add a one-time nudge after the first workouts (User Story 4, FR-003, FR-004, FR-015, FR-016, SC-008). Details (after the third workout, the wording and three choices) proposed with a mockup; awaiting the maintainer's approval. |
+| 2027-01-01 | Spec revision | The maintainer proceeded to `/speckit-tasks` with the revision as proposed (after the third workout, the wording and the three choices), taken as approval. |
+| 2027-01-01 | Spec revision | After `/speckit-analyze`, the maintainer approved defining when the nudge appears (after the workout and any save-as-routine prompts close) and including restores in the backup record's description. Scope unchanged. |

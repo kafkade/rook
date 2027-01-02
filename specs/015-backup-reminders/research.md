@@ -124,7 +124,8 @@ permission alerts make UI tests flaky.
 
 **Decision**: After a finish that brings the library to three or more finished workouts (the
 R2 count with no backup), with no backup record for this library and reminders off, rook
-shows one system alert once the workout's finish screen has closed: title "Keep your
+shows one system alert once the workout has closed and any offer to save it as a routine (and
+the "Routine saved" alert after it) is gone, so it never stacks on those prompts: title "Keep your
 training safe", message "Your workouts are stored only on this phone. An encrypted backup
 lets you get them back if you lose it.", buttons "Back up now" (opens Create encrypted
 backup through the same route as a reminder tap), "Remind me monthly" (turns reminders on at
@@ -134,8 +135,10 @@ or restore (the record exists) or with reminders on.
 
 **Rationale**: The maintainer chose a one-time nudge over repeated reminders by default. A
 system alert is native and accessible; three workouts shows the lifter is using rook without
-nagging on day one. Showing it after the finish screen keeps the workout flow untouched
-(FR-009's spirit). It's an in-app prompt, so it needs no permission and turns nothing on by
+nagging on day one. Waiting until the workout and the save-as-routine
+prompts have closed keeps the workout flow untouched (FR-009's spirit); the root view already
+waits for the same moment before other prompts (`RookRoot`, `routineOffer == nil &&
+issueLayers == 0`). It's an in-app prompt, so it needs no permission and turns nothing on by
 itself.
 
 **Alternatives considered**: A notification (needs permission first, and would be a reminder

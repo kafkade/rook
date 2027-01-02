@@ -15,6 +15,7 @@ mod organize;
 mod plates;
 mod progress;
 mod records;
+pub mod reminders;
 mod session;
 mod warmups;
 pub use history::*;

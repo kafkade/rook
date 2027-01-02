@@ -44,3 +44,4 @@ cover the Settings rows ([contract](contracts/settings-backups.md)).
    after the third; choose "Remind me monthly" and Settings shows reminders on at Monthly.
    Finish another: no nudge.
 7. VoiceOver and the largest text size through Settings and the nudge.
+8. Airplane mode for steps 1–3: everything works, and reminders arrive with no network (FR-012).

@@ -118,6 +118,20 @@ final class RookModel: ObservableObject {
     private var pendingRoutineOffer: String?
     /// Count of stacked sheets that host their own issue alerts.
     @Published var issueLayers = 0
+    /// The selected tab and Settings' navigation, so a reminder or the nudge can open Create
+    /// encrypted backup (spec 015, research R5).
+    @Published var tab: RookTab = .routines
+    @Published var settingsPath: [SettingsRoute] = []
+    /// Backups and reminders (spec 015): the device record, what Settings shows, and the nudge.
+    @Published private(set) var backupRecord: BackupRecord
+    @Published private(set) var backupLibrary: String?
+    @Published private(set) var backupWaiting: UInt32 = 0
+    @Published private(set) var remindersBlocked = false
+    @Published var showsBackupNudge = false
+    private let backupRecords: any BackupRecordStore
+    private let backupNotifications: any BackupNotifications
+    private var backupGeneration = 0
+    private var backupNudgeArmed = false
     private(set) var edits: [String: SetEdit] = [:]
     private var plateLoadings: [PlateRequest: PlateLoading] = [:]
     private let repository: RookRepository
@@ -155,11 +169,16 @@ final class RookModel: ObservableObject {
     init(
         repository: RookRepository = RookRepository(),
         notifications: any RestNotifications = SystemRestNotifications(),
-        activities: any RestActivities = SystemRestActivities()
+        activities: any RestActivities = SystemRestActivities(),
+        backupRecords: any BackupRecordStore = DefaultsBackupRecordStore(),
+        backupNotifications: (any BackupNotifications)? = nil
     ) {
         self.repository = repository
         self.notifications = notifications
         self.activities = activities
+        self.backupRecords = backupRecords
+        self.backupNotifications = backupNotifications ?? Self.defaultBackupNotifications()
+        backupRecord = backupRecords.load()
         #if DEBUG
         testSubscription = NotificationCenter.default.publisher(for: .init("RookRecoveryTestBoundary"))
             .receive(on: DispatchQueue.main)
@@ -216,6 +235,102 @@ final class RookModel: ObservableObject {
         snapshot = update.snapshot
         startupError = nil
         if update.snapshot.active == nil { showsWorkout = false }
+        scheduleBackupRefresh()
+    }
+
+    // MARK: Backups and reminders (spec 015)
+
+    private static func defaultBackupNotifications() -> any BackupNotifications {
+        #if DEBUG
+        switch ProcessInfo.processInfo.environment["ROOK_TEST_NOTIFICATIONS"] {
+        case "granted": return RecordingBackupNotifications(permission: .allowed)
+        case "denied": return RecordingBackupNotifications(permission: .denied)
+        default: break
+        }
+        #endif
+        return SystemBackupNotifications()
+    }
+
+    private var nowMs: Int64 { Int64(Date().timeIntervalSince1970 * 1_000) }
+
+    /// Rebuilds Settings' backup rows and the pending reminders; the latest call wins (research R4).
+    func scheduleBackupRefresh() {
+        backupGeneration += 1
+        let generation = backupGeneration
+        Task { await refreshBackups(generation) }
+    }
+
+    private func refreshBackups(_ generation: Int) async {
+        guard !privacyCover, !restoring, let snapshot else { return }
+        let expected = sessionEpoch
+        let record = backupRecord
+        do {
+            let library = try await repository.selectedLibrary()
+            let waiting = try await repository.workoutsSince(record.lastBackup(for: library)?.ms, expectedEpoch: expected)
+            let permission = await backupNotifications.permission()
+            guard generation == backupGeneration, expected == sessionEpoch else { return }
+            backupLibrary = library
+            backupWaiting = waiting
+            remindersBlocked = record.cadence != .off && permission == .denied
+            let dates = BackupReminderPlan.dates(
+                record: record, library: library, waiting: waiting,
+                workoutInProgress: snapshot.active != nil, now: Date(), calendar: .current
+            )
+            try await backupNotifications.replace(with: permission == .allowed ? dates : [])
+        } catch {
+            // Storage that can't be read rebuilds nothing; what's scheduled stands (research R4).
+        }
+    }
+
+    private func saveBackupRecord(_ record: BackupRecord) {
+        backupRecord = record
+        backupRecords.save(record)
+        scheduleBackupRefresh()
+    }
+
+    /// A confirmed backup save, or a completed restore of the selected library (research R7, D3).
+    func recordBackup(_ kind: BackupRecord.Kind) async {
+        guard let library = try? await repository.selectedLibrary() else { return }
+        var record = backupRecord
+        record.record(kind, library: library, at: nowMs)
+        saveBackupRecord(record)
+    }
+
+    /// Turns reminders on at `cadence`, or off; turning them on asks for permission when rook
+    /// doesn't have it, and the choice stands either way (research R6, FR-010).
+    func setBackupReminders(_ cadence: BackupRecord.Cadence) async {
+        var record = backupRecord
+        if cadence != .off, record.cadence == .off {
+            record.remindersOnMs = nowMs
+            if await backupNotifications.permission() == .notDetermined {
+                _ = await backupNotifications.requestPermission()
+            }
+        }
+        record.cadence = cadence
+        if cadence == .off { await backupNotifications.removeAll() }
+        saveBackupRecord(record)
+    }
+
+    /// Opens Settings › Create encrypted backup, from a reminder or the nudge (research R5).
+    func openBackup() {
+        tab = .settings
+        settingsPath = [.backup]
+    }
+
+    /// Shows the one-time nudge once a finished workout and any routine offer and its
+    /// confirmation have closed (FR-015, research R10). Harmless to call at any time.
+    func considerBackupNudge() async {
+        guard backupNudgeArmed, !showsWorkout, routineOffer == nil, issue == nil, issueLayers == 0,
+              !showsRestore, !privacyCover, snapshot?.active == nil else { return }
+        backupNudgeArmed = false
+        let record = backupRecord
+        guard let library = try? await repository.selectedLibrary(),
+              let finished = try? await repository.workoutsSince(nil, expectedEpoch: sessionEpoch),
+              BackupReminderPlan.nudgeDue(record: record, library: library, finished: finished) else { return }
+        var shown = record
+        shown.nudgeShown = true
+        saveBackupRecord(shown)
+        showsBackupNudge = true
     }
 
     func open() async {
@@ -419,7 +534,11 @@ final class RookModel: ObservableObject {
         guard !busy, let active = snapshot?.active else { return }
         let offer = active.routineId == nil ? active.id : nil
         pendingRoutineOffer = offer
-        if !(await endingWorkout(.finish)), pendingRoutineOffer == offer { pendingRoutineOffer = nil }
+        if await endingWorkout(.finish) {
+            backupNudgeArmed = true
+        } else if pendingRoutineOffer == offer {
+            pendingRoutineOffer = nil
+        }
     }
 
     func discardWorkout() async {
@@ -443,7 +562,10 @@ final class RookModel: ObservableObject {
 
     /// Called when the workout cover has closed.
     func workoutClosed() {
-        defer { pendingRoutineOffer = nil }
+        defer {
+            pendingRoutineOffer = nil
+            Task { await considerBackupNudge() }
+        }
         guard let id = pendingRoutineOffer else { return }
         routineOffer = snapshot?.history.first { $0.id == id }.map { RoutineFromWorkout(workout: $0, offered: true) }
     }
@@ -928,6 +1050,8 @@ final class RookModel: ObservableObject {
         if let warning = await syncRest(update, force: true) { warnings.append(warning) }
         guard !privacyCover else { pendingCompletion = update; return }
         pendingCompletion = nil
+        // Everything restored came from a backup (spec 015, D3 = A).
+        await recordBackup(.restored)
         showsRestore = false
         issue = RookIssue(
             title: "Backup restored",

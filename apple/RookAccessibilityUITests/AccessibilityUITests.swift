@@ -91,6 +91,35 @@ final class AccessibilityUITests: XCTestCase {
     }
 
     @MainActor
+    func testBackupSettingsPassTheAccessibilityAudit() throws {
+        try auditBackupSettings(largestText: false)
+    }
+
+    @MainActor
+    func testBackupSettingsAtAccessibilityTextSize() throws {
+        try auditBackupSettings(largestText: true)
+    }
+
+    /// Settings' Backups section with reminders on and notifications denied, so every row shows
+    /// (spec 015, contracts/settings-backups.md).
+    @MainActor
+    private func auditBackupSettings(largestText: Bool) throws {
+        self.largestText = largestText
+        launch(fixture: "history-correction", largestText: largestText, notifications: "denied")
+        let settings = app.tabBars.buttons["Settings"]
+        try waitFor(settings, timeout: 30)
+        settings.tap()
+        let toggle = app.switches["backup-reminders"]
+        try scrollTo(toggle)
+        try raiseAboveTabBar(toggle)
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let status = app.descendants(matching: .any)["backup-reminders-status"]
+        try scrollTo(status)
+        try raiseAboveTabBar(status)
+        try audit("backups with reminders on")
+    }
+
+    @MainActor
     func testStrongImportScreensPassTheAccessibilityAudit() throws {
         try auditStrongImport(largestText: false)
     }
@@ -388,11 +417,14 @@ final class AccessibilityUITests: XCTestCase {
     }
 
     @MainActor
-    private func launch(fixture: String, largestText: Bool, importFile: String? = nil) {
+    private func launch(
+        fixture: String, largestText: Bool, importFile: String? = nil, notifications: String? = nil
+    ) {
         app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
         app.launchEnvironment["ROOK_FIXTURE"] = fixture
         if let importFile { app.launchEnvironment["ROOK_TEST_IMPORT_FILE"] = importFile }
+        if let notifications { app.launchEnvironment["ROOK_TEST_NOTIFICATIONS"] = notifications }
         app.launchEnvironment["ROOK_TEST_ANIMATIONS"] = "off"
         if largestText {
             app.launchArguments += [

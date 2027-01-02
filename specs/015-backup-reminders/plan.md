@@ -95,7 +95,8 @@ apple/Rook/AppModel.swift                  # rebuild after events (research R4);
 apple/Rook/RookApp.swift                   # notification delegate; tab selection and backup path
 apple/RookRecoveryTests/BackupReminderTests.swift  # new: scheduler with a fake center and clock
 apple/RookKit/Tests/RookKitTests/EngineTests.swift # the new bindings
-apple/RookUITests/RookUITests.swift        # new Settings UI test
+apple/RookUITests/RookUITests.swift        # new Settings and nudge UI tests
+apple/Rook/TestFixtures.swift              # a Debug fixture with two finished workouts, if none fits
 apple/RookAccessibilityUITests/            # Settings audit pair
 scripts/ci-policy.py                       # REQUIRED_NATIVE_TESTS entry
 PRODUCT.md, SECURITY.md, CHANGELOG.md
@@ -148,40 +149,59 @@ None: no constitution violations.
 
 | Criterion | Command or procedure | Result | Evidence |
 | --- | --- | --- | --- |
-| FR-001 | UI test: "None yet"; app-hosted test: date and count after a recorded save; Rust counting tests | Pending | |
-| FR-002 | App-hosted tests: save recorded only on success; cancel and failure record nothing; unencrypted copy never records; quickstart 3.2 | Pending | |
-| FR-003 | App-hosted test: a new record and a restored library start off; nothing scheduled (SC-001) | Pending | |
-| FR-004 | UI test turns reminders on and picks a cadence; accessibility audits of Settings | Pending | |
-| FR-005 | Rust due tests; app-hosted test: scheduled only with workouts waiting | Pending | |
-| FR-006 | App-hosted test: every scheduled request has the fixed title and body (SC-004) | Pending | |
-| FR-007 | Quickstart 3.3 (tap opens Create encrypted backup); review of the delegate | Pending | |
-| FR-008 | App-hosted tests: a save clears and restarts; turning off removes all | Pending | |
-| FR-009 | App-hosted test: a workout start removes, its end reschedules at the next 10:00 (SC-007) | Pending | |
-| FR-010 | UI test with `ROOK_TEST_NOTIFICATIONS=denied` shows the status row and keeps the choice; quickstart 3.4 | Pending | |
-| FR-011 | App-hosted test: three occurrences one cadence apart, at most one a day | Pending | |
-| FR-012 | Review: no network code; quickstart airplane mode | Pending | |
-| FR-013 | App-hosted tests: record survives a restore with the new library's ID; another library's record reads as none; Settings says Restored (D3) | Pending | |
-| FR-014 | Review: no `print`/`Logger` of the record or counts | Pending | |
-| FR-015 | UI test: nudge after the third finished workout on an empty library; each choice's effect; app-hosted test of the conditions (no backup, reminders off, three finished) | Pending | |
-| FR-016 | App-hosted and UI tests: shown once, whatever is chosen; not after a backup, a restore, or with reminders on | Pending | |
-| SC-001 | App-hosted test: default record schedules nothing | Pending | |
-| SC-002 | Quickstart 3.1 | Pending | |
-| SC-003 | App-hosted tests with a fixed clock, each cadence, with and without waiting workouts | Pending | |
-| SC-004 | App-hosted test (FR-006) | Pending | |
-| SC-005 | App-hosted test: after a recorded save, count 0 and nothing pending | Pending | |
-| SC-006 | App-hosted test: a cancelled or failed save leaves the record unchanged | Pending | |
-| SC-007 | App-hosted test (FR-009) | Pending | |
-| SC-008 | UI test and app-hosted tests (FR-015, FR-016) | Pending | |
+| FR-001 | UI test: "None yet"; app-hosted test: date and count after a recorded save; Rust counting tests | Passed | `testBackupRemindersShowTheLastBackupAndTheirSetting` (None yet); `testABackupBelongsToItsLibraryAndARestoreIsRecordedAsOne`; Rust `workouts_since_count_finished_workouts_by_when_they_arrived`. The date and count after a real save: quickstart 3.2, pending |
+| FR-002 | App-hosted tests: save recorded only on success; cancel and failure record nothing; unencrypted copy never records; quickstart 3.2 | Passed (review); by hand pending | Only call of `recordBackup(.saved)` is the file exporter's `.success` case (`BackupsSettings.swift`); `.failure` reports the error; a cancel never calls the completion; the unencrypted copy has no call. No automated test drives the system file exporter. Quickstart 3.2 pending |
+| FR-003 | App-hosted test: a new record and a restored library start off; nothing scheduled (SC-001) | Passed | `testNothingIsScheduledUntilTheLifterTurnsRemindersOn`; UI test: toggle off by default. A restore never turns reminders on: `record(_:library:at:)` changes only the backup fields, so a restore onto a new phone starts off, and a choice already made on this phone stays (the device record, D2 = A) |
+| FR-004 | UI test turns reminders on and picks a cadence; accessibility audits of Settings | Passed | UI test turns reminders on (Monthly preselected) and picks Weekly; both backup-settings audits pass |
+| FR-005 | Rust due tests; app-hosted test: scheduled only with workouts waiting | Passed | Rust `a_reminder_is_due_a_cadence_after_the_anchor_only_with_workouts_waiting`; `testNoReminderWithNothingWaitingSoABackupClearsThem`; `testThreeRemindersAtTenOClockOneCadenceApartWhileWorkoutsWait` |
+| FR-006 | App-hosted test: every scheduled request has the fixed title and body (SC-004) | Passed | `testTheReminderTextIsFixedAndHoldsNoTrainingData` |
+| FR-007 | Quickstart 3.3 (tap opens Create encrypted backup); review of the delegate | Review passed; by hand pending | `NotificationRouter.didReceive` sets the pending flag and `openBackup()` selects Settings and pushes `.backup`; the nudge's Back up now uses the same path. Quickstart 3.3 pending |
+| FR-008 | App-hosted tests: a save clears and restarts; turning off removes all | Passed | `testNoReminderWithNothingWaitingSoABackupClearsThem` (a save leaves nothing waiting, so nothing is scheduled); `testTurningRemindersOnAsksOnceStartsTheCadenceAndTurningThemOffRemovesThem` |
+| FR-009 | App-hosted test: a workout start removes, its end reschedules at the next 10:00 (SC-007) | Passed | `testAWorkoutInProgressHoldsRemindersUntilTheNextTenOClockAfterIt` |
+| FR-010 | UI test with `ROOK_TEST_NOTIFICATIONS=denied` shows the status row and keeps the choice; quickstart 3.4 | Passed | UI test with `ROOK_TEST_NOTIFICATIONS=denied` (status row, choice stays on); `testTurningRemindersOnAsksOnceStartsTheCadenceAndTurningThemOffRemovesThem` (asks once when undecided, not when denied). Quickstart 3.4 pending |
+| FR-011 | App-hosted test: three occurrences one cadence apart, at most one a day | Passed | `testThreeRemindersAtTenOClockOneCadenceApartWhileWorkoutsWait`; `testAReminderOverdueComesAtTheNextTenOClockAndNeverTwiceADay` |
+| FR-012 | Review: no network code; quickstart 3.8 (airplane mode) | Review passed; by hand pending | No `URLSession`, `Network`, `http` or socket use in `reminders.rs`, `BackupReminders.swift`, `BackupsSettings.swift` or the added lines of `AppModel.swift`, `RookApp.swift`, `Storage.swift` and `rook-ffi`; triggers are local `UNCalendarNotificationTrigger`s. Quickstart 3.8 pending |
+| FR-013 | App-hosted tests: record survives a restore with the new library's ID; another library's record reads as none; Settings says Restored (D3) | Passed | `testABackupBelongsToItsLibraryAndARestoreIsRecordedAsOne` (restored with the new library's ID; another library reads as none); `LastBackupRow` shows "Restored *date*" |
+| FR-014 | Review: no `print`/`Logger` of the record or counts | Review passed | No `print`, `Logger`, `os_log`, `NSLog`, `println` or `tracing` in the new files or the added lines |
+| FR-015 | UI test: nudge after the third finished workout on an empty library; each choice's effect; app-hosted test of the conditions (no backup, reminders off, three finished) | Passed | `testBackupNudgeAppearsOnceAfterTheThirdWorkout` (Remind me monthly turns reminders on at Monthly); `testTheNudgeIsDueOnceAfterThreeFinishedWorkoutsWithNoBackupAndRemindersOff`. Back up now: quickstart, pending |
+| FR-016 | App-hosted and UI tests: shown once, whatever is chosen; not after a backup, a restore, or with reminders on | Passed | `testTheNudgeIsDueOnceAfterThreeFinishedWorkoutsWithNoBackupAndRemindersOff` (not after a save, a restore, with reminders on, or once shown); UI test: no nudge after another workout |
+| SC-001 | App-hosted test: default record schedules nothing | Passed | `testNothingIsScheduledUntilTheLifterTurnsRemindersOn` |
+| SC-002 | Quickstart 3.1 | Pending | Quickstart 3.1 by hand. The UI test reaches the toggle and cadence in three taps after opening Settings |
+| SC-003 | App-hosted tests with a fixed clock, each cadence, with and without waiting workouts | Passed | Fixed-clock tests: `testThreeRemindersAtTenOClockOneCadenceApartWhileWorkoutsWait` (each cadence), `testNoReminderWithNothingWaitingSoABackupClearsThem` |
+| SC-004 | App-hosted test (FR-006) | Passed | `testTheReminderTextIsFixedAndHoldsNoTrainingData` |
+| SC-005 | App-hosted test: after a recorded save, count 0 and nothing pending | Passed; by hand pending | `testNoReminderWithNothingWaitingSoABackupClearsThem`; Settings after a real save: quickstart 3.2 |
+| SC-006 | App-hosted test: a cancelled or failed save leaves the record unchanged | Review passed | As FR-002 |
+| SC-007 | App-hosted test (FR-009) | Passed | `testAWorkoutInProgressHoldsRemindersUntilTheNextTenOClockAfterIt` |
+| SC-008 | UI test and app-hosted tests (FR-015, FR-016) | Passed | As FR-015 and FR-016 |
+| Checks | `bash scripts/check-rust.sh`; `bash scripts/check-repository.sh`; `SIMULATOR_UDID=5CC1ECE4-93D4-4E75-8DAE-BD7DB9A81EC9 bash scripts/check-apple.sh` | Passed | Native suite: 95 tests without skips, all required identities; app-hosted `BackupReminderTests` 11 tests; RookKit 13 tests |
+| Accessibility | `SIMULATOR_UDID=5CC1ECE4-93D4-4E75-8DAE-BD7DB9A81EC9 bash scripts/check-accessibility.sh` | Backup audits passed; suite failed on #172 | Both backup-settings audits pass (and again after the final fixes, run alone). `testUnencryptedExportScreensAtAccessibilityTextSize` fails with "Text clipped" on Export: #172's fix was never merged (PR #183 carried a different branch). Not caused by this spec |
+| Type-check | `xcodebuild build … OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -warn-long-expression-type-checking=150'` | Passed | No warnings |
+| Test order | — | Noted | The Rust tests were written with the rules; the app-hosted, UI and audit tests were written alongside or after the Swift code, not seen failing first |
 
 ## Revisions
 
+- 2027-01-01, implementation notes: the Backups section's `navigationDestination` is on the
+  Settings Form, because on the Section it collapsed the section into one row (seen in the
+  captures; it had also caused a Dynamic Type audit finding on Restore). The Last backup value
+  and its "*n* workouts since" use `RookColor.secondary`: the system default measured 3.4:1.
+  The nudge's UI test uses the existing `exercise-history` fixture, so no fixture was added.
+  Moving Create and Restore out of Your data removed that section's old recovery footer; the
+  Backups footer carries the key's recovery note. No scope change.
+- 2027-01-01, after `/speckit-analyze` (approved by the maintainer): the nudge appears once the
+  workout has closed and any save-as-routine offer and its confirmation are gone (spec FR-015,
+  US4; research R10; T019); the backup record's description includes restores; quickstart
+  gains an airplane-mode step; TV01 names the FR-012 and FR-014 reviews; the file list names
+  `TestFixtures.swift`. Scope unchanged.
 - 2027-01-01, while approving the plan: the maintainer found weekly reminders excessive and
   chose Monthly as the starting cadence and a one-time nudge after the first workouts (spec
   revision, User Story 4; research R10; data model `nudge_shown`; contract "The one-time
-  nudge"; mockup shown). The nudge's details await the maintainer's approval.
+  nudge"; mockup shown). The nudge's details were approved when the maintainer proceeded to
+  `/speckit-tasks`.
 
 ## Approval
 
 | Date | Gate | Decision |
 | --- | --- | --- |
 | 2027-01-01 | Plan | Maintainer accepted the plan with P1 = B and P2 = A, and asked for fewer reminders than weekly repeats (clarification pending). Implementation not yet authorized. |
+| 2027-01-01 | Plan revision | The maintainer proceeded to `/speckit-tasks` with the Monthly and nudge revision, taken as approval. Implementation not yet authorized. |
+| 2027-01-01 | Implementation | Maintainer authorized implementation by running `/speckit-implement`. |

@@ -1406,6 +1406,93 @@ final class RookUITests: XCTestCase {
         XCTAssertTrue(text("Synthetic Push", in: app).appears(within: 10), "Imported workouts are in History")
     }
 
+    /// Settings' Backups section: no backup yet, reminders off until turned on, Monthly first,
+    /// and a denied permission keeps the choice with a note (spec 015, US1, US2, FR-010).
+    /// `ROOK_TEST_NOTIFICATIONS` stands in for the system center, so no permission prompt appears.
+    @MainActor
+    func testBackupRemindersShowTheLastBackupAndTheirSetting() throws {
+        for permission in ["granted", "denied"] {
+            let app = XCUIApplication()
+            app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
+            app.launchEnvironment["ROOK_TEST_ANIMATIONS"] = "off"
+            app.launchEnvironment["ROOK_TEST_NOTIFICATIONS"] = permission
+            // The denied run is dark, so the captures cover both appearances in two launches.
+            let appearance = permission == "granted" ? "light" : "dark"
+            app.launchEnvironment["ROOK_TEST_APPEARANCE"] = appearance
+            app.launch()
+            XCTAssertTrue(app.tabBars.buttons["Settings"].appears(within: 20))
+            app.tabBars.buttons["Settings"].tap()
+            let last = app.descendants(matching: .any)["backup-last"]
+            reveal(last, in: app)
+            XCTAssertTrue(last.appears(within: 10), "Settings shows the last backup")
+            XCTAssertTrue(last.label.contains("None yet"), last.label)
+            let toggle = app.switches["backup-reminders"]
+            reveal(toggle, in: app)
+            XCTAssertEqual(toggle.value as? String, "0", "reminders are off by default")
+            XCTAssertFalse(app.descendants(matching: .any)["backup-cadence"].exists)
+            capture(app, name: "backups-off-\(appearance)")
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+            let cadence = app.buttons["backup-cadence"]
+            XCTAssertTrue(cadence.appears(within: 10), "the interval appears once reminders are on")
+            XCTAssertTrue(text("Monthly", in: app).exists, "reminders start at Monthly")
+            let status = app.descendants(matching: .any)["backup-reminders-status"]
+            if permission == "granted" {
+                XCTAssertFalse(status.exists)
+                reveal(cadence, in: app)
+                cadence.tap()
+                tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", "Weekly")), "Weekly is offered")
+                XCTAssertTrue(
+                    app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "backup-cadence", "Weekly"))
+                        .firstMatch.appears(within: 10),
+                    "the interval changes"
+                )
+                capture(app, name: "backups-on-light")
+            } else {
+                XCTAssertTrue(status.appears(within: 10), "a denied permission is explained")
+                XCTAssertEqual(toggle.value as? String, "1", "the choice stays on")
+                capture(app, name: "backups-on-denied-dark")
+            }
+            app.terminate()
+        }
+    }
+
+    /// The one-time nudge after a finished workout brings the library to three or more, with no
+    /// backup and reminders off; "Remind me monthly" turns reminders on, and it never returns
+    /// (spec 015, US4, FR-015, FR-016).
+    @MainActor
+    func testBackupNudgeAppearsOnceAfterTheThirdWorkout() throws {
+        let app = launch(
+            fixture: "exercise-history", animations: false,
+            environment: ["ROOK_TEST_NOTIFICATIONS": "granted", "ROOK_TEST_APPEARANCE": "dark"]
+        )
+        let nudge = app.alerts["Keep your training safe"]
+        for round in 0..<2 {
+            let start = app.buttons.matching(identifier: "start-workout").firstMatch
+            XCTAssertTrue(start.appears(within: 20))
+            reveal(start, in: app)
+            start.tap()
+            let complete = app.buttons["complete-0-0"]
+            XCTAssertTrue(complete.appears(within: 10))
+            complete.tap()
+            app.buttons["finish-workout"].tap()
+            if round == 0 {
+                XCTAssertTrue(nudge.appears(within: 20), "the nudge appears after the workout closes")
+                capture(app, name: "backup-nudge-dark")
+                nudge.buttons.matching(identifier: "backup-nudge-monthly").firstMatch.tap()
+                XCTAssertTrue(nudge.disappears(within: 10))
+                app.tabBars.buttons["Settings"].tap()
+                let toggle = app.switches["backup-reminders"]
+                reveal(toggle, in: app)
+                XCTAssertEqual(toggle.value as? String, "1", "Remind me monthly turns reminders on")
+                XCTAssertTrue(text("Monthly", in: app).exists)
+                app.tabBars.buttons["Routines"].tap()
+            } else {
+                XCTAssertTrue(app.tabBars.buttons["Routines"].appears(within: 10))
+                XCTAssertFalse(nudge.appears(within: 3), "the nudge never returns")
+            }
+        }
+    }
+
     /// An import is listed and removed after confirming, leaving History as before (spec 012, US4).
     @MainActor
     func testStrongImportCanBeRemoved() throws {
@@ -1482,11 +1569,14 @@ final class RookUITests: XCTestCase {
     /// Launches an isolated store seeded with a named synthetic fixture (see TestFixtures.swift).
     @MainActor
     /// `animations: false` skips UIKit animations to keep long flows fast (#122).
-    private func launch(fixture: String, animations: Bool = true) -> XCUIApplication {
+    private func launch(
+        fixture: String, animations: Bool = true, environment: [String: String] = [:]
+    ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
         app.launchEnvironment["ROOK_FIXTURE"] = fixture
         if !animations { app.launchEnvironment["ROOK_TEST_ANIMATIONS"] = "off" }
+        app.launchEnvironment.merge(environment) { _, new in new }
         app.launch()
         return app
     }

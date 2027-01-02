@@ -155,6 +155,13 @@
   record a Hevy import; the library moves to its third storage step. Older
   builds of rook can't open the library or restore these backups. Older
   backups still restore.
+- Settings › Backups shows when you last backed up or restored on this phone
+  and how many workouts have been added since, and offers optional backup
+  reminders (monthly by default, or weekly or every two weeks) that come only
+  when there's something new to back up. After your third finished workout
+  without a backup, rook suggests backing up once. Create and Restore moved
+  from Your data to Backups
+  ([spec 015](specs/015-backup-reminders/spec.md), #35).
 
 ### Changed
 

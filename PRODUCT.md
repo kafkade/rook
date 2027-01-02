@@ -45,6 +45,13 @@ must remain independent of later routine edits.
 - Start with no workout history; offer an explicitly optional example routine.
 - Require an unlocked device for database key access.
 - Back up without an account using a user-chosen passphrase.
+- Know when you last backed up: Settings › Backups shows the last backup or
+  restore on this phone and how many workouts have been added since. Backup
+  reminders are optional and off by default; turned on, they start monthly
+  (weekly and every two weeks are offered) and come only when workouts have
+  been added since the last backup, never during a workout. Once, after the
+  third finished workout with no backup and reminders off, rook suggests
+  backing up or turning on monthly reminders.
 - Require explicit confirmation before replacing data on restore.
 - Take data out without rook: an unencrypted copy as the documented JSON
   archive (everything) or a Strong-compatible CSV (completed sets, in kg or lb),

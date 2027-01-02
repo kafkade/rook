@@ -48,6 +48,8 @@ REQUIRED_NATIVE_TESTS = {
     "RookUITests/testStrongImportPreviewsThenAddsWorkouts()",
     "RookUITests/testStrongImportCanBeRemoved()",
     "RookUITests/testHevyImportPreviewsThenAddsWorkouts()",
+    "RookUITests/testBackupRemindersShowTheLastBackupAndTheirSetting()",
+    "RookUITests/testBackupNudgeAppearsOnceAfterTheThirdWorkout()",
     "RookUITests/testPlateCalculatorLoadsTheBarFromTheSetRow()",
     "RookUITests/testCapturePlateCalculatorLightDarkAndLargeText()",
     "RookUITests/testInterruptedRestoreAfterMetadataWriteRequiresRetry()",
