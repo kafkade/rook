@@ -10,8 +10,8 @@ This document describes current behaviour.
 kafkade-core's shared vault format. Storage and keys use it now
 ([spec 008](specs/008-kafkade-core-store/spec.md)), and so do the Keychain,
 folder protection and app-switcher cover
-([spec 009](specs/009-kafkade-core-v021/spec.md)), on release `v0.4.0`
-([spec 013](specs/013-kafkade-core-v040/spec.md)). Planned, not built: backups
+([spec 009](specs/009-kafkade-core-v021/spec.md)), on release `v0.4.1`
+([specs 013](specs/013-kafkade-core-v040/spec.md) and [016](specs/016-kafkade-core-v041/spec.md)). Planned, not built: backups
 will use the shared backup file with a fixed scrypt work factor, and backups in
 the format below won't restore after that change. An optional Face ID, Touch
 ID, or passcode lock is also planned.
@@ -19,7 +19,7 @@ ID, or passcode lock is also planned.
 ## Local storage
 
 rook creates and opens its library only through kafkade-core's shared
-`kafkade-store` (release `v0.4.0`), with bundled SQLCipher on Apple's
+`kafkade-store` (release `v0.4.1`), with bundled SQLCipher on Apple's
 CommonCrypto; no OpenSSL ships in the app. Creating and opening are separate,
 and opening never creates. Both refuse, before touching any file, unless the
 database code is SQLCipher 4.21.0 or later using CommonCrypto and keeps SQLite's
@@ -66,10 +66,15 @@ migrates it, then shared for as long as it is open, so two processes never
 decide about one library at once. The lease is a system lock on an empty file
 beside the library (`rook.sqlite.lease`), released when the library closes or
 the process ends; it holds no key or content and is never backed up. A library
-held past three seconds is reported busy, and nothing is changed. rook removes
-that file only with a library it no longer uses (one a restore replaced or a
-discarded candidate), last, while holding the lease and only when nothing else
-is left in its folder; never for the selected or open library. A library
+held past three seconds is reported busy, and nothing is changed. A library
+rook no longer uses (one a restore replaced or a discarded candidate) is removed
+only by kafkade-store, under its lease held exclusively: the database first, then
+its journal files, the key check and the leftovers, and the lease's file last,
+then the folder if nothing else is in it. Any other file stays, with its folder,
+and rook says so once; a removal that stops leaves nothing that opens, and the
+next launch finishes it. Its key is removed only after its files are. rook never
+removes the selected or open library, and deletes none of these files itself
+([spec 016](specs/016-kafkade-core-v041/spec.md)). A library
 left at the root of `Rook/` by an earlier test build is never opened, moved or
 replaced: rook asks for a backup restore instead.
 

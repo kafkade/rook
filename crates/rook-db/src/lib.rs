@@ -29,7 +29,7 @@ use zeroize::Zeroizing;
 
 pub use kafkade_crypt::DatabaseKey;
 pub use library::{
-    LibraryFolderContents, LibraryLease, LibraryRefusal, OpenNotice, device_key,
+    LibraryFolderContents, LibraryLease, LibraryRefusal, LibraryRemoval, OpenNotice, device_key,
     library_folder_contents, new_device_key, new_library_id,
 };
 
@@ -84,6 +84,10 @@ pub enum DataError {
     /// An import with no new workout; nothing changed (spec 012).
     #[error("{0}")]
     NothingToImport(String),
+    /// Removing an obsolete library stopped or couldn't start; what's left never opens, and removing
+    /// again finishes (spec 016). The message names the kind of name, never a path.
+    #[error("{0}")]
+    Removal(String),
 }
 
 impl From<ImportError> for DataError {
@@ -117,7 +121,9 @@ impl From<LibraryRefusal> for DataError {
 /// connection closes (spec 013, research R2).
 pub struct Database {
     connection: Connection,
-    lease: Lease,
+    // Boxed so `close`'s error, which hands the database back, stays small: kafkade-store's lease
+    // grew in 0.4.1 (spec 016).
+    lease: Box<Lease>,
 }
 
 impl Database {
@@ -127,7 +133,7 @@ impl Database {
     pub fn create(path: &Path, key: &DatabaseKey) -> Result<Self, DataError> {
         let exclusive = library::exclusive_lease(path)?;
         let connection = Self::create_held(path, key)?;
-        Self::share(connection, exclusive, path)
+        Self::share(connection, Box::new(exclusive), path)
     }
 
     /// Opens an existing library through kafkade-store's safe opening. Opening never creates: every
@@ -138,7 +144,7 @@ impl Database {
     pub fn open(path: &Path, key: &DatabaseKey) -> Result<(Self, OpenNotice), DataError> {
         let exclusive = library::exclusive_lease(path)?;
         let (connection, notice) = Self::open_held(path, key)?;
-        Ok((Self::share(connection, exclusive, path)?, notice))
+        Ok((Self::share(connection, Box::new(exclusive), path)?, notice))
     }
 
     /// Finishes a first launch that stopped before its library was selected (spec 010, D1): creates
@@ -154,15 +160,19 @@ impl Database {
         } else {
             (Self::create_held(path, key)?, OpenNotice::default())
         };
-        Ok((Self::share(connection, exclusive, path)?, notice))
+        Ok((Self::share(connection, Box::new(exclusive), path)?, notice))
     }
 
     /// Trades the exclusive lease the decision was made under for the shared lease an open library
     /// holds. The lease has no downgrade, so another process could take it in between; rook is one
     /// process (research R2).
-    fn share(connection: Connection, exclusive: Lease, path: &Path) -> Result<Self, DataError> {
+    fn share(
+        connection: Connection,
+        exclusive: Box<Lease>,
+        path: &Path,
+    ) -> Result<Self, DataError> {
         drop(exclusive);
-        let lease = library::shared_lease(path)?;
+        let lease = Box::new(library::shared_lease(path)?);
         Ok(Self { connection, lease })
     }
 
@@ -1273,7 +1283,7 @@ impl Database {
         let connection = Self::create_held(path, key)?;
         let mut database = Self {
             connection,
-            lease: exclusive,
+            lease: Box::new(exclusive),
         };
         database.replace_archive(&archive, receipt)?;
         let Self { connection, lease } = database;

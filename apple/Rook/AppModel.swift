@@ -1096,8 +1096,8 @@ final class RookModel: ObservableObject {
         ])
         let backup = try source.exportBackup(passphrase: "synthetic native recovery passphrase")
         try source.close()
-        try FileManager.default.removeItem(at: sourceURL)
-        try FileManager.default.removeItem(at: RecoveryFiles.keyCheck(of: sourceURL))
+        // Through kafkade-store, like every library rook removes (spec 016); the folder holds more, so it stays.
+        _ = try LibraryLease.exclusive(databasePath: sourceURL.path).removeLibrary()
         sessionEpoch = try await repository.beginRestore(expectedEpoch: sessionEpoch)
         _ = try await repository.restore(data: backup, passphrase: "synthetic native recovery passphrase", confirmed: true, expectedEpoch: sessionEpoch)
     }

@@ -190,6 +190,12 @@
   behind an interrupted save is checked again after the save is undone, in the
   same open. A full device now has its own message. One privacy cover now
   covers the whole app, every sheet and alert included.
+- rook now uses kafkade-core 0.4.1. After a restore, the library it replaced is
+  removed by kafkade-core, the database first and the lease's file last; an
+  interrupted removal never leaves anything that opens and finishes at the next
+  launch. A file rook doesn't recognise beside an old library is kept, with its
+  folder, and rook says so once
+  ([spec 016](specs/016-kafkade-core-v041/spec.md)).
 - rook is now licensed under AGPL-3.0-only (2026-12-26), following
   [kafkade's licensing decision](https://github.com/kafkade/kafkade-core/blob/main/docs/licensing.md)
   of 2026-12-25: anyone who distributes a changed version must offer its source.

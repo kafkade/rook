@@ -581,6 +581,21 @@ final class EngineTests: XCTestCase {
     }
 
     /// Spec 015: counting workouts waiting for a backup, and when a reminder is due.
+    /// Spec 016: removing an obsolete library through kafkade-store, from Swift.
+    func testLibraryRemovalCrossesTheBindings() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rook-removal-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("rook.sqlite").path
+        try RookEngine.create(path: path, key: newDeviceKey()).close()
+        let lease = try LibraryLease.exclusive(databasePath: path)
+        let removed = try lease.removeLibrary()
+        XCTAssertEqual(removed, LibraryRemoval(library: true, folderRemoved: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "the folder goes when empty")
+        XCTAssertThrowsError(try lease.removeLibrary(), "the lease is used up")
+    }
+
     func testBackupReminderRulesCrossTheBindings() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
