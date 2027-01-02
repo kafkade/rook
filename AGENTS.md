@@ -301,7 +301,9 @@ reviews, edits, and runs it.
 A pull request runs the key UI journeys and the UI tests it edits; every UI test
 runs nightly on `main`, with the label `full-ui`, or by hand, and must have
 passed on a release commit. See "Which UI tests run" in `docs/ci.md`. A new UI
-test also needs its identity in `REQUIRED_NATIVE_TESTS` (`scripts/ci-policy.py`).
+or app-hosted test (in `RookUITests` or `RookRecoveryTests`) also needs its
+identity in `REQUIRED_NATIVE_TESTS` (`scripts/ci-policy.py`); accessibility
+audits don't.
 
 GitHub settings belong in the existing `github-infra` project, using OpenTofu
 root modules under `repos/<name>/`, independent state, and `modules/oss-repo`.
