@@ -114,8 +114,17 @@ struct ExportDataView: View {
             }.listRowBackground(RookColor.surface)
             if format == .strongCSV { unitSection }
             Section {
-                Button("Export", systemImage: "square.and.arrow.up") { confirming = true }
-                    .accessibilityIdentifier("export-start")
+                // An icon and text rather than a Label: at the largest text sizes the audit reports
+                // a Label's single-line title in a list row as clipped although it draws whole
+                // (#172); this layout passes at every size and looks the same.
+                Button { confirming = true } label: {
+                    HStack {
+                        Image(systemName: "square.and.arrow.up")
+                            .accessibilityHidden(true)
+                        Text("Export")
+                    }
+                }
+                .accessibilityIdentifier("export-start")
                 if working {
                     ProgressView("Preparing file…")
                 }
