@@ -152,7 +152,7 @@ None: no constitution violations.
 | FR-014 | Rust test: `NothingToExport`; UI test or manual check of the message | Pass; message manual | `export::tests::nothing_to_export_without_a_completed_set`, `export_tests::csv_export_with_nothing_finished`, `EngineTests.testUnencryptedExportsCrossTheBindings`; the alert wording is in `AppModel.exportUnencrypted` |
 | FR-015 | Manual with the long-history fixture: progress within 0.5 s, controls keep responding; app-hosted test of the failed-write path | Pass; timing deferred to kafkade/kafkade-core#64 | `ExportFilesTests.testAFailedWriteLeavesNoFolder`; progress row in `ExportData.swift`; quickstart 3.6 not yet run |
 | FR-016 | Manual: export in airplane mode | Deferred to kafkade/kafkade-core#64 | No network code is involved; quickstart (airplane mode) not yet run |
-| FR-017 | Accessibility audit of the export screen (existing audit target); VoiceOver and largest text by hand | Partial | Audit pair added: the default size passes; at the largest size one "Text clipped" finding on the Export label that the screenshot doesn't show; tracked in #172 |
+| FR-017 | Accessibility audit of the export screen (existing audit target); VoiceOver and largest text by hand | Pass (automated); VoiceOver by hand deferred to kafkade/kafkade-core#64 | `testUnencryptedExportScreensPassTheAccessibilityAudit` and `…AtAccessibilityTextSize` pass since #172 was fixed (2027-01-01): the Export button's label is an icon and text instead of a `Label` |
 | FR-018 | Review: formatting only in `rook-core::export`; Swift passes unit and zone spans | Pass | Review: formatting in `rook-core::export`; Swift passes the unit and `ZoneSpan`s and moves bytes |
 | SC-001 | Manual timing from Settings to a saved file | Deferred to kafkade/kafkade-core#64 | Quickstart 3.5 not yet run |
 | SC-002 | UI test (FR-002) | Pass | `testUnencryptedExportWarnsBeforeAnyFileAndShares` (10.7 s) |
@@ -172,6 +172,10 @@ None: no constitution violations.
     as clipped on the JSON screen, though its screenshot shows it whole. A plain-text
     label instead trips "Dynamic Type partially unsupported" at the default size. The
     maintainer chose to leave the audit failing and track it in #172.
+  - **#172 fixed (2027-01-01)**: the finding followed the Label wherever it sat on screen
+    (mid-screen too) and whatever its word ("Share" too), so it wasn't the tab bar's fade.
+    An `HStack` of the icon, hidden from VoiceOver, and the text passes at every size and
+    looks the same; the whole accessibility suite passes.
   - **Tests**: the rook-db export tests live in `lib.rs`'s `export_tests` module and were
     written with the code; the CSV tests in `rook-core` were written first and failed (7
     of 9) against a stub. App-hosted `ExportFilesTests` are also listed in
