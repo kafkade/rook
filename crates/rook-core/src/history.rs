@@ -337,6 +337,7 @@ mod tests {
         let id = edited.id.clone();
         Fixture {
             archive: Archive {
+                imports: Vec::new(),
                 version: ARCHIVE_VERSION,
                 settings: Settings {
                     unit: WeightUnit::Kg,

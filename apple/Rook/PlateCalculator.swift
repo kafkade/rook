@@ -274,7 +274,6 @@ struct PlateCalculatorSheet: View {
             }
         }
         .presentationDetents([.large])
-        .rookPrivacyCover()
         .rookIssueLayer()
     }
 

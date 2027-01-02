@@ -6,10 +6,10 @@ options:
 packages:
   RookKit:
     path: RookKit
-  # kafkade-core's shared Swift code, the same release as the Rust crates (specs/009-kafkade-core-v021).
+  # kafkade-core's shared Swift code, the same release as the Rust crates (specs/009-kafkade-core-v021, 013-kafkade-core-v040).
   KafkadeKit:
     url: https://github.com/kafkade/kafkade-core
-    exactVersion: 0.3.0
+    exactVersion: 0.4.0
 settings:
   base:
     # Permanent identifier (ADR 0012). scripts/build-apple.sh sets ROOK_BUNDLE_ID;

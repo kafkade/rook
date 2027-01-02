@@ -170,7 +170,6 @@ private struct BarEditor: View {
                 ToolbarItemGroup(placement: .keyboard) { KeyboardDone() }
             }
         }
-        .rookPrivacyCover()
         .rookIssueLayer()
     }
 
@@ -234,7 +233,6 @@ private struct AddPlateWeightSheet: View {
             }
         }
         .presentationDetents([.medium])
-        .rookPrivacyCover()
         .rookIssueLayer()
     }
 

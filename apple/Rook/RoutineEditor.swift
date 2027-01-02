@@ -120,7 +120,6 @@ struct RoutineEditor: View {
                 exercises[index].stashedTargets = [:]
                 prepareTargets(at: index, for: selected)
             }
-            .rookPrivacyCover()
         }
         .onAppear {
             // Targets written for another measure show that measure's defaults.

@@ -1,0 +1,27 @@
+title,start_time,end_time,description,exercise_title,superset_id,exercise_notes,set_index,set_type,weight_kg,reps,distance_km,duration_seconds,rpe
+Synthetic Push,"3 Mar 2025, 07:30","3 Mar 2025, 08:35","Felt good, ""strong"" day
+slept 8h",Bench Press (Barbell),,"Pause, ""tempo"" reps",0,warmup,40,10,,,
+Synthetic Push,"3 Mar 2025, 07:30","3 Mar 2025, 08:35","Felt good, ""strong"" day
+slept 8h",Bench Press (Barbell),,"Pause, ""tempo"" reps",1,normal,80,5,,,8
+Synthetic Push,"3 Mar 2025, 07:30","3 Mar 2025, 08:35","Felt good, ""strong"" day
+slept 8h",Bench Press (Barbell),,"Pause, ""tempo"" reps",2,normal,80,5,,,8.5
+Synthetic Push,"3 Mar 2025, 07:30","3 Mar 2025, 08:35","Felt good, ""strong"" day
+slept 8h",Bench Press (Barbell),,"Pause, ""tempo"" reps",3,dropset,60,10,,,
+Synthetic Push,"3 Mar 2025, 07:30","3 Mar 2025, 08:35","Felt good, ""strong"" day
+slept 8h",Plank,,,0,normal,,,,60,
+Synthetic Pull,"5 Mar 2025, 18:00","5 Mar 2025, 18:50",,Lat Pulldown (Cable),0,,0,normal,50,12,,,
+Synthetic Pull,"5 Mar 2025, 18:00","5 Mar 2025, 18:50",,Synthetic Curl (Dumbbell),0,,0,normal,12,12,,,
+Synthetic Pull,"5 Mar 2025, 18:00","5 Mar 2025, 18:50",,Lat Pulldown (Cable),0,,1,normal,55,10,,,
+Synthetic Pull,"5 Mar 2025, 18:00","5 Mar 2025, 18:50",,Synthetic Curl (Dumbbell),0,,1,normal,12,10,,,
+Synthetic Pull,"5 Mar 2025, 18:00","5 Mar 2025, 18:50",,Face Pull,1,,0,normal,20,15,,,
+Synthetic Pull,"5 Mar 2025, 18:00","5 Mar 2025, 18:50",,Face Pull,1,,1,normal,20,15,,,
+Synthetic Pull,"5 Mar 2025, 18:00","5 Mar 2025, 18:50",,Hammer Curl (Dumbbell),1,,0,normal,14,10,,,
+Synthetic Pull,"5 Mar 2025, 18:00","5 Mar 2025, 18:50",,Hammer Curl (Dumbbell),1,,1,failure,14,8,,,
+Synthetic Pull,"5 Mar 2025, 18:00","5 Mar 2025, 18:50",,Deadlift (Barbell),,,0,normal,100,5,,,
+Synthetic Pull,"5 Mar 2025, 18:00","5 Mar 2025, 18:50",,Deadlift (Barbell),,,1,failure,100,3,,,
+Synthetic Pull,"5 Mar 2025, 18:00","5 Mar 2025, 18:50",,Deadlift (Barbell),,Back-off,0,normal,60,8,,,
+Synthetic Pull,"5 Mar 2025, 18:00","5 Mar 2025, 18:50",,Mystery Lift,,,0,cooldown,20,12,,,
+Synthetic Run,"7 Mar 2025, 06:15",,,Running,,,0,normal,,,5.5,1800,
+,"8 Mar 2025, 12:00","8 Mar 2025, 12:20",,Push Up,,,0,normal,,20,,,
+Synthetic Arms,"12 Mar 2025, 19:00","12 Mar 2025, 19:40",,Hammer Curl (Dumbbell),,,0,normal,16,10,,,
+Synthetic Core,"14 Mar 2025, 07:00","14 Mar 2025, 07:20",,Plank,,,0,normal,,,,90,

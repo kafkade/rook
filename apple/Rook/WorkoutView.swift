@@ -157,7 +157,7 @@ struct ActiveWorkoutView: View {
         }
         .disabled(model.busy)
         .interactiveDismissDisabled()
-        .sheet(item: $noteTarget) { target in NoteEditor(target: target).rookPrivacyCover() }
+        .sheet(item: $noteTarget) { target in NoteEditor(target: target) }
         // Presented here, not by the row, so a lazily rebuilt row can't dismiss it.
         .sheet(item: $plateTarget) { target in
             PlateCalculatorSheet(
@@ -169,7 +169,6 @@ struct ActiveWorkoutView: View {
             ExercisePicker { exercise in
                 Task { _ = await model.perform(.addWorkoutExercise(exercise.id)) }
             }
-            .rookPrivacyCover()
         }
         .alert(
             "Remove \(removing?.name ?? "")?",

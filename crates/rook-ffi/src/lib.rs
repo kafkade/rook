@@ -31,6 +31,12 @@ pub enum RookError {
     /// An unencrypted CSV export had no completed set to include (spec 011).
     #[error("{message}")]
     NothingToExport { message: String },
+    /// A Strong file that can't be imported at all; nothing changed (spec 012).
+    #[error("{message}")]
+    ImportRefused { message: String },
+    /// An import with no new workout; nothing changed (spec 012).
+    #[error("{message}")]
+    NothingToImport { message: String },
 }
 
 impl From<DataError> for RookError {
@@ -42,6 +48,8 @@ impl From<DataError> for RookError {
             DataError::ExistingStore(_) => Self::ExistingStore { message },
             DataError::Conflict(_) => Self::Conflict { message },
             DataError::NothingToExport(_) => Self::NothingToExport { message },
+            DataError::ImportRefused(_) => Self::ImportRefused { message },
+            DataError::NothingToImport(_) => Self::NothingToImport { message },
             DataError::Library(rook_db::LibraryRefusal::InvalidKey) => Self::Operation { message },
             DataError::Library(refusal) => Self::Library {
                 refusal: refusal.into(),
@@ -64,6 +72,7 @@ pub enum LibraryRefusal {
     NeedsRepair,
     Busy,
     CantWrite,
+    OutOfSpace,
     AlreadyExists,
     EarlierBuild,
     NewerBuild,
@@ -86,6 +95,7 @@ impl From<rook_db::LibraryRefusal> for LibraryRefusal {
             Db::NeedsRepair => Self::NeedsRepair,
             Db::Busy => Self::Busy,
             Db::CantWrite => Self::CantWrite,
+            Db::OutOfSpace => Self::OutOfSpace,
             Db::AlreadyExists => Self::AlreadyExists,
             Db::EarlierBuild => Self::EarlierBuild,
             Db::NewerBuild => Self::NewerBuild,
@@ -111,24 +121,56 @@ pub fn new_library_id() -> Result<Vec<u8>, RookError> {
     Ok(rook_db::new_library_id().map_err(DataError::from)?.to_vec())
 }
 
-/// The names in a library's folder, sorted by kafkade-store's own names (spec 010).
+/// The names in a library's folder, sorted by kafkade-store (specs 010, 013).
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct LibraryFolderContents {
     pub library_files: Vec<String>,
     pub leftovers: Vec<String>,
+    /// Whether kafkade-store's lease file is there. It is never unexpected.
+    pub lease: bool,
     pub unexpected: Vec<String>,
 }
 
 /// Lists the folder of the library at `database_path` and sorts its names into the library's files,
-/// kafkade-store's leftovers and everything else. Opens no file and changes nothing.
+/// kafkade-store's leftovers, the lease's file and everything else. Opens no file and changes
+/// nothing.
 #[uniffi::export]
 pub fn library_folder_contents(database_path: String) -> Result<LibraryFolderContents, RookError> {
     let contents = rook_db::library_folder_contents(Path::new(&database_path))?;
     Ok(LibraryFolderContents {
         library_files: contents.library_files,
         leftovers: contents.leftovers,
+        lease: contents.lease,
         unexpected: contents.unexpected,
     })
+}
+
+/// The exclusive lease on a library no engine has open, for Swift to hold while it removes an
+/// obsolete library (spec 013, research R3). Released by `release` or when dropped.
+#[derive(uniffi::Object)]
+pub struct LibraryLease {
+    lease: Mutex<Option<rook_db::LibraryLease>>,
+}
+
+#[uniffi::export]
+impl LibraryLease {
+    /// Waits up to three seconds for other holders: `Busy` past that, `NotFound` for a missing
+    /// folder.
+    #[uniffi::constructor]
+    pub fn exclusive(database_path: String) -> Result<Arc<Self>, RookError> {
+        let lease =
+            rook_db::LibraryLease::exclusive(Path::new(&database_path)).map_err(DataError::from)?;
+        Ok(Arc::new(Self {
+            lease: Mutex::new(Some(lease)),
+        }))
+    }
+
+    /// Releases the lease now rather than when Swift drops the object.
+    pub fn release(&self) {
+        if let Ok(mut lease) = self.lease.lock() {
+            lease.take();
+        }
+    }
 }
 
 /// The key bytes Swift passed, checked before any file is touched and copied into memory that is
@@ -168,6 +210,248 @@ impl From<ZoneSpan> for core::export::ZoneSpan {
             offset_seconds: value.offset_seconds,
         }
     }
+}
+
+/// What the lifter chose for one Strong exercise name (spec 012, contracts/engine-import.md).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum TargetChoice {
+    Automatic,
+    Existing { exercise_id: String },
+    Create,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ImportTarget {
+    pub name: String,
+    pub choice: TargetChoice,
+}
+
+/// The units for a file that doesn't state them, and the exercise choices.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ImportChoices {
+    pub unit: Option<CsvUnit>,
+    pub targets: Vec<ImportTarget>,
+}
+
+impl From<ImportChoices> for core::import::ImportChoices {
+    fn from(value: ImportChoices) -> Self {
+        Self {
+            unit: value.unit.map(Into::into),
+            targets: value
+                .targets
+                .into_iter()
+                .map(|target| core::import::ImportTarget {
+                    name: target.name,
+                    choice: match target.choice {
+                        TargetChoice::Automatic => core::import::TargetChoice::Automatic,
+                        TargetChoice::Existing { exercise_id } => {
+                            core::import::TargetChoice::Existing(exercise_id)
+                        }
+                        TargetChoice::Create => core::import::TargetChoice::Create,
+                    },
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Which units the file states: none (the lifter chooses), in its header, or on each row.
+#[derive(Clone, Copy, uniffi::Enum)]
+pub enum FileUnits {
+    Unstated,
+    Stated {
+        weight: Option<WeightUnit>,
+        distance: Option<DistanceUnit>,
+    },
+    PerRow,
+}
+
+impl From<core::import::FileUnits> for FileUnits {
+    fn from(value: core::import::FileUnits) -> Self {
+        match value {
+            core::import::FileUnits::Unstated => Self::Unstated,
+            core::import::FileUnits::Stated { weight, distance } => Self::Stated {
+                weight: weight.map(Into::into),
+                distance: distance.map(Into::into),
+            },
+            core::import::FileUnits::PerRow => Self::PerRow,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum IssueKind {
+    Rejected,
+    Repeat,
+    Warning,
+}
+
+/// A problem with the file by line; the reason never quotes the file.
+#[derive(Clone, uniffi::Record)]
+pub struct ImportIssue {
+    pub line: u32,
+    pub kind: IssueKind,
+    pub reason: String,
+}
+
+/// One distinct exercise name and what it becomes.
+#[derive(Clone, uniffi::Record)]
+pub struct ImportMatch {
+    pub name: String,
+    pub rows: u32,
+    pub exercise_id: Option<String>,
+    pub exercise_name: String,
+    pub measure: MeasureType,
+    pub created: bool,
+    pub fits: bool,
+}
+
+#[derive(Clone, uniffi::Record)]
+pub struct ImportedWorkoutRef {
+    pub date_text: String,
+    pub name: String,
+}
+
+/// What an import would add; nothing is written until `import_workouts` (spec 012, FR-002).
+#[derive(Clone, uniffi::Record)]
+pub struct ImportPreview {
+    /// The app the file came from (spec 014).
+    pub source: ImportSource,
+    pub layout_name: String,
+    pub units: FileUnits,
+    pub new_workouts: u32,
+    pub new_sets: u32,
+    pub already_imported: u32,
+    pub changed: u32,
+    pub rejected_workouts: u32,
+    pub skipped_rows: u32,
+    pub first_ms: Option<i64>,
+    pub last_ms: Option<i64>,
+    pub matches: Vec<ImportMatch>,
+    pub changed_workouts: Vec<ImportedWorkoutRef>,
+    /// Workouts skipped because the other app's import already holds them (spec 014, D2).
+    pub other_source: u32,
+    pub other_source_workouts: Vec<ImportedWorkoutRef>,
+    pub issues: Vec<ImportIssue>,
+    pub issue_total: u32,
+    pub unknown_columns: Vec<String>,
+    pub fingerprint: String,
+}
+
+impl From<core::import::ImportPreview> for ImportPreview {
+    fn from(value: core::import::ImportPreview) -> Self {
+        let refs = |workouts: Vec<core::import::ImportedWorkoutRef>| {
+            workouts
+                .into_iter()
+                .map(|workout| ImportedWorkoutRef {
+                    date_text: workout.date_text,
+                    name: workout.name,
+                })
+                .collect()
+        };
+        Self {
+            source: value.source.into(),
+            layout_name: value.layout_name,
+            units: value.units.into(),
+            new_workouts: value.new_workouts,
+            new_sets: value.new_sets,
+            already_imported: value.already_imported,
+            changed: value.changed,
+            rejected_workouts: value.rejected_workouts,
+            skipped_rows: value.skipped_rows,
+            first_ms: value.first_ms,
+            last_ms: value.last_ms,
+            matches: value
+                .matches
+                .into_iter()
+                .map(|found| ImportMatch {
+                    name: found.name,
+                    rows: found.rows,
+                    exercise_id: found.exercise_id,
+                    exercise_name: found.exercise_name,
+                    measure: found.measure.into(),
+                    created: found.created,
+                    fits: found.fits,
+                })
+                .collect(),
+            changed_workouts: refs(value.changed_workouts),
+            other_source: value.other_source,
+            other_source_workouts: refs(value.other_source_workouts),
+            issues: value
+                .issues
+                .into_iter()
+                .map(|issue| ImportIssue {
+                    line: issue.line,
+                    kind: match issue.kind {
+                        core::import::IssueKind::Rejected => IssueKind::Rejected,
+                        core::import::IssueKind::Repeat => IssueKind::Repeat,
+                        core::import::IssueKind::Warning => IssueKind::Warning,
+                    },
+                    reason: issue.reason,
+                })
+                .collect(),
+            issue_total: value.issue_total,
+            unknown_columns: value.unknown_columns,
+            fingerprint: value.fingerprint,
+        }
+    }
+}
+
+/// Where an import came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ImportSource {
+    Strong,
+    Hevy,
+}
+
+impl From<core::ImportSource> for ImportSource {
+    fn from(source: core::ImportSource) -> Self {
+        match source {
+            core::ImportSource::Strong => Self::Strong,
+            core::ImportSource::Hevy => Self::Hevy,
+        }
+    }
+}
+
+/// One import in the list of imports (spec 012, FR-013).
+#[derive(Clone, uniffi::Record)]
+pub struct ImportBatchSummary {
+    pub id: String,
+    pub source: ImportSource,
+    pub imported_ms: i64,
+    pub workouts: u32,
+    pub exercises: u32,
+}
+
+impl From<core::import::ImportBatchSummary> for ImportBatchSummary {
+    fn from(batch: core::import::ImportBatchSummary) -> Self {
+        Self {
+            id: batch.id,
+            source: batch.source.into(),
+            imported_ms: batch.imported_ms,
+            workouts: batch.workouts,
+            exercises: batch.exercises,
+        }
+    }
+}
+
+/// What removing an import would delete and keep (research R11).
+#[derive(Clone, Copy, uniffi::Record)]
+pub struct BatchRemovalPreview {
+    pub workouts: u32,
+    pub edited: u32,
+    pub exercises_removed: u32,
+    pub exercises_kept: u32,
+}
+
+/// What a confirmed import added, and the library after it.
+#[derive(uniffi::Record)]
+pub struct ImportResult {
+    pub batch_id: String,
+    pub workouts: u32,
+    pub sets: u32,
+    pub exercises_created: u32,
+    pub snapshot: Snapshot,
 }
 
 #[derive(Clone, Copy, uniffi::Enum)]
@@ -386,6 +670,8 @@ impl From<Exercise> for core::Exercise {
                 .map(Into::into)
                 .collect(),
             archived: value.archived,
+            // Search-only snapshots; the store keeps each exercise's import mark.
+            import_batch: None,
         }
     }
 }
@@ -1081,6 +1367,8 @@ pub struct Snapshot {
     pub folders: Vec<RoutineFolder>,
     pub history: Vec<Workout>,
     pub active: Option<Workout>,
+    /// Confirmed imports, newest first (spec 012).
+    pub imports: Vec<ImportBatchSummary>,
 }
 
 impl Routine {
@@ -1297,6 +1585,10 @@ fn snapshot(database: &Database) -> Result<Snapshot, RookError> {
         folders,
         history,
         active,
+        imports: core::import::batch_summaries(&archive)
+            .into_iter()
+            .map(Into::into)
+            .collect(),
     })
 }
 
@@ -1981,6 +2273,76 @@ impl RookEngine {
 
     /// Completed sets as unencrypted Strong-compatible CSV. Call only after the lifter
     /// confirms the warning.
+    /// Previews importing a Strong or Hevy CSV; writes nothing (spec 012, FR-002, FR-003; spec 014).
+    pub fn preview_import(
+        &self,
+        file: Vec<u8>,
+        choices: ImportChoices,
+        zone: Vec<ZoneSpan>,
+    ) -> Result<ImportPreview, RookError> {
+        let zone: Vec<core::export::ZoneSpan> = zone.into_iter().map(Into::into).collect();
+        let choices = choices.into();
+        self.with_database(|database| Ok(database.preview_import(&file, &choices, &zone)?.into()))
+    }
+
+    /// Imports the previewed file in one transaction if the library hasn't changed since
+    /// (spec 012, research R10).
+    pub fn import_workouts(
+        &self,
+        file: Vec<u8>,
+        choices: ImportChoices,
+        zone: Vec<ZoneSpan>,
+        fingerprint: String,
+    ) -> Result<ImportResult, RookError> {
+        let zone: Vec<core::export::ZoneSpan> = zone.into_iter().map(Into::into).collect();
+        let choices = choices.into();
+        self.with_database(|database| {
+            let summary = database.import_workouts(&file, &choices, &zone, &fingerprint)?;
+            Ok(ImportResult {
+                batch_id: summary.batch_id,
+                workouts: summary.workouts,
+                sets: summary.sets,
+                exercises_created: summary.exercises_created,
+                snapshot: snapshot(database)?,
+            })
+        })
+    }
+
+    /// Every import, newest first.
+    pub fn import_batches(&self) -> Result<Vec<ImportBatchSummary>, RookError> {
+        self.with_database(|database| {
+            Ok(database
+                .import_batches()?
+                .into_iter()
+                .map(Into::into)
+                .collect())
+        })
+    }
+
+    /// What removing an import would delete and keep; writes nothing.
+    pub fn preview_batch_removal(
+        &self,
+        batch_id: String,
+    ) -> Result<BatchRemovalPreview, RookError> {
+        self.with_database(|database| {
+            let preview = database.preview_batch_removal(&batch_id)?;
+            Ok(BatchRemovalPreview {
+                workouts: preview.workouts,
+                edited: preview.edited,
+                exercises_removed: preview.exercises_removed,
+                exercises_kept: preview.exercises_kept,
+            })
+        })
+    }
+
+    /// Removes an import in one transaction (spec 012, FR-013, FR-014).
+    pub fn remove_import_batch(&self, batch_id: String) -> Result<Snapshot, RookError> {
+        self.with_database(|database| {
+            database.remove_import_batch(&batch_id)?;
+            snapshot(database)
+        })
+    }
+
     pub fn export_strong_csv(
         &self,
         unit: CsvUnit,
@@ -2194,6 +2556,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_held_library_lease_keeps_the_engine_out_until_released() {
+        let directory = tempfile::tempdir().expect("directory");
+        let path = directory.path().join("rook.sqlite");
+        let path = path.to_string_lossy().into_owned();
+        let engine = RookEngine::create(path.clone(), vec![7; 32]).expect("engine");
+        engine.close().expect("closed");
+        let contents = library_folder_contents(path.clone()).expect("listed");
+        assert!(contents.lease && contents.unexpected.is_empty());
+        let lease = LibraryLease::exclusive(path.clone()).expect("lease");
+        // One process holds a library's lease once: the engine waits out the lease's three seconds.
+        assert!(matches!(
+            RookEngine::open(path.clone(), vec![7; 32]),
+            Err(RookError::Library {
+                refusal: LibraryRefusal::Busy,
+                ..
+            })
+        ));
+        lease.release();
+        RookEngine::open(path.clone(), vec![7; 32]).expect("free once released");
+        let missing = directory.path().join("missing").join("rook.sqlite");
+        assert!(matches!(
+            LibraryLease::exclusive(missing.to_string_lossy().into_owned()),
+            Err(RookError::Library {
+                refusal: LibraryRefusal::NotFound,
+                ..
+            })
+        ));
+    }
+
+    #[test]
     fn exports_cross_the_boundary_with_typed_errors() {
         let directory = tempfile::tempdir().expect("directory");
         let path = directory.path().join("synthetic.sqlite");
@@ -2212,8 +2604,106 @@ mod tests {
             Err(RookError::Operation { .. })
         ));
         let json = String::from_utf8(engine.export_archive_json().expect("json")).expect("utf-8");
-        assert!(json.starts_with("{\n  \"version\": 11,"));
+        assert!(json.starts_with(&format!("{{\n  \"version\": {},", core::ARCHIVE_VERSION)));
         assert!(json.contains("\"workouts\": []"));
+    }
+
+    /// Spec 014, T016: a Hevy file crosses the boundary with its source and stated units.
+    #[test]
+    fn hevy_imports_cross_the_boundary_with_their_source_and_units() {
+        let directory = tempfile::tempdir().expect("directory");
+        let path = directory.path().join("hevy.sqlite");
+        let engine =
+            RookEngine::create(path.to_string_lossy().into_owned(), vec![9; 32]).expect("engine");
+        let utc = vec![ZoneSpan {
+            from_ms: 0,
+            offset_seconds: 0,
+        }];
+        let file = include_bytes!("../../rook-core/tests/fixtures/hevy/kg-km.csv").to_vec();
+        let choices = ImportChoices {
+            unit: None,
+            targets: Vec::new(),
+        };
+        let preview = engine
+            .preview_import(file.clone(), choices.clone(), utc.clone())
+            .expect("preview");
+        assert_eq!(preview.source, ImportSource::Hevy);
+        assert_eq!(preview.layout_name, "Hevy");
+        assert!(matches!(
+            preview.units,
+            FileUnits::Stated {
+                weight: Some(WeightUnit::Kg),
+                distance: Some(DistanceUnit::Km),
+            }
+        ));
+        assert_eq!(
+            (preview.other_source, preview.other_source_workouts.len()),
+            (0, 0)
+        );
+        let result = engine
+            .import_workouts(file, choices, utc, preview.fingerprint)
+            .expect("import");
+        assert_eq!(result.workouts, 4);
+        let batches = engine.import_batches().expect("batches");
+        assert_eq!(batches[0].source, ImportSource::Hevy);
+    }
+
+    #[test]
+    fn strong_imports_cross_the_boundary_with_typed_errors() {
+        let directory = tempfile::tempdir().expect("directory");
+        let path = directory.path().join("import.sqlite");
+        let engine =
+            RookEngine::create(path.to_string_lossy().into_owned(), vec![9; 32]).expect("engine");
+        let utc = vec![ZoneSpan {
+            from_ms: 0,
+            offset_seconds: 0,
+        }];
+        let file = include_bytes!("../../rook-core/tests/fixtures/strong/no-unit.csv").to_vec();
+        let choices = ImportChoices {
+            unit: Some(CsvUnit::Kilograms),
+            targets: Vec::new(),
+        };
+        let preview = engine
+            .preview_import(file.clone(), choices.clone(), utc.clone())
+            .expect("preview");
+        assert!(matches!(preview.units, FileUnits::Unstated));
+        assert_eq!((preview.new_workouts, preview.new_sets), (2, 8));
+        let result = engine
+            .import_workouts(
+                file.clone(),
+                choices.clone(),
+                utc.clone(),
+                preview.fingerprint,
+            )
+            .expect("import");
+        assert_eq!(result.workouts, 2);
+        assert_eq!(result.snapshot.history.len(), 2);
+        let again = engine
+            .preview_import(file.clone(), choices.clone(), utc.clone())
+            .expect("preview");
+        assert!(matches!(
+            engine.import_workouts(file, choices.clone(), utc.clone(), again.fingerprint),
+            Err(RookError::NothingToImport { .. })
+        ));
+        assert!(matches!(
+            engine.preview_import(Vec::new(), choices, utc),
+            Err(RookError::ImportRefused { .. })
+        ));
+        let batches = engine.import_batches().expect("batches");
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].source, ImportSource::Strong);
+        let removal = engine
+            .preview_batch_removal(batches[0].id.clone())
+            .expect("removal");
+        assert_eq!((removal.workouts, removal.exercises_removed), (2, 1));
+        let snapshot = engine
+            .remove_import_batch(batches[0].id.clone())
+            .expect("remove");
+        assert!(snapshot.history.is_empty());
+        assert!(matches!(
+            engine.preview_batch_removal(batches[0].id.clone()),
+            Err(RookError::Operation { .. })
+        ));
     }
 
     fn plan(exercise_id: &str, name: &str, sets: u32) -> ExerciseDraft {

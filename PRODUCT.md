@@ -50,6 +50,12 @@ must remain independent of later routine edits.
   archive (everything) or a Strong-compatible CSV (completed sets, in kg or lb),
   shared from Settings after a warning every time. The encrypted backup stays
   the default.
+- Bring history from Strong or Hevy: import either app's CSV export after a
+  preview that writes nothing, with the units asked only when the file doesn't
+  say them and every exercise name's match open to change. Imports only ever
+  add; importing again adds only new workouts, a workout already imported from
+  the other app is skipped, and each import can be removed with everything it
+  added.
 - Recognize interrupted restores without a blank-store fallback or automatic
   candidate promotion. Retry deliberately; retain an encrypted original during
   closed-store recovery until the replacement reopens.

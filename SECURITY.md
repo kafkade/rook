@@ -10,7 +10,8 @@ This document describes current behaviour.
 kafkade-core's shared vault format. Storage and keys use it now
 ([spec 008](specs/008-kafkade-core-store/spec.md)), and so do the Keychain,
 folder protection and app-switcher cover
-([spec 009](specs/009-kafkade-core-v021/spec.md)). Planned, not built: backups
+([spec 009](specs/009-kafkade-core-v021/spec.md)), on release `v0.4.0`
+([spec 013](specs/013-kafkade-core-v040/spec.md)). Planned, not built: backups
 will use the shared backup file with a fixed scrypt work factor, and backups in
 the format below won't restore after that change. An optional Face ID, Touch
 ID, or passcode lock is also planned.
@@ -18,7 +19,7 @@ ID, or passcode lock is also planned.
 ## Local storage
 
 rook creates and opens its library only through kafkade-core's shared
-`kafkade-store` (release `v0.3.0`), with bundled SQLCipher on Apple's
+`kafkade-store` (release `v0.4.0`), with bundled SQLCipher on Apple's
 CommonCrypto; no OpenSSL ships in the app. Creating and opening are separate,
 and opening never creates. Both refuse, before touching any file, unless the
 database code is SQLCipher 4.21.0 or later using CommonCrypto and keeps SQLite's
@@ -33,9 +34,15 @@ touched. Every refusal leaves the database,
 its journal, its key check and the Keychain as they were, and rook shows the
 likely cause and points to restoring a backup. It never falls back to
 plaintext SQLite, a new key, or a new library. A journal left by an interrupted
-save is repaired only when the key check matches the key, and rook says so. A
+save is repaired only when the key check matches the key, and rook says so.
+Because inspecting can't read a library behind such a journal, rook checks the
+library again from what opening read after undoing the save, and refuses
+another version's, another app's or an unfinished library in that same open;
+only the undone save has changed it. A
 missing or mismatched key check is rewritten after the library opens; a newer
-one is left alone.
+one is left alone. A full device, a library that can't be written to and a
+damaged file are told apart by kafkade-store's failure categories, and a full
+device has its own message.
 
 Every library lives in its own folder, `Rook/stores/<library_id>/rook.sqlite`,
 named by a random 16-byte library id from kafkade-core's `kafkade-crypt`, and
@@ -53,13 +60,23 @@ folder with neither a key nor any library file. Anything else is refused and
 kept, and a selected library that has gone missing is reported, never
 recreated. Library files and kafkade-store's temporary leftovers are told apart
 only by kafkade-store's own names. rook's storage work runs one call at a time
-on a single actor, and no other process opens the library, as inspecting and
-creating require. A library
+on a single actor. Every open, create and restore also takes kafkade-store's
+lease on the library: exclusively while rook inspects, creates, repairs and
+migrates it, then shared for as long as it is open, so two processes never
+decide about one library at once. The lease is a system lock on an empty file
+beside the library (`rook.sqlite.lease`), released when the library closes or
+the process ends; it holds no key or content and is never backed up. A library
+held past three seconds is reported busy, and nothing is changed. rook removes
+that file only with a library it no longer uses (one a restore replaced or a
+discarded candidate), last, while holding the lease and only when nothing else
+is left in its folder; never for the selected or open library. A library
 left at the root of `Rook/` by an earlier test build is never opened, moved or
 replaced: rook asks for a backup restore instead.
 
 The schema is applied by kafkade-store's migration runner as rook's migration
-set, step 1, which marks the database as rook's. Libraries made before this,
+set (step 1 creates the schema, step 2 adds the list of imports, step 3 changes no
+structure but marks libraries that may hold a Hevy import), which marks the
+database as rook's. Libraries made before this,
 which the runner didn't mark, are refused and left unchanged: restore a backup
 to bring their data back. The database stores versioned model JSON, user
 exercises, the order and folders of routines, and a local restore-operation
@@ -67,7 +84,7 @@ receipt inside encrypted pages; these are not separate plaintext workout JSON
 files. The bundled starter exercise library is compiled into the app and is
 never written to the database or backups; records reference its entries by
 stable `rook:` IDs.
-Portable archives are version 11; version 1–10 backups still restore and are
+Portable archives are version 13; version 1–12 backups still restore and are
 converted on import, taking units from the backup's own settings, the standard
 plates, and that starting order. A version 5 or 6
 archive with a loaded set but no entered unit is rejected rather than guessed.
@@ -99,7 +116,8 @@ rather than be automatically reset.
 The Application Support `Rook` folder, and everything in it, gets complete
 file protection and is excluded from ordinary iCloud Backup through
 kafkade-core's `KafkadeProtection`, after creating or opening any library;
-rook reads both back and refuses to continue if they didn't apply. SQLCipher uses a delete rollback journal,
+rook reads both back and refuses to continue if they didn't apply, or if its
+storage couldn't be read back at all. SQLCipher uses a delete rollback journal,
 full synchronization, and in-memory temporary storage (kafkade-store's). Keychain accessibility
 and app file protection deliberately require the device to be unlocked.
 Rest deadlines survive suspension; optional local notifications and the rest
@@ -112,9 +130,11 @@ rook ends it at Finish and Discard and reconciles on every activation, but an
 activity whose rest expired while rook was suspended stays on the Lock Screen
 as "Rest finished" until rook runs again or iOS removes it.
 
-The app covers the root and private modals when inactive, with kafkade-core's
-`coverWhenInactive`, so the app switcher shows rook's cover instead of your
-workouts. Database access
+The app covers its whole scene when inactive, sheets, alerts and dialogs
+included, with kafkade-core's `coverScenesWhenInactive`: one window above
+everything rook shows, so the app switcher shows rook's cover instead of your
+workouts. The share sheet and the file picker are drawn by the system; rook's
+content behind them is covered. Database access
 closes in the background after attempting to save pending edits outside a
 restore. A restore barrier prevents superseded edits from being flushed into
 replacement records. Invalid
@@ -130,12 +150,13 @@ The decrypted UTF-8 JSON document has these top-level fields:
 
 | Field | Contents |
 | --- | --- |
-| `version` | Integer `11` (versions `1`–`10` are still accepted) |
+| `version` | Integer `13` (versions `1`–`12` are still accepted) |
 | `settings` | Units, effort scale, rest-alert, auto-start, Lock Screen rest and detail preferences, and remembered rest per exercise ID |
 | `exercises` | User exercises with stable UUIDs, measure type, equipment, muscle groups, and an archived flag |
 | `routines` | Routines whose entries reference user exercises or bundled `rook:` library IDs |
 | `layout` | Routine folders, with their names, and the order of routines in each folder and in none |
 | `workouts` | Active and completed workout snapshots, sets (with kind, optional effort, and notes), workout and exercise notes, pause intervals, rest start/deadline and trigger set, and timestamps |
+| `imports` | Strong and Hevy imports: the app, when each was made and, for every workout it added, the file's start and workout name with a digest of its rows |
 
 The complete record schema is defined by the serde models in
 `crates/rook-core/src/lib.rs` and documented, with its version history, in
@@ -162,6 +183,23 @@ Prototype limits: 64 MiB decrypted archive, 65 MiB encrypted input, and scrypt
 restore work factor at most 20. Non-passphrase age files are unsupported.
 Limits bound resource use; very large archives or age files using a higher work
 factor require a later explicit format/resource-policy change.
+
+## Strong and Hevy imports
+
+**Settings › Your data › Import workouts** ([spec 012](specs/012-strong-csv-import/spec.md),
+[spec 014](specs/014-hevy-csv-import/spec.md), [docs/csv-import.md](docs/csv-import.md))
+treats the chosen file as untrusted input, whichever app it came from:
+
+- it is read into memory, at most 32 MB and 250,000 rows, and never copied or written
+  anywhere by rook; the system file picker grants access to that one file;
+- the reader enforces limits on columns and value length, rejects malformed rows one by
+  one, and is fuzzed; parsing and validation happen in Rust;
+- nothing is written before the lifter confirms the preview; the import is one transaction
+  that is refused if the library changed since the preview, and removing an import is one
+  transaction too;
+- imported workouts are stored in the encrypted database like any other; reasons for
+  rejected rows name the line, not its contents, and nothing about an import is logged or
+  sent anywhere.
 
 ## Unencrypted exports
 

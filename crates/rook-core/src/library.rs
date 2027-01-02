@@ -43,6 +43,7 @@ impl LibraryExercise {
     /// Catalog form; retired entries appear archived so they are not offered.
     pub fn to_exercise(&self) -> Exercise {
         Exercise {
+            import_batch: None,
             id: self.id.clone(),
             name: self.name.clone(),
             measure: self.measure,
@@ -78,6 +79,19 @@ impl Library {
 
     pub fn contains(&self, id: &str) -> bool {
         self.index.contains_key(id)
+    }
+
+    /// The active entry whose name or alias is `name` under `import::import_name`, which
+    /// ignores case, spacing and hyphens (spec 012, research R7).
+    pub fn find_import_name(&self, name: &str) -> Option<&LibraryExercise> {
+        self.exercises
+            .iter()
+            .filter(|entry| entry.replaced_by.is_none())
+            .find(|entry| {
+                std::iter::once(&entry.name)
+                    .chain(&entry.aliases)
+                    .any(|term| crate::import::import_name(term) == name)
+            })
     }
 }
 
@@ -182,7 +196,7 @@ pub fn catalog(user: &[Exercise]) -> Result<Vec<Exercise>, ValidationError> {
 }
 
 /// Lowercase alphanumeric words, so "pull up" finds "Pull-up".
-fn search_text(text: &str) -> String {
+pub(crate) fn search_text(text: &str) -> String {
     text.to_lowercase()
         .chars()
         .map(|character| {
@@ -390,5 +404,96 @@ mod tests {
         assert!(validate_exercise_id(&crate::new_id()).is_ok());
         assert!(validate_exercise_id("rook:not-in-library").is_err());
         assert!(validate_exercise_id("barbell-bench-press").is_err());
+    }
+
+    /// SC-006 (spec 012): Strong names seen in public sources, kept apart from the library's
+    /// own aliases, match automatically.
+    #[test]
+    fn sourced_strong_names_match_library_movements() {
+        let library = library().expect("library");
+        let names: Vec<&str> = include_str!("../tests/fixtures/strong/names.txt")
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+            .map(|line| line.split('\t').next().unwrap_or(line))
+            .collect();
+        assert!(!names.is_empty());
+        let matched = names
+            .iter()
+            .filter(|name| {
+                library
+                    .find_import_name(&crate::import::import_name(name))
+                    .is_some()
+            })
+            .count();
+        assert!(
+            matched * 10 >= names.len() * 9,
+            "{matched} of {} sourced Strong names match",
+            names.len()
+        );
+    }
+
+    /// SC-006 (spec 014): at least 90% of Hevy's sourced names for library movements match,
+    /// each to the movement it names (research R10).
+    #[test]
+    fn sourced_hevy_names_match_library_movements() {
+        let library = library().expect("library");
+        let rows: Vec<(&str, &str)> = include_str!("../tests/fixtures/hevy/names.txt")
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+            .filter_map(|line| {
+                let mut fields = line.split('\t');
+                let name = fields.next()?;
+                let target = fields.nth(1)?;
+                Some((name, target))
+            })
+            .collect();
+        assert!(rows.len() >= 100, "the fixture has {} names", rows.len());
+        let mut misses = Vec::new();
+        for (name, target) in &rows {
+            let wanted = library
+                .exercises()
+                .iter()
+                .find(|entry| entry.name == *target)
+                .unwrap_or_else(|| panic!("{target} is a library movement"));
+            let found = library.find_import_name(&crate::import::import_name(name));
+            if found.map(|found| found.id.as_str()) != Some(wanted.id.as_str()) {
+                misses.push(*name);
+            }
+        }
+        let matched = rows.len() - misses.len();
+        assert!(
+            matched * 10 >= rows.len() * 9,
+            "{matched} of {} sourced Hevy names match; misses: {misses:?}",
+            rows.len()
+        );
+    }
+
+    /// Every name and alias finds its own entry for imports, so no entry hides another, and
+    /// no alias names an assisted movement before a real export confirms its loads (R7).
+    #[test]
+    fn import_names_find_their_own_entry_and_skip_assisted_names() {
+        let library = library().expect("library");
+        for entry in library.exercises() {
+            for term in std::iter::once(&entry.name).chain(&entry.aliases) {
+                let found = library
+                    .find_import_name(&crate::import::import_name(term))
+                    .map(|found| found.id.as_str());
+                assert_eq!(found, Some(entry.id.as_str()), "{term}");
+                assert!(!term.to_lowercase().contains("(assisted)"), "{term}");
+            }
+        }
+        for name in [
+            "Bench Press (Barbell)",
+            "Squat (Barbell)",
+            "Pull Up",
+            "Lat Pulldown (Cable)",
+        ] {
+            assert!(
+                library
+                    .find_import_name(&crate::import::import_name(name))
+                    .is_some(),
+                "{name}"
+            );
+        }
     }
 }

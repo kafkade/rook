@@ -84,6 +84,12 @@ struct SettingsView: View {
                 Button("Restore encrypted backup") { model.showsImport = true }
                 NavigationLink("Export unencrypted copy") { ExportDataView() }
                     .accessibilityIdentifier("export-data")
+                NavigationLink("Import workouts") { ImportWorkoutsView() }
+                    .accessibilityIdentifier("import-workouts")
+                if !(model.snapshot?.imports.isEmpty ?? true) {
+                    NavigationLink("Imported history") { ImportedHistoryView() }
+                        .accessibilityIdentifier("import-batches")
+                }
             } header: {
                 Text("Your data")
             } footer: {

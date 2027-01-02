@@ -62,6 +62,9 @@ struct ExercisePicker: View {
     @Environment(\.dismiss) private var dismiss
     var excluding: Set<String> = []
     var allowsManagement = true
+    /// Offered by an import: a new exercise is chosen now and created only when importing
+    /// (spec 012), so nothing is written here.
+    var onCreateForImport: (() -> Void)?
     let onSelect: (Exercise) -> Void
     @State private var query = ""
     @State private var muscle: Muscle?
@@ -94,6 +97,20 @@ struct ExercisePicker: View {
         }
         NavigationStack {
             List {
+                if let onCreateForImport {
+                    Section {
+                        Button {
+                            onCreateForImport()
+                            dismiss()
+                        } label: {
+                            Label("Create new exercise", systemImage: "plus")
+                        }
+                        .accessibilityIdentifier("import-create-exercise")
+                    } footer: {
+                        Text("rook creates it with the name from the file when you import.")
+                    }
+                    .listRowBackground(RookColor.surface)
+                }
                 if allowsManagement {
                     Section {
                         Button {
@@ -158,7 +175,6 @@ struct ExercisePicker: View {
                     onSelect(created)
                     dismiss()
                 }
-                .rookPrivacyCover()
             }
         }
         .rookIssueLayer()

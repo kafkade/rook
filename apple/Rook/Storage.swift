@@ -108,33 +108,23 @@ enum DeviceKey {
         }
     }
 
-    /// The item names in one isolated test service. `KafkadeKeychain` can't list items by design, so
-    /// this Debug-only helper queries the Keychain itself (pilot report).
+    /// The item names in one isolated test service, through `KafkadeKeychain`'s list (spec 013,
+    /// research R9).
     static func fixtureItems(service: String) throws -> [String] {
         guard isTestService(service) else { throw StorageFailure.message("Refusing non-fixture Keychain access.") }
-        let request: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecUseDataProtectionKeychain as String: true,
-            kSecMatchLimit as String: kSecMatchLimitAll,
-            kSecReturnAttributes as String: true
-        ]
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(request as CFDictionary, &result)
-        if status == errSecItemNotFound { return [] }
-        guard status == errSecSuccess, let items = result as? [[String: Any]] else { throw StorageFailure.unavailable }
-        return items.compactMap { $0[kSecAttrAccount as String] as? String }.sorted()
+        guard case .listed(let names) = store.list(service: service, accessGroup: try accessGroup()) else {
+            throw StorageFailure.unavailable
+        }
+        return names
     }
 
     static func removeFixtureItems(service: String) throws {
         guard isTestService(service) else { throw StorageFailure.message("Refusing non-fixture Keychain cleanup.") }
-        let request: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecUseDataProtectionKeychain as String: true
-        ]
-        let status = SecItemDelete(request as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw StorageFailure.unavailable }
+        let group = try accessGroup()
+        for name in try fixtureItems(service: service) {
+            let item = KeychainItem(service: service, name: name, accessGroup: group, availability: .whileUnlocked)
+            guard case .deleted = store.delete(item) else { throw StorageFailure.unavailable }
+        }
     }
     #endif
 }
@@ -184,6 +174,8 @@ enum EngineCommand: Sendable {
     case chooseExerciseBar(String, WeightUnit, String)
     case addWarmups(String)
     case replaceWarmupScheme(WarmupScheme)
+    case importWorkouts(Data, ImportChoices, [ZoneSpan], String)
+    case removeImportBatch(String)
 }
 
 /// One change to a completed workout's in-memory edit (ADR 0015). Rust
@@ -232,6 +224,13 @@ struct StoreUpdate: Sendable {
     var restoredOperationId: String?
     var warnings: [String] = []
     var createdExerciseId: String?
+    /// What an import added (spec 012, spec 014).
+    var imported: ImportedCounts?
+}
+
+struct ImportedCounts: Sendable {
+    let workouts: UInt32
+    let sets: UInt32
 }
 
 enum RestoreOutcome: Sendable {
@@ -374,15 +373,11 @@ actor RookRepository {
     }
 
     /// Turns a refusal from the shared library code into the message the person sees. A busy library
-    /// is tried once more after a short wait; no refusal creates, deletes or replaces anything.
+    /// already waited for the lease and SQLite's busy timeout (spec 013, research R5); no refusal
+    /// creates, deletes or replaces anything.
     private func library(_ body: () throws -> RookEngine) throws -> RookEngine {
         do {
             return try body()
-        } catch RookError.Library(refusal: .busy, message: _) {
-            Thread.sleep(forTimeInterval: 0.3)
-            do { return try body() } catch let RookError.Library(refusal, _) {
-                throw StorageFailure.recovery(refusal.message)
-            }
         } catch let RookError.Library(refusal, _) {
             throw StorageFailure.recovery(refusal.message)
         }
@@ -508,6 +503,13 @@ actor RookRepository {
         let context = try location()
         return (context.directory, context.service)
     }
+
+    /// Whether the open library holds exactly what `backup` holds. Through the engine already open:
+    /// one process holds a library once (spec 013, research R2).
+    func testMatches(_ backup: Data, passphrase: String) throws -> Bool {
+        guard let engine else { throw StorageFailure.stale }
+        return try engine.matchesBackup(ciphertext: backup, passphrase: passphrase)
+    }
     #endif
 
     func perform(_ command: EngineCommand, expectedEpoch: UInt64) throws -> StoreUpdate {
@@ -519,6 +521,7 @@ actor RookRepository {
         try checkpoint("perform.beforeWrite")
         let snapshot: Snapshot
         var createdExerciseId: String?
+        var imported: ImportedCounts?
         switch command {
         case .saveRoutine(let id, let name, let exercises):
             snapshot = try engine.saveRoutine(id: id, name: name, exercises: exercises)
@@ -579,10 +582,55 @@ actor RookRepository {
             snapshot = try engine.chooseExerciseBar(exerciseId: exercise, unit: unit, barId: bar)
         case .addWarmups(let row): snapshot = try engine.addWarmups(workoutExerciseId: row)
         case .replaceWarmupScheme(let scheme): snapshot = try engine.replaceWarmupScheme(scheme: scheme)
+        case .importWorkouts(let file, let choices, let zone, let fingerprint):
+            let result = try engine.importWorkouts(file: file, choices: choices, zone: zone, fingerprint: fingerprint)
+            snapshot = result.snapshot
+            imported = ImportedCounts(workouts: result.workouts, sets: result.sets)
+        case .removeImportBatch(let id): snapshot = try engine.removeImportBatch(batchId: id)
         }
         var result = update(snapshot)
         result.createdExerciseId = createdExerciseId
+        result.imported = imported
         return result
+    }
+
+    /// What importing a Strong or Hevy file would add; writes nothing (spec 012, spec 014).
+    func previewImport(
+        file: Data, choices: ImportChoices, zone: [ZoneSpan], expectedEpoch: UInt64
+    ) throws -> ImportPreview {
+        try checkEpoch(expectedEpoch)
+        guard !restoring, !mutationBlocked else { throw StorageFailure.stale }
+        guard let engine else {
+            throw StorageFailure.message("rook is locked. Unlock the device and reopen the app.")
+        }
+        return try engine.previewImport(file: file, choices: choices, zone: zone)
+    }
+
+    /// What removing an import would delete and keep; writes nothing (spec 012).
+    func previewBatchRemoval(id: String, expectedEpoch: UInt64) throws -> BatchRemovalPreview {
+        try checkEpoch(expectedEpoch)
+        guard !restoring, !mutationBlocked else { throw StorageFailure.stale }
+        guard let engine else {
+            throw StorageFailure.message("rook is locked. Unlock the device and reopen the app.")
+        }
+        return try engine.previewBatchRemoval(batchId: id)
+    }
+
+    /// Reads a chosen Strong or Hevy file into memory, refusing one over 32 MB before reading it all
+    /// (spec 012, research R12). rook keeps no copy.
+    func readImportFile(at url: URL) throws -> Data {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let limit = 32 * 1024 * 1024
+        let tooLarge = StorageFailure.message("Choose a file no larger than 32 MB.")
+        if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > limit {
+            throw tooLarge
+        }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: limit + 1) ?? Data()
+        guard data.count <= limit else { throw tooLarge }
+        return data
     }
 
     func mergePreview(sources: [String], target: String, expectedEpoch: UInt64) throws -> MergePreview {

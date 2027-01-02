@@ -3,11 +3,14 @@
 //! reports. Creating, safe opening, the key check and migrations are kafkade-core's; rook adds no
 //! option or compatibility path of its own (FR-015).
 
+use std::io::ErrorKind;
 use std::path::Path;
+use std::time::Duration;
 
 use kafkade_crypt::{AppId, DatabaseKey, LibraryId};
 use kafkade_store::{
-    CreateError, LibraryPaths, Migration, MigrationSet, OpenError, Provider, Standing, StoreError,
+    CreateError, ErrorCategory, Lease, LeaseError, Migration, MigrationSet, OpenError, Provider,
+    SqliteFailure, Standing, StoreError,
 };
 use zeroize::Zeroizing;
 
@@ -43,11 +46,31 @@ const INITIAL_SCHEMA: &str = "
     INSERT INTO routine_layout VALUES (1, '{\"folders\":[],\"unfiled\":[]}');
 ";
 
-static STEPS: &[Migration] = &[Migration {
-    step: 1,
-    name: "initial_schema",
-    sql: INITIAL_SCHEMA,
-}];
+/// Step 2 keeps confirmed imports, one JSON body per batch (spec 012, research R9).
+const IMPORT_BATCHES: &str = "CREATE TABLE imports (id TEXT PRIMARY KEY, body TEXT NOT NULL);";
+
+/// Step 3 changes no structure. It marks libraries that may hold a Hevy import, so a build that
+/// knows only steps 1 and 2, and can't read the `hevy` source, refuses them as made by a newer
+/// build instead of failing to read an import (spec 014, plan decision P1).
+const IMPORT_SOURCES: &str = "SELECT 1;";
+
+static STEPS: &[Migration] = &[
+    Migration {
+        step: 1,
+        name: "initial_schema",
+        sql: INITIAL_SCHEMA,
+    },
+    Migration {
+        step: 2,
+        name: "import_batches",
+        sql: IMPORT_BATCHES,
+    },
+    Migration {
+        step: 3,
+        name: "import_sources",
+        sql: IMPORT_SOURCES,
+    },
+];
 
 /// rook's migrations. The name marks every library the set has touched, so it never changes.
 pub(crate) static MIGRATIONS: MigrationSet = MigrationSet::new("rook", STEPS);
@@ -108,6 +131,8 @@ pub enum LibraryRefusal {
     Busy,
     /// Opens for reading but not for writing.
     CantWrite,
+    /// The device is out of space (spec 013, research R5).
+    OutOfSpace,
     /// Creating found library files already there (L16).
     AlreadyExists,
     /// Made by a build before rook used the shared migration runner.
@@ -140,6 +165,7 @@ impl LibraryRefusal {
             Self::NeedsRepair => "An interrupted save needs a repair that isn't safe to make.",
             Self::Busy => "Another connection holds the library.",
             Self::CantWrite => "The library can't be opened for writing.",
+            Self::OutOfSpace => "The device is out of space.",
             Self::AlreadyExists => "A library is already here.",
             Self::EarlierBuild => "The library was made by an earlier build.",
             Self::NewerBuild => "The library was made by a newer version.",
@@ -164,6 +190,7 @@ impl From<OpenError> for LibraryRefusal {
             OpenError::Busy => Self::Busy,
             OpenError::CantWrite => Self::CantWrite,
             OpenError::AlreadyExists => Self::AlreadyExists,
+            OpenError::Database(failure) => failure.into(),
             _ => Self::Failed,
         }
     }
@@ -182,13 +209,15 @@ impl From<CreateError> for LibraryRefusal {
     }
 }
 
-/// The names in a library's folder, sorted by kafkade-store's own names (spec 010, research R7).
+/// The names in a library's folder, sorted by kafkade-store (spec 013, research R8).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LibraryFolderContents {
     /// The database, its journal, its log, the log's index and the key check.
     pub library_files: Vec<String>,
     /// Exactly the temporary names kafkade-store makes while creating or writing a key check.
     pub leftovers: Vec<String>,
+    /// Whether the lease's file is there. It is kafkade-store's, never unexpected.
+    pub lease: bool,
     /// Every other name, including names that only look like a leftover.
     pub unexpected: Vec<String>,
 }
@@ -197,40 +226,80 @@ pub struct LibraryFolderContents {
 /// nothing; a missing folder has nothing in it.
 pub fn library_folder_contents(database: &Path) -> Result<LibraryFolderContents, DataError> {
     let unreadable = || DataError::State("The library's folder couldn't be read.".to_owned());
-    let paths = LibraryPaths::new(database).ok_or_else(unreadable)?;
-    let library_files = [
-        paths.database(),
-        paths.journal(),
-        paths.log(),
-        paths.log_index(),
-        paths.key_check(),
-    ]
-    .map(Path::file_name);
-    let mut contents = LibraryFolderContents::default();
-    let entries = match std::fs::read_dir(paths.folder()) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(contents),
+    let found = match kafkade_store::folder(database) {
+        Ok(found) => found,
+        Err(OpenError::File(ErrorKind::NotFound)) => return Ok(LibraryFolderContents::default()),
         Err(_) => return Err(unreadable()),
     };
-    for entry in entries {
-        let name = entry.map_err(|_| unreadable())?.file_name();
-        let shown = name.to_string_lossy().into_owned();
-        if library_files.contains(&Some(name.as_os_str())) {
-            contents.library_files.push(shown);
-        } else if paths.leftover(&name).is_some() {
-            contents.leftovers.push(shown);
-        } else {
-            contents.unexpected.push(shown);
+    let shown = |names: Vec<std::ffi::OsString>| {
+        let mut names: Vec<String> = names
+            .into_iter()
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    Ok(LibraryFolderContents {
+        library_files: shown(found.library_files),
+        leftovers: shown(found.leftovers.into_iter().map(|(name, _)| name).collect()),
+        lease: found.lease,
+        unexpected: shown(found.other),
+    })
+}
+
+/// How long rook waits for another holder of a library's lease, as long as its busy timeout.
+pub(crate) const LEASE_WAIT: Duration = Duration::from_secs(3);
+
+/// Holds the library's path exclusively, for deciding about it: inspecting, creating, repairing
+/// and migrating (spec 013, research R2).
+pub(crate) fn exclusive_lease(database: &Path) -> Result<Lease, LibraryRefusal> {
+    Lease::exclusive(database, LEASE_WAIT).map_err(LibraryRefusal::from)
+}
+
+/// The exclusive lease on a library no `Database` has open, held while the app removes it
+/// (spec 013, research R3). Released when dropped.
+#[derive(Debug)]
+pub struct LibraryLease {
+    _lease: Lease,
+}
+
+impl LibraryLease {
+    /// Waits up to three seconds for other holders; a missing folder is `NotFound`.
+    pub fn exclusive(database: &Path) -> Result<Self, LibraryRefusal> {
+        Ok(Self {
+            _lease: exclusive_lease(database)?,
+        })
+    }
+}
+
+/// Holds the library's path shared, for as long as it is open.
+pub(crate) fn shared_lease(database: &Path) -> Result<Lease, LibraryRefusal> {
+    Lease::shared(database, LEASE_WAIT).map_err(LibraryRefusal::from)
+}
+
+impl From<LeaseError> for LibraryRefusal {
+    fn from(error: LeaseError) -> Self {
+        match error {
+            LeaseError::Busy => Self::Busy,
+            LeaseError::File(ErrorKind::NotFound) => Self::NotFound,
+            LeaseError::File(ErrorKind::ReadOnlyFilesystem | ErrorKind::PermissionDenied) => {
+                Self::CantWrite
+            }
+            LeaseError::File(ErrorKind::StorageFull) => Self::OutOfSpace,
+            _ => Self::Failed,
         }
     }
-    for list in [
-        &mut contents.library_files,
-        &mut contents.leftovers,
-        &mut contents.unexpected,
-    ] {
-        list.sort();
+}
+
+impl From<SqliteFailure> for LibraryRefusal {
+    fn from(failure: SqliteFailure) -> Self {
+        match failure.category() {
+            ErrorCategory::ReadOnly => Self::CantWrite,
+            ErrorCategory::OutOfSpace => Self::OutOfSpace,
+            ErrorCategory::Damaged => Self::ProbablyDamaged,
+            _ => Self::Failed,
+        }
     }
-    Ok(contents)
 }
 
 /// Whether rook opens a readable library, from where it stands against rook's migrations
@@ -248,22 +317,11 @@ pub(crate) fn accept(standing: Standing) -> Result<(), LibraryRefusal> {
     }
 }
 
-/// SQLite reported that another connection holds the library.
-pub(crate) fn busy(error: &rusqlite::Error) -> bool {
-    matches!(
-        error.sqlite_error_code(),
-        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
-    )
-}
-
 impl From<StoreError> for LibraryRefusal {
     fn from(error: StoreError) -> Self {
         match error {
-            StoreError::Database(ref cause) | StoreError::StepFailed { ref cause, .. }
-                if busy(cause) =>
-            {
-                Self::Busy
-            }
+            StoreError::Busy { .. } => Self::Busy,
+            StoreError::Database(cause) | StoreError::StepFailed { cause, .. } => cause.into(),
             StoreError::UnmarkedNotEmpty | StoreError::UnmarkedNumbered { .. } => {
                 Self::EarlierBuild
             }
@@ -308,6 +366,7 @@ mod tests {
             NeedsRepair,
             Busy,
             CantWrite,
+            OutOfSpace,
             AlreadyExists,
             EarlierBuild,
             NewerBuild,
@@ -364,6 +423,88 @@ mod tests {
     }
 
     #[test]
+    fn busy_and_failure_categories_map_to_refusals() {
+        use rusqlite::ffi;
+        let failure = SqliteFailure::from_code;
+        assert_eq!(
+            LibraryRefusal::from(StoreError::Busy { at: None }),
+            LibraryRefusal::Busy
+        );
+        assert_eq!(LibraryRefusal::from(OpenError::Busy), LibraryRefusal::Busy);
+        assert_eq!(LibraryRefusal::from(LeaseError::Busy), LibraryRefusal::Busy);
+        for (kind, refusal) in [
+            (ErrorKind::NotFound, LibraryRefusal::NotFound),
+            (ErrorKind::ReadOnlyFilesystem, LibraryRefusal::CantWrite),
+            (ErrorKind::PermissionDenied, LibraryRefusal::CantWrite),
+            (ErrorKind::StorageFull, LibraryRefusal::OutOfSpace),
+            (ErrorKind::Other, LibraryRefusal::Failed),
+        ] {
+            assert_eq!(
+                LibraryRefusal::from(LeaseError::File(kind)),
+                refusal,
+                "{kind:?}"
+            );
+        }
+        for (code, refusal) in [
+            (ffi::SQLITE_READONLY, LibraryRefusal::CantWrite),
+            (ffi::SQLITE_FULL, LibraryRefusal::OutOfSpace),
+            (ffi::SQLITE_CORRUPT, LibraryRefusal::ProbablyDamaged),
+            (ffi::SQLITE_IOERR, LibraryRefusal::Failed),
+            (ffi::SQLITE_ERROR, LibraryRefusal::Failed),
+        ] {
+            assert_eq!(LibraryRefusal::from(failure(code)), refusal, "{code}");
+            assert_eq!(
+                LibraryRefusal::from(StoreError::Database(failure(code))),
+                refusal
+            );
+            assert_eq!(
+                LibraryRefusal::from(OpenError::Database(failure(code))),
+                refusal
+            );
+        }
+    }
+
+    /// Step 3 changes no structure; it marks libraries that may hold a Hevy import so a build
+    /// that knows two steps refuses them as newer instead of failing to read the import (spec
+    /// 014, plan decision P1).
+    #[test]
+    fn builds_that_know_two_steps_refuse_a_library_at_step_three() {
+        let directory = tempfile::TempDir::new().expect("folder");
+        let path = directory.path().join("rook.sqlite");
+        let key = device_key(&[7; 32]).expect("key");
+        let app = app_id().expect("app");
+        let created = kafkade_store::create(
+            &path,
+            &key,
+            &app,
+            PROVIDER,
+            &MIGRATIONS,
+            MIGRATIONS.last_step(),
+        )
+        .expect("library");
+        drop(created);
+        let before = std::fs::read(&path).expect("bytes");
+        let older = MigrationSet::new("rook", &STEPS[..2]);
+        let inspection = kafkade_store::inspect(&path, &key, &app, PROVIDER).expect("inspect");
+        let kafkade_store::Database::Readable(header) = inspection.database else {
+            panic!("a readable library");
+        };
+        assert_eq!(
+            accept(header.standing(&MIGRATIONS).expect("standing")),
+            Ok(())
+        );
+        assert_eq!(
+            accept(header.standing(&older).expect("standing")),
+            Err(LibraryRefusal::NewerBuild)
+        );
+        assert_eq!(
+            std::fs::read(&path).expect("bytes"),
+            before,
+            "nothing changed"
+        );
+    }
+
+    #[test]
     fn folder_contents_use_kafkade_stores_exact_names() {
         let directory = tempfile::TempDir::new().expect("folder");
         let database = directory.path().join("rook.sqlite");
@@ -384,6 +525,7 @@ mod tests {
             "rook.sqlite.creating-a1b2".to_owned(),
             "rook.sqlite.creating-0123456789abcdeg".to_owned(),
             "rook.sqlite.creating-0123456789abcde".to_owned(),
+            "rook.sqlite.lease-journal".to_owned(),
             "notes.txt".to_owned(),
         ];
         let names = library
@@ -394,6 +536,9 @@ mod tests {
         for name in names {
             std::fs::write(directory.path().join(name), b"made up").expect("file");
         }
+        assert!(!library_folder_contents(&database).expect("listed").lease);
+        // The lease's file is kafkade-store's, never unexpected (vault format L35, L37).
+        std::fs::write(directory.path().join("rook.sqlite.lease"), b"").expect("lease");
         let contents = library_folder_contents(&database).expect("listed");
         let sorted = |names: &[String]| {
             let mut names = names.to_vec();
@@ -404,6 +549,7 @@ mod tests {
         assert_eq!(contents.library_files, sorted(&library));
         assert_eq!(contents.leftovers, sorted(&leftovers));
         assert_eq!(contents.unexpected, sorted(&unexpected));
+        assert!(contents.lease);
         let missing = directory.path().join("missing").join("rook.sqlite");
         assert_eq!(
             library_folder_contents(&missing).expect("a missing folder"),

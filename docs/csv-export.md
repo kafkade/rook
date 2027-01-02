@@ -84,6 +84,7 @@ assisted `-20.0`, are never changed.
 
 ## For importers
 
+- rook imports this file, and Strong's own exports: see [Importing workouts from Strong or Hevy](csv-import.md).
 - Strong itself doesn't import CSV files; Hevy and other trackers read this layout.
 - Strong 6 marks warm-up, drop and failure sets with `W`, `D` and `F`, as here. Some
   Strong versions write the unit into the header (`Weight (kg)`); rook keeps the bare

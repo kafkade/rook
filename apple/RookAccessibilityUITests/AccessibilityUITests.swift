@@ -7,7 +7,8 @@ import XCTest
 /// Plates and bars), spec 004 added (generated warm-up rows and Settings → Warm-ups), and spec
 /// 005 added (record lines and records), and spec 006 added (the Progress list and the exercise
 /// page), and spec 007 added (folders on Routines, Organize, and the folder name sheet), and spec 011
-/// added (the unencrypted export screen and its warning), at the default
+/// added (the unencrypted export screen and its warning), and spec 012 added (the Strong import
+/// preview, Imported history, and the removal confirmation), at the default
 /// and the largest accessibility text size. Modeled on toku's
 /// `AccessibilityUITests`. Issues that come from system controls are allowed one by one in
 /// `isSystemIssue`, each with its reason; anything else fails with the element and the issue.
@@ -89,7 +90,68 @@ final class AccessibilityUITests: XCTestCase {
         try auditUnencryptedExport(largestText: true)
     }
 
+    @MainActor
+    func testStrongImportScreensPassTheAccessibilityAudit() throws {
+        try auditStrongImport(largestText: false)
+    }
+
+    @MainActor
+    func testStrongImportScreensAtAccessibilityTextSize() throws {
+        try auditStrongImport(largestText: true)
+    }
+
     // MARK: - Screens
+
+    /// The Strong import preview with units, exercises and problems, Imported history, and the
+    /// removal confirmation (spec 012). The synthetic file stands in for the system picker.
+    @MainActor
+    private func auditStrongImport(largestText: Bool) throws {
+        self.largestText = largestText
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("crates/rook-core/tests/fixtures/strong/bad-rows.csv")
+        launch(fixture: "history-correction", largestText: largestText, importFile: file.path)
+        let settings = app.tabBars.buttons["Settings"]
+        try waitFor(settings, timeout: 30)
+        settings.tap()
+        let entry = app.buttons["import-workouts"]
+        try scrollTo(entry)
+        try raiseAboveTabBar(entry)
+        entry.tap()
+        let choose = app.buttons["import-choose"]
+        try scrollTo(choose)
+        try audit("Strong import start")
+        choose.tap()
+        // The toolbar's Cancel is always on screen; the lazy list may open scrolled past "Found".
+        try waitFor(app.buttons["import-cancel"], timeout: 20)
+        try audit("Strong import preview")
+        // The list is lazy: the Import button exists only once scrolled to, and at the largest
+        // text size the preview is longer than one scrollTo reaches.
+        let confirm = app.buttons["import-confirm"]
+        for _ in 0..<12 where !(confirm.exists && confirm.isHittable) { app.swipeUp() }
+        try scrollTo(confirm)
+        try audit("Strong import preview, problems")
+        // The audit may scroll the lazy list; bring the button back before tapping it.
+        for _ in 0..<12 where !(confirm.exists && confirm.isHittable) { app.swipeUp() }
+        try scrollTo(confirm)
+        confirm.tap()
+        let done = app.alerts["Import complete"]
+        try waitFor(done, timeout: 20)
+        done.buttons["OK"].tap()
+        let list = app.buttons["import-batches"]
+        try scrollTo(list)
+        try raiseAboveTabBar(list)
+        list.tap()
+        let remove = app.buttons["import-remove-0"]
+        try waitFor(remove)
+        try audit("Imported history")
+        remove.tap()
+        let item = app.buttons["Remove Import"]
+        try waitFor(item)
+        item.tap()
+        try waitFor(app.buttons.matching(identifier: "import-remove-confirm").firstMatch)
+        try audit("Remove import confirmation")
+    }
 
     @MainActor
     private func auditUnencryptedExport(largestText: Bool) throws {
@@ -326,10 +388,11 @@ final class AccessibilityUITests: XCTestCase {
     }
 
     @MainActor
-    private func launch(fixture: String, largestText: Bool) {
+    private func launch(fixture: String, largestText: Bool, importFile: String? = nil) {
         app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
         app.launchEnvironment["ROOK_FIXTURE"] = fixture
+        if let importFile { app.launchEnvironment["ROOK_TEST_IMPORT_FILE"] = importFile }
         app.launchEnvironment["ROOK_TEST_ANIMATIONS"] = "off"
         if largestText {
             app.launchArguments += [
@@ -435,7 +498,7 @@ final class AccessibilityUITests: XCTestCase {
             }
             if Self.isSystemIssue(
                 issue.auditType, element: element, tabBar: tabBar, navigationBars: navigationBars,
-                dialogs: dialogs
+                dialogs: dialogs, largestText: largestText
             ) || Self.isDefaultSizeNoise(issue.auditType, element: element, largestText: largestText) {
                 let described = element.map(Self.describe) ?? "no element"
                 skipped.append("\(issue.auditType.rawValue): \(issue.compactDescription) — \(described)")
@@ -551,7 +614,7 @@ final class AccessibilityUITests: XCTestCase {
     @MainActor
     private static func isSystemIssue(
         _ auditType: XCUIAccessibilityAuditType, element: AuditElement?, tabBar: CGRect,
-        navigationBars: [CGRect], dialogs: [CGRect]
+        navigationBars: [CGRect], dialogs: [CGRect], largestText: Bool = false
     ) -> Bool {
         guard let element else {
             // Contrast and clipping the audit can't resolve to an element: on iOS 26 that is
@@ -561,6 +624,11 @@ final class AccessibilityUITests: XCTestCase {
             // "potentially inaccessible text" with no element (2026-12-23, spec 005; the
             // screenshot shows only that footer beneath the glass). Still logged.
             if auditType == .elementDetection, !tabBar.isNull { return true }
+            // At the largest text size the top of the Strong import preview (spec 012) came back
+            // as "Dynamic Type font sizes are unsupported" with no element in three runs, while
+            // the same screen scrolled by one swipe passed: the finding follows the section
+            // header under the glass, not the app's text (2026-12-31). Still logged.
+            if auditType == .dynamicType, largestText, !tabBar.isNull { return true }
             // With a system alert or confirmation dialog up, the screen behind it is
             // deliberately out of reach (it's audited on its own); the audit reports its text as
             // "potentially inaccessible" and the dialog's own text scaling without an element.
