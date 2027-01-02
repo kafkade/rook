@@ -442,7 +442,9 @@ actor RookRepository {
                     cleanupOperation.phase = .verified
                     try files.write(cleanupOperation, to: files.operation)
                 }
-                try cleanup(cleanupOperation, selected: reference, verified: matched)
+                if try cleanup(cleanupOperation, selected: reference, verified: matched) == .folderKept {
+                    result.warnings.append(Self.keptFolderNote)
+                }
             } catch {
                 result.warnings.append("Your journal is readable, but recovery cleanup needs attention. \(error.localizedDescription)")
             }
@@ -458,7 +460,11 @@ actor RookRepository {
         return result
     }
 
-    private func cleanup(_ operation: RestoreOperation, selected: StoreReference, verified: Bool) throws {
+    /// Said once when an old library was removed but its folder held other files (spec 016, D1 = A).
+    static let keptFolderNote = "An old library was removed, but its folder held other files and was kept."
+
+    /// Finishes a restore's cleanup; `.folderKept` if any removed library's folder was kept.
+    private func cleanup(_ operation: RestoreOperation, selected: StoreReference, verified: Bool) throws -> ObsoleteStoreRemoval {
         let files = try files()
         guard try files.readOperation() == operation, try files.readSelector()?.store == selected else {
             throw StorageFailure.recovery("Recovery cleanup was blocked by changed metadata.")
@@ -469,11 +475,12 @@ actor RookRepository {
             if let before = operation.selectedBefore { references.append(before) }
         } else { references.append(operation.target) }
         var unusedKeys: [StoreReference] = []
+        var kept = ObsoleteStoreRemoval.removed
         for reference in references where reference != selected && (verified || reference != operation.original) {
             guard try files.readOperation() == operation, try files.readSelector()?.store == selected else {
                 throw StorageFailure.recovery("Recovery cleanup was blocked by changed metadata.")
             }
-            try files.removeStore(reference)
+            if try files.removeStore(reference) == .folderKept { kept = .folderKept }
             // Every library has its own key (spec 008, D3), and an unknown original is never in this
             // list, so each removed library's key goes with it.
             if !unusedKeys.contains(reference) { unusedKeys.append(reference) }
@@ -489,6 +496,7 @@ actor RookRepository {
             if try files.exists(file) { try files.remove(file) }
         }
         try files.remove(files.operation)
+        return kept
     }
 
     func close(expectedEpoch: UInt64? = nil) throws {
@@ -780,14 +788,15 @@ actor RookRepository {
             try close()
             let key = try DeviceKey.generate()
             let target = try StoreReference.new()
+            var keptFolder = false
             for reference in prior?.obsolete ?? [] where reference != current && reference != prior?.original {
-                try files.removeStore(reference)
+                if try files.removeStore(reference) == .folderKept { keptFolder = true }
                 try DeviceKey.remove(reference, service: service())
             }
             var obsolete: [StoreReference] = []
             if let prior, prior.target != current, prior.target != prior.original {
                 // The candidate was never selected; a confirmed valid retry may discard it.
-                try files.removeStore(prior.target)
+                if try files.removeStore(prior.target) == .folderKept { keptFolder = true }
                 try DeviceKey.remove(prior.target, service: service())
             }
             if let prior, let current, prior.target == current, current != prior.original { obsolete.append(current) }
@@ -845,6 +854,7 @@ actor RookRepository {
                 throw StorageFailure.recovery("Restore completion could not be verified. Retain the backup and retry deliberately.")
             }
             if let priorRecoveryNote { result.warnings.append(priorRecoveryNote) }
+            if keptFolder, !result.warnings.contains(Self.keptFolderNote) { result.warnings.append(Self.keptFolderNote) }
             return .restored(result)
         } catch {
             let restoreError = error

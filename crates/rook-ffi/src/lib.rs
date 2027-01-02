@@ -44,7 +44,9 @@ impl From<DataError> for RookError {
         let message = error.to_string();
         match error {
             DataError::Crypto | DataError::Backup(_) => Self::Backup { message },
-            DataError::Sql(_) | DataError::Io(_) => Self::Storage { message },
+            DataError::Sql(_) | DataError::Io(_) | DataError::Removal(_) => {
+                Self::Storage { message }
+            }
             DataError::ExistingStore(_) => Self::ExistingStore { message },
             DataError::Conflict(_) => Self::Conflict { message },
             DataError::NothingToExport(_) => Self::NothingToExport { message },
@@ -201,6 +203,34 @@ impl LibraryLease {
             lease.take();
         }
     }
+
+    /// Removes the library this lease holds through kafkade-store, then the folder if nothing else
+    /// is in it (spec 016, contracts/interfaces.md). Uses up the lease: `release` afterwards does
+    /// nothing, and calling this again fails.
+    pub fn remove_library(&self) -> Result<LibraryRemoval, RookError> {
+        let lease = self
+            .lease
+            .lock()
+            .ok()
+            .and_then(|mut lease| lease.take())
+            .ok_or_else(|| RookError::Storage {
+                message: "This library's lease is no longer held.".to_owned(),
+            })?;
+        let removed = lease.remove()?;
+        Ok(LibraryRemoval {
+            library: removed.library,
+            folder_removed: removed.folder_removed,
+        })
+    }
+}
+
+/// What removing an obsolete library did (spec 016, data-model.md `LibraryRemoval`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LibraryRemoval {
+    /// Any of the library's files was there; false means there was no library.
+    pub library: bool,
+    /// The folder is gone; false means it held other names and was kept.
+    pub folder_removed: bool,
 }
 
 /// The key bytes Swift passed, checked before any file is touched and copied into memory that is
@@ -2597,6 +2627,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_library_lease_removes_its_library_once() {
+        let directory = tempfile::tempdir().expect("directory");
+        let folder = directory.path().join("library");
+        std::fs::create_dir(&folder).expect("folder");
+        let path = folder.join("rook.sqlite").to_string_lossy().into_owned();
+        RookEngine::create(path.clone(), vec![7; 32])
+            .expect("engine")
+            .close()
+            .expect("closed");
+        let lease = LibraryLease::exclusive(path.clone()).expect("lease");
+        assert_eq!(
+            lease.remove_library().expect("removed"),
+            LibraryRemoval {
+                library: true,
+                folder_removed: true
+            }
+        );
+        assert!(!folder.exists());
+        assert!(
+            matches!(lease.remove_library(), Err(RookError::Storage { .. })),
+            "the lease is used up"
+        );
+    }
+
+    #[test]
     fn a_held_library_lease_keeps_the_engine_out_until_released() {
         let directory = tempfile::tempdir().expect("directory");
         let path = directory.path().join("rook.sqlite");
@@ -2615,6 +2670,10 @@ mod tests {
             })
         ));
         lease.release();
+        assert!(
+            matches!(lease.remove_library(), Err(RookError::Storage { .. })),
+            "a released lease removes nothing"
+        );
         RookEngine::open(path.clone(), vec![7; 32]).expect("free once released");
         let missing = directory.path().join("missing").join("rook.sqlite");
         assert!(matches!(

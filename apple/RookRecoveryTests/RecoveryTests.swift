@@ -392,6 +392,35 @@ final class RecoveryTests: XCTestCase {
         }
     }
 
+    /// Spec 016, D1 = A: a replaced library whose folder holds another file is removed through
+    /// kafkade-store; the file and its folder stay, with one warning and no retry (research R4).
+    func testAReplacedLibraryBesideAnotherFileIsRemovedWithOneWarning() async throws {
+        let fixture = try await fixture()
+        _ = try await seedOriginal(fixture)
+        let data = try backup(fixture)
+        let files = RecoveryFiles(root: fixture.root)
+        let previous = try selected(fixture)
+        let replaced = try files.database(previous)
+        let other = replaced.deletingLastPathComponent().appendingPathComponent("notes.txt")
+        try Data("synthetic".utf8).write(to: other)
+        let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
+        guard case .restored(let update) = try await fixture.repository.restore(
+            data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch
+        ) else { return XCTFail("The restore didn't complete") }
+        XCTAssertEqual(update.warnings, [RookRepository.keptFolderNote], "one warning, without a path")
+        XCTAssertFalse(RookRepository.keptFolderNote.contains(previous.library), "no library id")
+        for suffix in ["", "-journal", ".kchk", ".lease"] {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: replaced.path + suffix), "replaced \(suffix)")
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.path), "the other file stays, with its folder")
+        XCTAssertNil(try DeviceKey.read(previous, service: fixture.service), "the replaced library's key is removed")
+        XCTAssertFalse(try files.exists(files.operation), "cleanup finished")
+        try await assertMatches(fixture.repository, data)
+        try await fixture.repository.close()
+        let reopened = try await fixture.repository.open(expectedEpoch: epoch)
+        XCTAssertEqual(reopened.warnings, [], "no warning again")
+    }
+
     func testRootLibraryFilesFromEarlierBuildsChangeNeitherFilesNorKeychain() async throws {
         // An earlier build's library at the root is never opened, moved or replaced (spec 009, FR-003).
         for leftover in ["rook.sqlite", "rook.sqlite.kchk", "rook.sqlite-journal"] {
@@ -422,7 +451,7 @@ final class RecoveryTests: XCTestCase {
         }
         let leaseFile = folder.appendingPathComponent("rook.sqlite.lease")
         try Data().write(to: leaseFile)
-        try files.removeStore(reference)
+        XCTAssertEqual(try files.removeStore(reference), .removed)
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "the lease file goes with the folder")
         // A library another holder has is busy past the lease's wait, and nothing is removed.
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -431,25 +460,28 @@ final class RecoveryTests: XCTestCase {
         XCTAssertThrowsError(try files.removeStore(reference), "a held library is kept")
         held.release()
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("rook.sqlite.kchk.tmp-\(suffix)").path))
-        try files.removeStore(reference)
+        XCTAssertEqual(try files.removeStore(reference), .removed)
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
-        // Only kafkade-store's exact names are leftovers (spec 010): a short look-alike is kept.
+        // Only kafkade-store's exact names are its own (spec 010). With anything else in the folder, the
+        // store's names go and the rest stays with the folder (spec 016, D1 = A, research R5).
+        for other in ["rook.sqlite.creating-a1b2", "unexpected", "rook.sqlite.creating-folder/kept"] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("synthetic".utf8).write(to: folder.appendingPathComponent("rook.sqlite.kchk.tmp-\(suffix)"))
+            try Data().write(to: leaseFile)
+            let kept = folder.appendingPathComponent(other)
+            try FileManager.default.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("synthetic".utf8).write(to: kept)
+            XCTAssertEqual(try files.removeStore(reference), .folderKept, other)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: kept.path), "\(other) is kept")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: leaseFile.path), "\(other): the lease file goes")
+            XCTAssertFalse(
+                FileManager.default.fileExists(atPath: folder.appendingPathComponent("rook.sqlite.kchk.tmp-\(suffix)").path),
+                "\(other): the leftover goes"
+            )
+            try FileManager.default.removeItem(at: folder)
+        }
+        // A folder where the key check belongs stops the removal there, and its contents stay.
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let lookalikeFile = folder.appendingPathComponent("rook.sqlite.creating-a1b2")
-        try Data("synthetic".utf8).write(to: lookalikeFile)
-        XCTAssertThrowsError(try files.removeStore(reference), "a name like a leftover is kept")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: lookalikeFile.path))
-        try FileManager.default.removeItem(at: lookalikeFile)
-        try Data("synthetic".utf8).write(to: folder.appendingPathComponent("unexpected"))
-        XCTAssertThrowsError(try files.removeStore(reference), "unexpected files are kept")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: leaseFile.path), "with the lease file")
-        try FileManager.default.removeItem(at: folder.appendingPathComponent("unexpected"))
-        let lookalike = folder.appendingPathComponent("rook.sqlite.creating-folder", isDirectory: true)
-        try FileManager.default.createDirectory(at: lookalike, withIntermediateDirectories: true)
-        try Data("synthetic".utf8).write(to: lookalike.appendingPathComponent("kept"))
-        XCTAssertThrowsError(try files.removeStore(reference), "a folder named like a shared file is kept")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: lookalike.appendingPathComponent("kept").path))
-        try FileManager.default.removeItem(at: lookalike)
         let keyCheckFolder = folder.appendingPathComponent("rook.sqlite.kchk", isDirectory: true)
         try FileManager.default.createDirectory(at: keyCheckFolder, withIntermediateDirectories: true)
         try Data("synthetic".utf8).write(to: keyCheckFolder.appendingPathComponent("kept"))
@@ -521,6 +553,13 @@ final class RecoveryTests: XCTestCase {
             }),
             ("an unexpected file", { fixture in
                 let reference = try self.firstLaunchFolder(fixture, key: DeviceKey.generate())
+                try Data("synthetic".utf8).write(
+                    to: self.database(fixture, reference).deletingLastPathComponent().appendingPathComponent("notes.txt")
+                )
+            }),
+            // A folder an old library's removal kept (spec 016): still refused with none selected.
+            ("a kept folder with only another file", { fixture in
+                let reference = try self.firstLaunchFolder(fixture)
                 try Data("synthetic".utf8).write(
                     to: self.database(fixture, reference).deletingLastPathComponent().appendingPathComponent("notes.txt")
                 )
@@ -916,6 +955,70 @@ final class RecoveryTests: XCTestCase {
             }
             try await fresh.close()
         }
+    }
+
+    /// Spec 016, US3: what a removal stopped after the database leaves never opens, keeps its key, and
+    /// is finished at the next launch.
+    func testAnOldLibraryHalfRemovedIsFinishedAtTheNextLaunch() async throws {
+        let fixture = try await fixture(checkpoint: { name in
+            if name == "cleanup.beforeRemove" { throw StorageFailure.message("Synthetic stop") }
+        })
+        _ = try await seedOriginal(fixture)
+        let original = try selected(fixture)
+        let data = try backup(fixture)
+        try await fixture.repository.close()
+        let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
+        guard case .restored = try await fixture.repository.restore(
+            data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch
+        ) else { return XCTFail("The restore didn't complete") }
+        // The state a stop right after kafkade-store removed the database leaves.
+        let replaced = try database(fixture, original)
+        try FileManager.default.removeItem(at: replaced)
+        XCTAssertNotNil(try DeviceKey.read(original, service: fixture.service), "the key waits for the removal")
+        try await fixture.repository.close()
+        let relaunched = RookRepository(testID: fixture.id)
+        let update = try await relaunched.open()
+        XCTAssertEqual(update.warnings, [], "the next launch finishes without a warning")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: replaced.deletingLastPathComponent().path))
+        XCTAssertNil(try DeviceKey.read(original, service: fixture.service), "its key goes once it is removed")
+        try await assertMatches(relaunched, data)
+        try await relaunched.close()
+    }
+
+    /// Spec 016, US3: a removal that stops at a name keeps the key and the operation and warns; once the
+    /// cause is gone, the next launch finishes.
+    func testAnOldLibraryWhoseRemovalStopsIsFinishedOnceTheCauseIsGone() async throws {
+        let fixture = try await fixture(checkpoint: { name in
+            if name == "cleanup.beforeRemove" { throw StorageFailure.message("Synthetic stop") }
+        })
+        _ = try await seedOriginal(fixture)
+        let original = try selected(fixture)
+        let data = try backup(fixture)
+        try await fixture.repository.close()
+        let epoch = try await fixture.repository.beginRestore(expectedEpoch: 0)
+        guard case .restored = try await fixture.repository.restore(
+            data: data, passphrase: phrase, confirmed: true, expectedEpoch: epoch
+        ) else { return XCTFail("The restore didn't complete") }
+        try await fixture.repository.close()
+        let keyCheck = URL(fileURLWithPath: try database(fixture, original).path + ".kchk")
+        try FileManager.default.removeItem(at: keyCheck)
+        try FileManager.default.createDirectory(at: keyCheck, withIntermediateDirectories: false)
+        let files = RecoveryFiles(root: fixture.root)
+        let stopped = RookRepository(testID: fixture.id)
+        let warned = try await stopped.open()
+        XCTAssertEqual(warned.warnings.count, 1)
+        XCTAssertTrue(warned.warnings.first?.contains("cleanup needs attention") == true, "\(warned.warnings)")
+        XCTAssertNotNil(try DeviceKey.read(original, service: fixture.service), "the key stays")
+        XCTAssertTrue(try files.exists(files.operation), "the operation stays for the next launch")
+        try await stopped.close()
+        try FileManager.default.removeItem(at: keyCheck)
+        let finished = RookRepository(testID: fixture.id)
+        let update = try await finished.open()
+        XCTAssertEqual(update.warnings, [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: keyCheck.deletingLastPathComponent().path))
+        XCTAssertNil(try DeviceKey.read(original, service: fixture.service))
+        XCTAssertFalse(try files.exists(files.operation))
+        try await finished.close()
     }
 
     func testCleanupFailureIsWarningNotFailedRestore() async throws {
