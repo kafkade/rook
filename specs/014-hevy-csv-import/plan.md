@@ -167,7 +167,7 @@ None: no constitution violations.
 
 | Criterion | Command or procedure | Result | Evidence |
 | --- | --- | --- | --- |
-| FR-001 | UI test `testHevyImportPreviewsThenAddsWorkouts`; quickstart 3.6 (airplane mode) | Pass; airplane mode by hand pending | UI `testHevyImportPreviewsThenAddsWorkouts` imports a synthetic Hevy file into History; no network code is involved; quickstart 3.6 not yet run |
+| FR-001 | UI test `testHevyImportPreviewsThenAddsWorkouts`; quickstart 3.6 (airplane mode) | Pass; airplane mode deferred to kafkade/kafkade-core#64 | UI `testHevyImportPreviewsThenAddsWorkouts` imports a synthetic Hevy file into History; no network code is involved; quickstart 3.6 deferred |
 | FR-002 | Rust tests reusing spec 012's preview, choices, commit and removal with Hevy fixtures; spec 012's tests pass through `plan_import` | Pass | Spec 012's tests pass through `plan_import`; Hevy files use the same preview, choices, commit and removal (`hevy_files_preview_without_writing_and_import_only_their_workouts`, `hevy_names_match_like_strong_names`, `removing_a_hevy_import_restores_the_library_and_leaves_strongs`) |
 | FR-003 | Rust test: Hevy header in any order and case; missing required column refused; unknown columns listed | Pass | `hevy_headers_are_recognized_in_any_order_and_case`: upper case and another order, a missing `set_type`, a header with no value column, and unknown and repeated columns listed |
 | FR-004 | Rust test: each weight and distance unit combination; entered units stored; no unit needed at commit; UI test sees no unit picker | Pass | `hevy_units_come_from_the_header_and_need_no_choice`: kg with km, lb with km, entered units stored, commit with no unit; the UI test finds no unit picker |
@@ -180,18 +180,18 @@ None: no constitution violations.
 | FR-011 | Rust test: batch source Hevy; removal of one source's batch leaves the other's; UI test finds "Hevy ·" in Imported history | Pass | `removing_a_hevy_import_restores_the_library_and_leaves_strongs`; `hevy_files_preview_without_writing_and_import_only_their_workouts` (source Hevy); the UI test finds "Hevy ·" in Imported history |
 | FR-012 | Rust tests: unknown header refused with the new message; a Strong header never read as Hevy or the reverse | Pass | `hevy_headers_are_recognized_in_any_order_and_case` (new refusal; Strong still Strong; semicolons refused), `each_layout_is_recognized_by_its_header` |
 | FR-013 | Fixture-based Rust tests above; `cargo test --locked -p rook-core import_fuzz -- --ignored` with Hevy seeds | Pass | Fixtures in `crates/rook-core/tests/fixtures/hevy/`; the tests above; `cargo test --locked -p rook-core import_fuzz -- --ignored` passed with Hevy seeds |
-| FR-014 | UI test opens **Import workouts**; accessibility audits with `import-workouts`; VoiceOver and largest text by hand (quickstart 3.6) | Pass (automated); VoiceOver by hand pending | UI tests open **Import workouts** (`import-workouts`); `testStrongImportScreensPassTheAccessibilityAudit` and `…AtAccessibilityTextSize` pass; quickstart 3.6 not yet run |
+| FR-014 | UI test opens **Import workouts**; accessibility audits with `import-workouts`; VoiceOver and largest text by hand (quickstart 3.6) | Pass (automated); VoiceOver by hand deferred to kafkade/kafkade-core#64 | UI tests open **Import workouts** (`import-workouts`); `testStrongImportScreensPassTheAccessibilityAudit` and `…AtAccessibilityTextSize` pass; quickstart 3.6 deferred |
 | FR-015 | Review: Swift passes bytes, choices and zone spans only; reading and matching in `rook-core::import` | Pass | Review: Swift passes only bytes, choices and zone spans (`AppModel.previewImport`, `EngineCommand.importWorkouts`); reading, matching and the cross-app comparison are in `crates/rook-core/src/import.rs` |
 | FR-016 | Review of `docs/csv-import.md`; markdownlint | Pass | `docs/csv-import.md` describes Hevy's layout, each column and the cross-app rule; markdownlint passed |
-| SC-001 | Quickstart 3.5 | Pending | Quickstart 3.5 not yet run |
+| SC-001 | Quickstart 3.5 | Deferred to kafkade/kafkade-core#64 | Quickstart 3.5 deferred |
 | SC-002 | `cargo test --locked --release -p rook-db import_scale -- --ignored --nocapture` (Hevy run) | Pass | `import_scale_hevy` (release, M-series Mac, 2027-01-01): preview 172 ms, import 204 ms for 1,000 workouts and 30,000 sets |
-| SC-003 | Rust interruption tests with a Hevy file (spec 012's commit-boundary tests); quickstart 5 on a device | Pass in Rust; device pending | An interruption at the commit boundary leaves the archive equal for a Hevy import and removal (`hevy_files_preview_without_writing_and_import_only_their_workouts`, `removing_a_hevy_import_restores_the_library_and_leaves_strongs`); quickstart 5 needs a device |
+| SC-003 | Rust interruption tests with a Hevy file (spec 012's commit-boundary tests); quickstart 5 on a device | Pass in Rust; device deferred to kafkade/kafkade-core#64 | An interruption at the commit boundary leaves the archive equal for a Hevy import and removal (`hevy_files_preview_without_writing_and_import_only_their_workouts`, `removing_a_hevy_import_restores_the_library_and_leaves_strongs`); quickstart 5 needs a device |
 | SC-004 | Rust test and UI test: a second Hevy import adds 0 | Pass | `hevy_workouts_imported_before_are_skipped_or_listed_as_changed`: a second plan adds 0 and commits `NothingToImport` |
 | SC-005 | Rust test: archive after removing a Hevy batch equals the archive before it, apart from kept exercises | Pass | `removing_a_hevy_import_restores_the_library_and_leaves_strongs`: the archive after removal equals the one before |
 | SC-006 | Rust test over the sourced Hevy names fixture: at least 90% match | Pass | `sourced_hevy_names_match_library_movements`: 168 of 168 sourced names reach their movement (125 before the aliases) |
 | SC-007 | Rust test: every fixture value appears in the built workouts as stated | Pass | `hevy_rows_build_workouts_as_the_file_states` checks every value in `kg-km.csv`; `hevy_units_come_from_the_header_and_need_no_choice` the pound file |
 | SC-008 | `cargo test --locked -p rook-core import_fuzz -- --ignored` | Pass | `cargo test --locked -p rook-core import_fuzz -- --ignored`: 5,000 seeded rounds with ten seeds, no panic, every plan valid |
-| Research one-source and unverified facts | Quickstart 6, against a real Hevy export if available | Pending | No real Hevy export available yet (quickstart 6) |
+| Research one-source and unverified facts | Quickstart 6, against a real Hevy export if available | Deferred to kafkade/kafkade-core#64 | No real Hevy export available yet (quickstart 6) |
 
 ## Revisions
 
@@ -226,3 +226,4 @@ None: no constitution violations.
 | --- | --- | --- |
 | 2027-01-01 | Plan | Maintainer approved the plan with the recommendations: P1 = A and the ADR 0006 amendment. Implementation not yet authorized. |
 | 2027-01-01 | Implementation | Maintainer authorized implementation by running `/speckit-implement`. |
+| 2027-01-01 | Verification | Merged in #181. Maintainer moved the by-hand, device and real-export checks (quickstart 3, 5, 6) to kafkade/kafkade-core#64; no results reported there yet. Spec marked Implemented. |

@@ -4,7 +4,7 @@
 
 **Created**: 2027-01-01
 
-**Status**: Accepted 2027-01-01
+**Status**: Accepted 2027-01-01; implemented 2027-01-01 (#181); quickstart 3, 5 and 6 deferred to kafkade/kafkade-core#64
 
 **Input**: User description: issue #34 "Import Hevy CSV" (Alpha step 21, release requirement R-24). Switching from Hevy should be as painless as switching from Strong: add a Hevy CSV reader to the same import pipeline (spec 012), with the same offline, privacy and recovery behavior. Acceptance: fixture-based parser tests; the same preview, mapping, and batch removal as the Strong import.
 
