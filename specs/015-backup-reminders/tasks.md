@@ -66,7 +66,7 @@ own. Implementation needs the maintainer's separate authorization (constitution 
 ### Tests for User Story 1 ⚠️
 
 - [X] T007 [P] [US1] Write failing app-hosted tests in a new `apple/RookRecoveryTests/BackupReminderTests.swift`: a save is recorded only on success, a cancel or failure records nothing (SC-006), an unencrypted copy never records, a completed restore records `restored` with the new library's ID, and another library's record reads as no backup (FR-002, FR-013; data-model.md "Backup record" `last_backup_kind`, `library`)
-  - Done: `testABackupBelongsToItsLibraryAndARestoreIsRecordedAsOne`, `testTheRecordKeepsOnlyDatesACadenceAndTheLibrary`. Written alongside T008, not seen failing first. Cancel, failure and the unencrypted copy record nothing by structure: the only `recordBackup(.saved)` call is the file exporter's `.success` case (reviewed); the save itself is quickstart 3.2 by hand.
+  - Done: `testABackupBelongsToItsLibraryAndARestoreIsRecordedAsOne`, `testTheRecordKeepsOnlyDatesACadenceAndTheLibrary`. Written alongside T008, not seen failing first. Cancel, failure and the unencrypted copy record nothing by structure: the only `recordBackup(.saved)` call is the file exporter's `.success` case (reviewed); the save is covered by `testSavingABackupRecordsItAndACancelOrFailureDoesNot` (#184).
 
 ### Implementation for User Story 1
 
@@ -99,7 +99,7 @@ own. Implementation needs the maintainer's separate authorization (constitution 
 - [X] T013 [US2] In `apple/Rook/BackupsSettings.swift`, add **Backup reminders** (`backup-reminders`), **Remind me** (`backup-cadence`: Weekly, Every two weeks, Monthly) and the denied status row (`backup-reminders-status`) to the Backups section (contracts/settings-backups.md)
   - Done: `backup-reminders`, `backup-cadence`, `backup-reminders-status`.
 - [X] T014 [US2] In `apple/Rook/RookApp.swift`, install a notification-center delegate at launch: a backup reminder tap selects the Settings tab and opens Create encrypted backup (add a tab selection to the root `TabView` and a navigation path to Settings' `NavigationStack`); in the foreground a backup reminder shows as a banner and a rest alert stays unshown, as today (research R5; FR-007)
-  - Done: `NotificationRouter` installed at launch; backup reminders show as banners in the foreground, rest alerts stay unshown; a tap opens Settings › Create encrypted backup. The tap itself is quickstart 3.3 by hand.
+  - Done: `NotificationRouter` installed at launch; backup reminders show as banners in the foreground, rest alerts stay unshown; a tap opens Settings › Create encrypted backup. The tap is covered on the simulator by `testATappedBackupReminderOpensCreateEncryptedBackup` (#184), which found a crash fixed there.
 - [X] T015 [US2] Add `testBackupRemindersShowTheLastBackupAndTheirSetting` to `apple/RookUITests/RookUITests.swift` with `ROOK_TEST_NOTIFICATIONS=granted` (None yet; turn on; Monthly preselected; change to Weekly) and a relaunch with `denied` (status row; the choice stays on) (contracts/settings-backups.md, Tests), and add it to `REQUIRED_NATIVE_TESTS` in `scripts/ci-policy.py`
   - Done: passes in `check-apple.sh`; in `REQUIRED_NATIVE_TESTS`.
 

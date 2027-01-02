@@ -150,12 +150,12 @@ None: no constitution violations.
 | Criterion | Command or procedure | Result | Evidence |
 | --- | --- | --- | --- |
 | FR-001 | UI test: "None yet"; app-hosted test: date and count after a recorded save; Rust counting tests | Passed | `testBackupRemindersShowTheLastBackupAndTheirSetting` (None yet); `testABackupBelongsToItsLibraryAndARestoreIsRecordedAsOne`; Rust `workouts_since_count_finished_workouts_by_when_they_arrived`. The date and count after a real save: quickstart 3.2, pending |
-| FR-002 | App-hosted tests: save recorded only on success; cancel and failure record nothing; unencrypted copy never records; quickstart 3.2 | Passed (review); by hand pending | Only call of `recordBackup(.saved)` is the file exporter's `.success` case (`BackupsSettings.swift`); `.failure` reports the error; a cancel never calls the completion; the unencrypted copy has no call. No automated test drives the system file exporter. Quickstart 3.2 pending |
+| FR-002 | App-hosted tests: save recorded only on success; cancel and failure record nothing; unencrypted copy never records; quickstart 3.2 | Passed | `testSavingABackupRecordsItAndACancelOrFailureDoesNot` (#184): with `ROOK_TEST_SAVE=cancel,fail,save` the app's own completion code runs; a cancel and a failure leave "None yet", a save shows today, and the saved file is an age backup. Only the system file exporter itself is skipped; `recordBackup(.saved)` is called only in its `.success` case. The unencrypted copy has no call |
 | FR-003 | App-hosted test: a new record and a restored library start off; nothing scheduled (SC-001) | Passed | `testNothingIsScheduledUntilTheLifterTurnsRemindersOn`; UI test: toggle off by default. A restore never turns reminders on: `record(_:library:at:)` changes only the backup fields, so a restore onto a new phone starts off, and a choice already made on this phone stays (the device record, D2 = A) |
 | FR-004 | UI test turns reminders on and picks a cadence; accessibility audits of Settings | Passed | UI test turns reminders on (Monthly preselected) and picks Weekly; both backup-settings audits pass |
 | FR-005 | Rust due tests; app-hosted test: scheduled only with workouts waiting | Passed | Rust `a_reminder_is_due_a_cadence_after_the_anchor_only_with_workouts_waiting`; `testNoReminderWithNothingWaitingSoABackupClearsThem`; `testThreeRemindersAtTenOClockOneCadenceApartWhileWorkoutsWait` |
 | FR-006 | App-hosted test: every scheduled request has the fixed title and body (SC-004) | Passed | `testTheReminderTextIsFixedAndHoldsNoTrainingData` |
-| FR-007 | Quickstart 3.3 (tap opens Create encrypted backup); review of the delegate | Review passed; by hand pending | `NotificationRouter.didReceive` sets the pending flag and `openBackup()` selects Settings and pushes `.backup`; the nudge's Back up now uses the same path. Quickstart 3.3 pending |
+| FR-007 | Quickstart 3.3 (tap opens Create encrypted backup); review of the delegate | Passed | `testATappedBackupReminderOpensCreateEncryptedBackup` (#184): the simulator delivers a real reminder (`ROOK_TEST_REMINDER_AFTER`), the test taps its banner in SpringBoard, and Create encrypted backup opens. It found a crash on tap, fixed in #184 (Revisions). Lock Screen delivery on hardware stays by hand |
 | FR-008 | App-hosted tests: a save clears and restarts; turning off removes all | Passed | `testNoReminderWithNothingWaitingSoABackupClearsThem` (a save leaves nothing waiting, so nothing is scheduled); `testTurningRemindersOnAsksOnceStartsTheCadenceAndTurningThemOffRemovesThem` |
 | FR-009 | App-hosted test: a workout start removes, its end reschedules at the next 10:00 (SC-007) | Passed | `testAWorkoutInProgressHoldsRemindersUntilTheNextTenOClockAfterIt` |
 | FR-010 | UI test with `ROOK_TEST_NOTIFICATIONS=denied` shows the status row and keeps the choice; quickstart 3.4 | Passed | UI test with `ROOK_TEST_NOTIFICATIONS=denied` (status row, choice stays on); `testTurningRemindersOnAsksOnceStartsTheCadenceAndTurningThemOffRemovesThem` (asks once when undecided, not when denied). Quickstart 3.4 pending |
@@ -169,8 +169,8 @@ None: no constitution violations.
 | SC-002 | Quickstart 3.1 | Pending | Quickstart 3.1 by hand. The UI test reaches the toggle and cadence in three taps after opening Settings |
 | SC-003 | App-hosted tests with a fixed clock, each cadence, with and without waiting workouts | Passed | Fixed-clock tests: `testThreeRemindersAtTenOClockOneCadenceApartWhileWorkoutsWait` (each cadence), `testNoReminderWithNothingWaitingSoABackupClearsThem` |
 | SC-004 | App-hosted test (FR-006) | Passed | `testTheReminderTextIsFixedAndHoldsNoTrainingData` |
-| SC-005 | App-hosted test: after a recorded save, count 0 and nothing pending | Passed; by hand pending | `testNoReminderWithNothingWaitingSoABackupClearsThem`; Settings after a real save: quickstart 3.2 |
-| SC-006 | App-hosted test: a cancelled or failed save leaves the record unchanged | Review passed | As FR-002 |
+| SC-005 | App-hosted test: after a recorded save, count 0 and nothing pending | Passed | `testNoReminderWithNothingWaitingSoABackupClearsThem`; `testSavingABackupRecordsItAndACancelOrFailureDoesNot` (today, no workouts since; one finished workout then shows "1 workout since") |
+| SC-006 | App-hosted test: a cancelled or failed save leaves the record unchanged | Passed | `testSavingABackupRecordsItAndACancelOrFailureDoesNot` (#184) |
 | SC-007 | App-hosted test (FR-009) | Passed | `testAWorkoutInProgressHoldsRemindersUntilTheNextTenOClockAfterIt` |
 | SC-008 | UI test and app-hosted tests (FR-015, FR-016) | Passed | As FR-015 and FR-016 |
 | Checks | `bash scripts/check-rust.sh`; `bash scripts/check-repository.sh`; `SIMULATOR_UDID=5CC1ECE4-93D4-4E75-8DAE-BD7DB9A81EC9 bash scripts/check-apple.sh` | Passed | Native suite: 95 tests without skips, all required identities; app-hosted `BackupReminderTests` 11 tests; RookKit 13 tests |
@@ -180,6 +180,11 @@ None: no constitution violations.
 
 ## Revisions
 
+- 2027-01-01, #184 (after implementation): a UI test that taps a real reminder found that rook
+  stopped when a reminder was tapped: `NotificationRouter` used the async delegate methods, so
+  the system's completion handler ran off the main thread and UIKit aborted. It now uses the
+  completion-handler methods. The by-hand quickstart steps 3.2 and 3.3 are now covered by UI
+  tests on the simulator; Lock Screen delivery and airplane mode stay by hand.
 - 2027-01-01, implementation notes: the Backups section's `navigationDestination` is on the
   Settings Form, because on the Section it collapsed the section into one row (seen in the
   captures; it had also caused a Dynamic Type audit finding on Restore). The Last backup value

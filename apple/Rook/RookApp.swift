@@ -64,6 +64,11 @@ struct RookRoot: View {
                         .tabItem { Label("Settings", systemImage: "slider.horizontal.3") }
                         .tag(RookTab.settings)
                 }
+                #if DEBUG
+                .overlay(alignment: .topLeading) {
+                    if TestSaves.reports { TestSavesMarker() }
+                }
+                #endif
             } else if let error = model.startupError {
                 ContentUnavailableView {
                     Label("rook couldn't open", systemImage: "lock.trianglebadge.exclamationmark")
@@ -166,19 +171,23 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate, @unc
         notification.request.content.userInfo["rook"] as? String == BackupReminderText.kind
     }
 
+    // The completion-handler forms, called before returning: with the async forms the system's
+    // handler ran off the main thread and UIKit stopped the app when a reminder was tapped (#184).
     func userNotificationCenter(
-        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        Self.isBackup(notification) ? [.banner, .list, .sound] : []
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler(Self.isBackup(notification) ? [.banner, .list, .sound] : [])
     }
 
     func userNotificationCenter(
-        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
-    ) async {
-        guard Self.isBackup(response.notification) else { return }
-        lock.withLock { pendingBackup = true }
-        await MainActor.run {
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        if Self.isBackup(response.notification) {
+            lock.withLock { pendingBackup = true }
             NotificationCenter.default.post(name: Self.openBackup, object: nil)
         }
+        completionHandler()
     }
 }

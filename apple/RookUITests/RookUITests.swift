@@ -1260,7 +1260,7 @@ final class RookUITests: XCTestCase {
     /// files are checked by the app-hosted ExportFilesTests, which can see the app's tmp folder.
     @MainActor
     func testUnencryptedExportWarnsBeforeAnyFileAndShares() throws {
-        let app = launch(fixture: "history-correction", animations: false)
+        let app = launch(fixture: "history-correction", animations: false, environment: ["ROOK_TEST_FILES": "1"])
         XCTAssertTrue(app.tabBars.buttons["Settings"].appears(within: 20))
         app.tabBars.buttons["Settings"].tap()
         let entry = app.buttons["export-data"]
@@ -1295,6 +1295,10 @@ final class RookUITests: XCTestCase {
             close.tap()
             XCTAssertTrue(sheet.disappears(within: 10), "The share sheet closes")
             XCTAssertTrue(start.appears(within: 10), "Closing returns to the export screen")
+            XCTAssertTrue(
+                savedFiles(in: app, match: "staged:0"),
+                "Closing the share sheet removes rook's copy of the \(format) file (spec 011, FR-005)"
+            )
         }
     }
 
@@ -1459,6 +1463,138 @@ final class RookUITests: XCTestCase {
     /// The one-time nudge after a finished workout brings the library to three or more, with no
     /// backup and reminders off; "Remind me monthly" turns reminders on, and it never returns
     /// (spec 015, US4, FR-015, FR-016).
+    /// A save goes through the app's own completion code, without the system's save dialog
+    /// (`ROOK_TEST_SAVE`, #184; spec 015 quickstart 3.2, FR-002, SC-005, SC-006). One launch
+    /// cancels, then fails, then saves.
+    @MainActor
+    func testSavingABackupRecordsItAndACancelOrFailureDoesNot() throws {
+        let app = launch(
+            fixture: "exercise-history", animations: false,
+            environment: ["ROOK_TEST_SAVE": "cancel,fail,save", "ROOK_TEST_NOTIFICATIONS": "granted"]
+        )
+        XCTAssertTrue(app.tabBars.buttons["Settings"].appears(within: 20))
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(lastBackup(in: app).label.contains("None yet"), "No backup yet")
+
+        createBackup(in: app)
+        XCTAssertFalse(app.alerts["Backup saved"].appears(within: 3), "A cancelled save says nothing")
+        XCTAssertTrue(savedFiles(in: app, match: "saved:0 "), "A cancelled save writes nothing")
+        encryptAndSave(in: app)
+        let failure = app.alerts["rook couldn't complete that"]
+        XCTAssertTrue(failure.appears(within: 20), "A failed save is reported")
+        failure.buttons.matching(NSPredicate(format: "label == %@", "OK")).firstMatch.tap()
+        XCTAssertTrue(failure.disappears(within: 10))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let unchanged = lastBackup(in: app)
+        XCTAssertTrue(unchanged.label.contains("None yet"), "A cancel or failure records nothing: \(unchanged.label)")
+
+        createBackup(in: app)
+        let done = app.alerts["Backup saved"]
+        XCTAssertTrue(done.appears(within: 20), "A save is confirmed")
+        done.buttons.matching(NSPredicate(format: "label == %@", "OK")).firstMatch.tap()
+        XCTAssertTrue(done.disappears(within: 10))
+        XCTAssertTrue(savedFiles(in: app, match: "saved:1 "), "The backup file is written")
+        XCTAssertTrue(savedFiles(in: app, match: "age:yes"), "The saved file is an age-encrypted backup")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let last = lastBackup(in: app)
+        let today = Date().formatted(date: .abbreviated, time: .omitted)
+        XCTAssertTrue(last.label.contains(today), "Settings shows today's backup: \(last.label)")
+        XCTAssertFalse(last.label.contains("since"), "and no workouts since: \(last.label)")
+        app.tabBars.buttons["Routines"].tap()
+        finishOneSetWorkout(in: app)
+        app.tabBars.buttons["Settings"].tap()
+        let waiting = lastBackup(in: app)
+        XCTAssertTrue(waiting.label.contains("1 workout since"), "A finished workout counts as waiting: \(waiting.label)")
+    }
+
+    /// Each format is saved without the share sheet, leaves no copy behind, and doesn't follow
+    /// the device's region (spec 011 quickstart 3.4, FR-005, FR-009, SC-006; #184).
+    @MainActor
+    func testUnencryptedExportsAreSavedAndDontFollowTheRegion() throws {
+        var csv: [String: [String]] = [:]
+        for locale in ["en_US", "de_DE"] {
+            let app = launch(
+                fixture: "exercise-history", animations: false,
+                environment: ["ROOK_TEST_SAVE": "save"], arguments: ["-AppleLocale", locale]
+            )
+            XCTAssertTrue(app.tabBars.buttons["Settings"].appears(within: 20))
+            app.tabBars.buttons["Settings"].tap()
+            let entry = app.buttons["export-data"]
+            reveal(entry, in: app)
+            entry.tap()
+            let start = app.buttons["export-start"]
+            XCTAssertTrue(start.appears(within: 10))
+            let exports = [("Strong CSV", "Kilograms and km"), ("Strong CSV", "Pounds and miles"), ("JSON archive", nil)]
+            for (index, (format, unit)) in exports.enumerated() {
+                tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", format)), "\(locale): \(format) is offered")
+                if let unit {
+                    tapHittable(app.buttons.matching(NSPredicate(format: "label == %@", unit)), "\(locale): \(unit) is offered")
+                }
+                start.tap()
+                let warning = app.alerts["This file isn't encrypted"]
+                XCTAssertTrue(warning.appears(within: 10), "\(locale): the warning comes first")
+                tapHittable(warning.buttons.matching(NSPredicate(format: "label == %@", "Export")), "\(locale): the warning confirms")
+                XCTAssertTrue(warning.disappears(within: 10))
+                XCTAssertTrue(savedFiles(in: app, match: "saved:\(index + 1) "), "\(locale): \(format) is saved")
+                XCTAssertTrue(savedFiles(in: app, match: "staged:0"), "\(locale): rook keeps no copy of \(format)")
+                XCTAssertTrue(savedFiles(in: app, match: "age:no"), "\(locale): the copy is unencrypted, as warned")
+                let text = app.staticTexts["test-files-text"].label
+                if let unit {
+                    let lines = text.split(separator: "\n").map(String.init)
+                    XCTAssertEqual(lines.first, "Date,Workout Name,Duration,Exercise Name,Set Order,Weight,Reps,Distance,Seconds,Notes,Workout Notes,RPE")
+                    for line in lines.dropFirst() {
+                        XCTAssertNotNil(
+                            line.range(of: #"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},"#, options: .regularExpression),
+                            "\(locale): dates are ISO, not the region's: \(line)"
+                        )
+                    }
+                    XCTAssertTrue(text.contains(unit.hasPrefix("Kilograms") ? "129.27" : "220.46"), "\(locale): a point before decimals")
+                    // Dates differ between launches by seconds; everything after them must match.
+                    csv["\(locale) \(unit)"] = lines.map { $0.split(separator: ",", maxSplits: 1).last.map(String.init) ?? "" }
+                } else {
+                    XCTAssertTrue(text.hasPrefix("{"), "\(locale): the archive is JSON")
+                }
+            }
+            app.terminate()
+        }
+        for unit in ["Kilograms and km", "Pounds and miles"] {
+            XCTAssertEqual(csv["en_US \(unit)"], csv["de_DE \(unit)"], "The \(unit) CSV is the same in Germany (SC-006)")
+        }
+    }
+
+    /// A real reminder, delivered by the system on the simulator and tapped from its banner,
+    /// opens Create encrypted backup (spec 015 quickstart 3.3, FR-007; #184). The first
+    /// reminder comes after a few seconds (`ROOK_TEST_REMINDER_AFTER`) instead of a month.
+    @MainActor
+    func testATappedBackupReminderOpensCreateEncryptedBackup() throws {
+        let app = launch(fixture: "exercise-history", animations: false, environment: ["ROOK_TEST_REMINDER_AFTER": "8"])
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCTAssertTrue(app.tabBars.buttons["Settings"].appears(within: 20))
+        app.tabBars.buttons["Settings"].tap()
+        let toggle = app.switches["backup-reminders"]
+        reveal(toggle, in: app)
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        // The system asks only the first time on this simulator.
+        let allow = springboard.alerts.buttons["Allow"]
+        if allow.appears(within: 5) { allow.tap() }
+        XCTAssertTrue(app.buttons["backup-cadence"].appears(within: 10), "Reminders are on")
+        XCTAssertFalse(
+            app.descendants(matching: .any)["backup-reminders-status"].appears(within: 2),
+            "Notifications are allowed; if this simulator once denied rook, allow it in Settings › Notifications"
+        )
+        XCUIDevice.shared.press(.home)
+        let banner = springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Time for a backup")).firstMatch
+        XCTAssertTrue(banner.appears(within: 40), "The reminder is delivered")
+        XCTAssertFalse(banner.label.contains("squat"), "It holds no training data: \(banner.label)")
+        banner.tap()
+        XCTAssertTrue(app.navigationBars["Encrypted backup"].appears(within: 20), "Tapping it opens Create encrypted backup")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        reveal(toggle, in: app)
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["backup-cadence"].disappears(within: 10), "Turning reminders off removes the rest")
+    }
+
     @MainActor
     func testBackupNudgeAppearsOnceAfterTheThirdWorkout() throws {
         let app = launch(
@@ -1562,6 +1698,64 @@ final class RookUITests: XCTestCase {
         XCTAssertTrue(app.buttons["import-choose"].appears(within: 10))
     }
 
+    @MainActor
+    private func lastBackup(in app: XCUIApplication) -> XCUIElement {
+        let last = app.descendants(matching: .any)["backup-last"]
+        reveal(last, in: app)
+        XCTAssertTrue(last.appears(within: 10), "Settings shows the last backup")
+        return last
+    }
+
+    /// Settings › Create encrypted backup, then `encryptAndSave(in:)`.
+    @MainActor
+    private func createBackup(in app: XCUIApplication) {
+        let create = app.buttons["Create encrypted backup"]
+        reveal(create, in: app)
+        create.tap()
+        encryptAndSave(in: app)
+    }
+
+    /// Types a synthetic passphrase of the shortest length allowed (12) and saves.
+    @MainActor
+    private func encryptAndSave(in app: XCUIApplication) {
+        for field in ["Backup passphrase", "Repeat passphrase"] {
+            let input = app.secureTextFields[field]
+            XCTAssertTrue(input.appears(within: 10), "\(field) is offered")
+            input.tap()
+            input.typeText("ui test pass")
+        }
+        let save = app.buttons["Encrypt and save"]
+        reveal(save, in: app)
+        save.tap()
+    }
+
+    /// Starts the first routine, completes its first set, and finishes.
+    @MainActor
+    private func finishOneSetWorkout(in app: XCUIApplication) {
+        let start = app.buttons.matching(identifier: "start-workout").firstMatch
+        XCTAssertTrue(start.appears(within: 20))
+        reveal(start, in: app)
+        start.tap()
+        let complete = app.buttons["complete-0-0"]
+        XCTAssertTrue(complete.appears(within: 10))
+        complete.tap()
+        app.buttons["finish-workout"].tap()
+        XCTAssertTrue(app.tabBars.buttons["Settings"].appears(within: 20))
+    }
+
+    /// Waits for the Debug marker (`ROOK_TEST_FILES`, `TestSaves.swift`) to contain `match`.
+    @MainActor
+    private func savedFiles(in app: XCUIApplication, match: String, within timeout: TimeInterval = 10) -> Bool {
+        let marker = app.staticTexts["test-files"]
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if marker.exists, marker.label.contains(match) { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        print("test-files: \(marker.exists ? marker.label : "missing")")
+        return false
+    }
+
     private func shareSheet(in app: XCUIApplication) -> XCUIElement {
         app.otherElements["ActivityListView"]
     }
@@ -1570,13 +1764,14 @@ final class RookUITests: XCTestCase {
     @MainActor
     /// `animations: false` skips UIKit animations to keep long flows fast (#122).
     private func launch(
-        fixture: String, animations: Bool = true, environment: [String: String] = [:]
+        fixture: String, animations: Bool = true, environment: [String: String] = [:], arguments: [String] = []
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["ROOK_TEST_ID"] = UUID().uuidString
         app.launchEnvironment["ROOK_FIXTURE"] = fixture
         if !animations { app.launchEnvironment["ROOK_TEST_ANIMATIONS"] = "off" }
         app.launchEnvironment.merge(environment) { _, new in new }
+        app.launchArguments += arguments
         app.launch()
         return app
     }

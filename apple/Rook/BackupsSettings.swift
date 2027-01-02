@@ -171,15 +171,7 @@ struct ExportBackupView: View {
             isPresented: $exporting, document: document, contentType: .data,
             defaultFilename: "rook-\(Date().formatted(.iso8601.year().month().day().dateSeparator(.dash))).rook.age"
         ) { result in
-            switch result {
-            case .success:
-                // Only a confirmed save counts as a backup (spec 015, FR-002, research R7).
-                Task { await model.recordBackup(.saved) }
-                model.issue = RookIssue(title: "Backup saved", message: "Keep this encrypted file and its passphrase available outside this phone.")
-            case .failure(let error):
-                model.report(error)
-            }
-            document = nil
+            saved(result)
         }
         .alert("Backup not created", isPresented: Binding(
             get: { error != nil }, set: { if !$0 { error = nil } }
@@ -192,8 +184,29 @@ struct ExportBackupView: View {
             document = EncryptedBackupDocument(data: data)
             passphrase = ""
             confirmation = ""
+            #if DEBUG
+            if TestSaves.active {
+                // A cancel completes nothing, as the file exporter doesn't call back (#184).
+                if let result = TestSaves.shared.complete(data, named: "rook-backup.rook.age") { saved(result) }
+                else { document = nil }
+                return
+            }
+            #endif
             exporting = true
         }
+    }
+
+    /// The file exporter's outcome; it isn't called when the lifter cancels.
+    private func saved(_ result: Result<URL, Error>) {
+        switch result {
+        case .success:
+            // Only a confirmed save counts as a backup (spec 015, FR-002, research R7).
+            Task { await model.recordBackup(.saved) }
+            model.issue = RookIssue(title: "Backup saved", message: "Keep this encrypted file and its passphrase available outside this phone.")
+        case .failure(let error):
+            model.report(error)
+        }
+        document = nil
     }
 }
 

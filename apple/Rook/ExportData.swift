@@ -135,7 +135,7 @@ struct ExportDataView: View {
         } message: {
             Text("Anyone who has it can read the workouts in it. rook deletes its own copy after you save or share it.")
         }
-        .sheet(item: $shared, onDismiss: { session.finish() }) { file in
+        .sheet(item: $shared, onDismiss: finishSharing) { file in
             ShareSheet(url: file.url) { shared = nil }
                 .ignoresSafeArea()
         }
@@ -169,10 +169,26 @@ struct ExportDataView: View {
         let request: UnencryptedExport = format == .archive ? .archive : .strongCSV(chosenUnit)
         guard let data = await model.exportUnencrypted(request) else { return }
         do {
-            shared = SharedFile(url: try session.prepare(data, named: request.fileName(on: .now)))
+            let file = try session.prepare(data, named: request.fileName(on: .now))
+            #if DEBUG
+            if TestSaves.active {
+                // Instead of the share sheet (#184); sharing ends either way, as onDismiss does.
+                if case .failure(let error)? = TestSaves.shared.complete(file) { model.report(error) }
+                finishSharing()
+                return
+            }
+            #endif
+            shared = SharedFile(url: file)
         } catch {
             model.report(error)
         }
+    }
+
+    private func finishSharing() {
+        session.finish()
+        #if DEBUG
+        TestSaves.shared.refresh()
+        #endif
     }
 }
 

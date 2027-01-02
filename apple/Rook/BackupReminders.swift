@@ -114,10 +114,22 @@ struct SystemBackupNotifications: BackupNotifications {
             content.sound = .default
             content.userInfo = ["rook": BackupReminderText.kind]
             try await center.add(UNNotificationRequest(
-                identifier: identifier, content: content,
-                trigger: UNCalendarNotificationTrigger(dateMatching: date, repeats: false)
+                identifier: identifier, content: content, trigger: Self.trigger(for: date, first: identifier == BackupReminderText.identifiers[0])
             ))
         }
+    }
+
+    private static func trigger(for date: DateComponents, first: Bool) -> UNNotificationTrigger {
+        #if DEBUG
+        // `ROOK_TEST_REMINDER_AFTER=<seconds>`: the first reminder comes that soon, so a UI test
+        // can see a real one delivered and tap it (#184). Which reminders exist, and their
+        // text, are unchanged.
+        if first, let seconds = ProcessInfo.processInfo.environment["ROOK_TEST_REMINDER_AFTER"].flatMap(TimeInterval.init),
+           seconds > 0 {
+            return UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: false)
+        }
+        #endif
+        return UNCalendarNotificationTrigger(dateMatching: date, repeats: false)
     }
 
     func removeAll() async {
