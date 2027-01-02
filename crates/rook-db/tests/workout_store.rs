@@ -4,7 +4,7 @@ use std::path::Path;
 
 use age::secrecy::SecretString;
 use rook_core::{Archive, ExerciseDraft, PreferencesPatch, WeightUnit};
-use rook_db::{Database, DatabaseKey, LibraryRefusal};
+use rook_db::{Database, DatabaseKey, LibraryLease, LibraryRefusal, LibraryRemoval};
 
 fn kg(value: f64, reps: u32) -> rook_core::SetPatch {
     rook_core::SetPatch {
@@ -2553,4 +2553,136 @@ fn a_lease_on_a_missing_folder_is_not_found_and_creates_nothing() {
     let result = rook_db::LibraryLease::exclusive(&missing.join("rook.sqlite"));
     assert_eq!(result.err(), Some(LibraryRefusal::NotFound));
     assert!(!missing.exists());
+}
+
+// Spec 016: removing an obsolete library through kafkade-store (research R5, R6).
+
+/// A closed library in its own folder, with a creation leftover beside it.
+fn closed_library(dir: &TempDir) -> std::path::PathBuf {
+    let folder = dir.path().join("library");
+    fs::create_dir(&folder).expect("library folder");
+    let path = folder.join("rook.sqlite");
+    Database::create(&path, &key(17))
+        .expect("library created")
+        .close()
+        .map_err(|(_, error)| error)
+        .expect("library closed");
+    fs::write(
+        folder.join("rook.sqlite.creating-0123456789abcdef"),
+        b"synthetic",
+    )
+    .expect("leftover");
+    path
+}
+
+fn names(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(folder)
+        .expect("folder listed")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn removing_a_closed_library_removes_every_store_name_and_its_folder() {
+    let dir = TempDir::new().expect("temp dir");
+    let path = closed_library(&dir);
+    let removed = LibraryLease::exclusive(&path)
+        .expect("lease")
+        .remove()
+        .expect("removed");
+    assert_eq!(
+        removed,
+        LibraryRemoval {
+            library: true,
+            folder_removed: true
+        }
+    );
+    assert!(!dir.path().join("library").exists());
+}
+
+#[test]
+fn removing_keeps_other_names_and_their_folder() {
+    let dir = TempDir::new().expect("temp dir");
+    let path = closed_library(&dir);
+    let folder = path.parent().expect("folder").to_path_buf();
+    fs::write(folder.join("notes.txt"), b"synthetic").expect("other file");
+    fs::write(folder.join("rook.sqlite.creating-a1b2"), b"synthetic").expect("look-alike");
+    let removed = LibraryLease::exclusive(&path)
+        .expect("lease")
+        .remove()
+        .expect("removed");
+    assert_eq!(
+        removed,
+        LibraryRemoval {
+            library: true,
+            folder_removed: false
+        }
+    );
+    assert_eq!(names(&folder), ["notes.txt", "rook.sqlite.creating-a1b2"]);
+}
+
+#[test]
+fn every_state_a_stopped_removal_leaves_never_opens_and_removing_again_finishes() {
+    // kafkade-store's order: the database, its log, the log's index, its journal, the key check, the leftovers.
+    let order = [
+        "rook.sqlite",
+        "rook.sqlite-wal",
+        "rook.sqlite-shm",
+        "rook.sqlite-journal",
+        "rook.sqlite.kchk",
+        "rook.sqlite.creating-0123456789abcdef",
+    ];
+    for stop in 1..=order.len() {
+        let dir = TempDir::new().expect("temp dir");
+        let path = closed_library(&dir);
+        let folder = path.parent().expect("folder").to_path_buf();
+        for name in &order[..stop] {
+            let _ = fs::remove_file(folder.join(name));
+        }
+        assert!(
+            Database::open(&path, &key(17)).is_err(),
+            "stopped after {}: nothing opens",
+            order[stop - 1]
+        );
+        assert!(folder.exists(), "the open refusal changed nothing");
+        let removed = LibraryLease::exclusive(&path)
+            .expect("lease")
+            .remove()
+            .expect("removed");
+        assert!(
+            removed.folder_removed,
+            "stopped after {}: removing again finishes",
+            order[stop - 1]
+        );
+        assert!(!folder.exists());
+    }
+}
+
+#[test]
+fn a_folder_in_place_of_the_key_check_stops_the_removal_and_is_kept() {
+    let dir = TempDir::new().expect("temp dir");
+    let path = closed_library(&dir);
+    let folder = path.parent().expect("folder").to_path_buf();
+    fs::remove_file(folder.join("rook.sqlite.kchk")).expect("key check removed");
+    fs::create_dir(folder.join("rook.sqlite.kchk")).expect("folder in its place");
+    fs::write(folder.join("rook.sqlite.kchk").join("kept"), b"synthetic").expect("kept file");
+    let error = LibraryLease::exclusive(&path)
+        .expect("lease")
+        .remove()
+        .expect_err("stopped");
+    let message = error.to_string();
+    assert!(message.contains("key check"), "{message}");
+    assert!(
+        !message.contains(&dir.path().to_string_lossy().into_owned()),
+        "no path: {message}"
+    );
+    assert!(folder.join("rook.sqlite.kchk").join("kept").exists());
 }

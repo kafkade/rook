@@ -59,6 +59,14 @@ struct RestoreOperation: Codable, Equatable, Sendable {
     var phase: Phase
 }
 
+/// What removing an obsolete library did (spec 016, data-model.md `ObsoleteStoreRemoval`).
+enum ObsoleteStoreRemoval: Equatable, Sendable {
+    /// The library and its folder are gone, or were already.
+    case removed
+    /// The library is gone; its folder held other files and was kept.
+    case folderKept
+}
+
 struct RecoveryFiles: Sendable {
     let root: URL
     var checkpoint: @Sendable (String) throws -> Void = { _ in }
@@ -271,13 +279,27 @@ struct RecoveryFiles: Sendable {
             if name == "stores" {
                 try checkPath(entry)
                 let libraries = try FileManager.default.contentsOfDirectory(atPath: entry.path)
-                if libraries.contains(where: { $0 != selected?.library }) { return true }
+                for library in libraries where library != selected?.library {
+                    // With a library selected, a folder an old library's removal kept isn't an
+                    // interrupted restore (spec 016). With none selected, every folder counts, so rook
+                    // never creates a library beside files it doesn't recognise.
+                    if selected == nil { return true }
+                    if try !isKeptFolder(entry.appendingPathComponent(library, isDirectory: true)) { return true }
+                }
             } else if name.hasPrefix("restore-") || name.hasPrefix("preserved-") || name.hasPrefix("rook.sqlite") ||
                         (name.hasPrefix("active-store.") && (selected == nil || name != "active-store.json")) {
                 return true
             }
         }
         return false
+    }
+
+    /// A folder an old library's removal kept because it held other files (spec 016, D1 = A): it holds
+    /// none of kafkade-store's names, only others. An interrupted restore never leaves such a folder.
+    private func isKeptFolder(_ folder: URL) throws -> Bool {
+        guard try exists(folder), try !isRegularFile(folder) else { return false }
+        let contents = try libraryFolderContents(databasePath: folder.appendingPathComponent("rook.sqlite").path)
+        return contents.libraryFiles.isEmpty && contents.leftovers.isEmpty && !contents.lease && !contents.unexpected.isEmpty
     }
 
     func preserveMetadata(_ url: URL) throws {
@@ -303,46 +325,26 @@ struct RecoveryFiles: Sendable {
         }
     }
 
-    /// Removes one library's folder. Its files are told apart by kafkade-store's own names (spec 010):
-    /// the library's files and the exact leftovers of a creation or key check write are removed; any
-    /// other name, or a library file's name that isn't a regular file, keeps the whole folder.
-    func removeStore(_ reference: StoreReference) throws {
+    /// Removes an obsolete library through kafkade-store (spec 016): under its lease held exclusively,
+    /// the store removes the library's files, the leftovers and, last, the lease's file, then the folder
+    /// if nothing else is in it. rook deletes none of those names itself. Any other name stays, with its
+    /// folder (D1 = A). A removal that stops leaves nothing that opens, and removing again finishes.
+    func removeStore(_ reference: StoreReference) throws -> ObsoleteStoreRemoval {
         let database = try database(reference)
         let directory = database.deletingLastPathComponent()
-        guard try exists(directory) else { return }
-        // Held exclusively until the folder is gone, so nothing else holds the library meanwhile.
+        guard try exists(directory) else { return .removed }
         // Callers never pass a selected or open library (spec 013, research R3).
         let lease: LibraryLease
         do { lease = try LibraryLease.exclusive(databasePath: database.path) } catch {
-            throw StorageFailure.recovery("An obsolete store is in use and was retained.")
+            throw StorageFailure.recovery("An old library is in use and was kept; rook will try again at the next launch.")
         }
         defer { lease.release() }
-        let contents = try libraryFolderContents(databasePath: database.path)
-        guard contents.unexpected.isEmpty, try (contents.libraryFiles + contents.leftovers).allSatisfy({ name in
-            let file = directory.appendingPathComponent(name)
-            return try isRegularFile(file) || !exists(file)
-        }) else {
-            throw StorageFailure.recovery("An obsolete store contains unexpected files and was retained.")
-        }
-        for name in contents.libraryFiles {
-            try remove(directory.appendingPathComponent(name))
-        }
-        // A database or key check kafkade-store was writing when the app stopped.
-        for name in contents.leftovers {
-            // unlink, not a recursive removal: a name that became a folder meanwhile stays.
-            guard unlink(directory.appendingPathComponent(name).path) == 0 || errno == ENOENT else {
-                throw posix("Remove a temporary library file")
-            }
-        }
         try checkpoint("cleanup.beforeRemove")
-        // The lease's file goes last, while the lease is held, and only when nothing else is left.
-        let leaseFile = database.path + ".lease"
-        if try FileManager.default.contentsOfDirectory(atPath: directory.path) == [(leaseFile as NSString).lastPathComponent] {
-            guard unlink(leaseFile) == 0 || errno == ENOENT else { throw posix("Remove an obsolete store's lease file") }
+        let removal: LibraryRemoval
+        do { removal = try lease.removeLibrary() } catch {
+            throw StorageFailure.recovery("An old library couldn't be fully removed and was kept; rook will finish at the next launch.")
         }
-        // Only an empty library folder is removed; anything left in it is kept.
-        guard rmdir(directory.path) == 0 else { throw posix("Remove an obsolete store") }
-        try synchronize(directory.deletingLastPathComponent())
+        return removal.folderRemoved ? .removed : .folderKept
     }
 
     /// The library an interrupted first launch left (spec 010, D1): storage holds only `stores/`,

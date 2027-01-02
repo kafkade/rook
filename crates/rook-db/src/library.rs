@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use kafkade_crypt::{AppId, DatabaseKey, LibraryId};
 use kafkade_store::{
-    CreateError, ErrorCategory, Lease, LeaseError, Migration, MigrationSet, OpenError, Provider,
-    SqliteFailure, Standing, StoreError,
+    CreateError, ErrorCategory, FolderChoice, FolderOutcome, Lease, LeaseError, LeaseFile,
+    Migration, MigrationSet, OpenError, Provider, RemoveError, SqliteFailure, Standing, StoreError,
 };
 use zeroize::Zeroizing;
 
@@ -270,6 +270,40 @@ impl LibraryLease {
             _lease: exclusive_lease(database)?,
         })
     }
+
+    /// Removes the library this lease holds through kafkade-store (spec 016, research R2): its files, the
+    /// leftovers and, last, the lease's file, then the folder if nothing else is in it. Never any other name.
+    /// A stop part way leaves nothing that opens, and removing again finishes.
+    pub fn remove(self) -> Result<LibraryRemoval, DataError> {
+        let removed = kafkade_store::remove(self._lease, FolderChoice::RemoveIfEmpty)
+            .map_err(removal_error)?;
+        Ok(LibraryRemoval {
+            library: removed.library,
+            // A lease's file another process still holds keeps the folder too (it can't happen in one process).
+            folder_removed: removed.lease_file == LeaseFile::Removed
+                && removed.folder == FolderOutcome::Removed,
+        })
+    }
+}
+
+/// What removing an obsolete library did (spec 016, data-model.md `LibraryRemoval`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LibraryRemoval {
+    /// Any of the library's files was there; false means there was no library.
+    pub library: bool,
+    /// The folder is gone; false means it held other names and was kept.
+    pub folder_removed: bool,
+}
+
+/// A removal that stopped, or couldn't start, as a message naming the kind of name and the system's
+/// category, never a path.
+fn removal_error(error: RemoveError) -> DataError {
+    DataError::Removal(match error {
+        RemoveError::Stopped { at, cause } => {
+            format!("An old library couldn't be fully removed ({at}: {cause}).")
+        }
+        _ => "An old library couldn't be removed: its lease isn't held exclusively.".to_owned(),
+    })
 }
 
 /// Holds the library's path shared, for as long as it is open.

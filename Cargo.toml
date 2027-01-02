@@ -22,11 +22,11 @@ sha2 = "0.11"
 age = "0.13.0"
 # SQLCipher on Apple's CommonCrypto (ADR 0017); rook-db adds vendored OpenSSL only for non-Apple test builds.
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled-sqlcipher"] }
-# kafkade-core's shared store and keys, from its release tag (specs/008-kafkade-core-store, 010-kafkade-core-v030, 013-kafkade-core-v040).
-kafkade-crypt = { git = "https://github.com/kafkade/kafkade-core", tag = "v0.4.0", version = "0.4.0" }
-kafkade-store = { git = "https://github.com/kafkade/kafkade-core", tag = "v0.4.0", version = "0.4.0" }
-# The shared Phase 1 checks, for tests only (specs/009-kafkade-core-v021, 013-kafkade-core-v040).
-kafkade-testkit = { git = "https://github.com/kafkade/kafkade-core", tag = "v0.4.0", version = "0.4.0" }
+# kafkade-core's shared store and keys, from its release tag (specs/008-kafkade-core-store, 010-kafkade-core-v030, 013-kafkade-core-v040, 016-kafkade-core-v041).
+kafkade-crypt = { git = "https://github.com/kafkade/kafkade-core", tag = "v0.4.1", version = "0.4.1" }
+kafkade-store = { git = "https://github.com/kafkade/kafkade-core", tag = "v0.4.1", version = "0.4.1" }
+# The shared Phase 1 checks, for tests only (specs/009-kafkade-core-v021, 013-kafkade-core-v040, 016-kafkade-core-v041).
+kafkade-testkit = { git = "https://github.com/kafkade/kafkade-core", tag = "v0.4.1", version = "0.4.1" }
 uniffi = "0.33.0"
 tempfile = "3"
 
