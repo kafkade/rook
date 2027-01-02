@@ -45,8 +45,9 @@ exercise only if you opt in. Workouts can be paused; Duration excludes paused
 time.
 
 Settings provides units, rest timer and Lock Screen preferences, optional
-local rest notifications, and
-passphrase-encrypted backup and restore. Interrupted restore is recognized on
+local rest notifications,
+passphrase-encrypted backup and restore, the date of the last backup, and
+optional backup reminders. Interrupted restore is recognized on
 relaunch: rook opens the selected usable store or requires deliberate backup
 retry, never an automatic blank-store reset. Closed-store recovery retains the
 original until the replacement reopens; cleanup warnings are separate from

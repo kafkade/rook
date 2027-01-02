@@ -116,6 +116,36 @@ pub fn new_device_key() -> Result<Vec<u8>, RookError> {
 
 /// A new library's id from kafkade-core, 16 random bytes, for Swift to name its folder and Keychain
 /// item (spec 009).
+/// How often backup reminders come (spec 015, data-model.md "Cadence").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum BackupCadence {
+    Weekly,
+    Fortnightly,
+    Monthly,
+}
+
+impl From<BackupCadence> for core::reminders::BackupCadence {
+    fn from(value: BackupCadence) -> Self {
+        match value {
+            BackupCadence::Weekly => Self::Weekly,
+            BackupCadence::Fortnightly => Self::Fortnightly,
+            BackupCadence::Monthly => Self::Monthly,
+        }
+    }
+}
+
+/// The earliest instant a backup reminder may be due, or none when no workout is waiting
+/// (spec 015, research R3). Pure; the app picks the time of day.
+#[uniffi::export]
+pub fn backup_reminder_due(
+    anchor_ms: i64,
+    cadence: BackupCadence,
+    waiting: u32,
+    now_ms: i64,
+) -> Option<i64> {
+    core::reminders::backup_reminder_due(anchor_ms, cadence.into(), waiting, now_ms)
+}
+
 #[uniffi::export]
 pub fn new_library_id() -> Result<Vec<u8>, RookError> {
     Ok(rook_db::new_library_id().map_err(DataError::from)?.to_vec())
@@ -2308,6 +2338,17 @@ impl RookEngine {
         })
     }
 
+    /// Finished workouts that arrived after `since_ms`, or every finished workout with none
+    /// (spec 015, research R2).
+    pub fn workouts_since(&self, since_ms: Option<i64>) -> Result<u32, RookError> {
+        self.with_database(|database| {
+            Ok(core::reminders::workouts_since(
+                &database.archive()?,
+                since_ms,
+            ))
+        })
+    }
+
     /// Every import, newest first.
     pub fn import_batches(&self) -> Result<Vec<ImportBatchSummary>, RookError> {
         self.with_database(|database| {
@@ -2606,6 +2647,22 @@ mod tests {
         let json = String::from_utf8(engine.export_archive_json().expect("json")).expect("utf-8");
         assert!(json.starts_with(&format!("{{\n  \"version\": {},", core::ARCHIVE_VERSION)));
         assert!(json.contains("\"workouts\": []"));
+    }
+
+    /// Spec 015: the reminder rules cross the boundary.
+    #[test]
+    fn backup_reminder_rules_cross_the_boundary() {
+        let directory = tempfile::tempdir().expect("directory");
+        let path = directory.path().join("reminders.sqlite");
+        let engine =
+            RookEngine::create(path.to_string_lossy().into_owned(), vec![9; 32]).expect("engine");
+        assert_eq!(engine.workouts_since(None).expect("count"), 0);
+        assert_eq!(engine.workouts_since(Some(0)).expect("count"), 0);
+        assert_eq!(backup_reminder_due(0, BackupCadence::Monthly, 0, 1), None);
+        assert_eq!(
+            backup_reminder_due(0, BackupCadence::Weekly, 1, 1),
+            Some(7 * 86_400_000)
+        );
     }
 
     /// Spec 014, T016: a Hevy file crosses the boundary with its source and stated units.

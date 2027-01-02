@@ -606,6 +606,18 @@ actor RookRepository {
         return try engine.previewImport(file: file, choices: choices, zone: zone)
     }
 
+    /// Finished workouts that arrived after `sinceMs`, or all with none (spec 015, research R2).
+    func workoutsSince(_ sinceMs: Int64?, expectedEpoch: UInt64) throws -> UInt32 {
+        try checkEpoch(expectedEpoch)
+        guard !restoring, let engine else { throw StorageFailure.unavailable }
+        return try engine.workoutsSince(sinceMs: sinceMs)
+    }
+
+    /// The selected library's ID, which the backup record is tied to (spec 015, research R1).
+    func selectedLibrary() throws -> String? {
+        try files().readSelector()?.store.library
+    }
+
     /// What removing an import would delete and keep; writes nothing (spec 012).
     func previewBatchRemoval(id: String, expectedEpoch: UInt64) throws -> BatchRemovalPreview {
         try checkEpoch(expectedEpoch)

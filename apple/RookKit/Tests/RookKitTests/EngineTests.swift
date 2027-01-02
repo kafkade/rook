@@ -580,6 +580,21 @@ final class EngineTests: XCTestCase {
         try engine.close()
     }
 
+    /// Spec 015: counting workouts waiting for a backup, and when a reminder is due.
+    func testBackupReminderRulesCrossTheBindings() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let engine = try RookEngine.create(
+            path: directory.appendingPathComponent("reminders.sqlite").path,
+            key: Data(repeating: 15, count: 32)
+        )
+        XCTAssertEqual(try engine.workoutsSince(sinceMs: nil), 0)
+        XCTAssertNil(backupReminderDue(anchorMs: 0, cadence: .monthly, waiting: 0, nowMs: 1))
+        XCTAssertEqual(backupReminderDue(anchorMs: 0, cadence: .fortnightly, waiting: 2, nowMs: 1), 14 * 86_400_000)
+        try engine.close()
+    }
+
     func testStrongImportsCrossTheBindings() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
